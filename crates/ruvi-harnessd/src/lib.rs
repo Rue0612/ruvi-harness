@@ -13,8 +13,7 @@
 //! ([`connection`], [`peer`]), the process and its end ([`daemon`],
 //! [`lifetime`], [`daemon_lock`], [`file_lock`]), per-agent MCP sockets ([`agent_mcp`]), and the supervisor dispatcher ([`supervisor`]), backed by
 //! [`collective`] and [`ruvi_harness_sandbox`]. Also hosts the unified agent
-//! backend layer ([`backend`]) for native ACP, `ruvi-harness-driver`, and
-//! `TaskCapsule` / `QuotaExhausted` lifecycle coordination.
+//! backend layer ([`backend`]) for native ACP and `ruvi-harness-driver`.
 
 #![cfg_attr(not(test), warn(clippy::disallowed_methods))]
 
@@ -30,6 +29,7 @@ pub mod agent_confirm;
 pub mod agent_diagnostics;
 pub mod agent_file_create;
 pub mod agent_file_search;
+pub mod agent_find_uses;
 pub mod agent_help;
 mod agent_help_search;
 #[cfg(unix)]
@@ -38,6 +38,11 @@ mod agent_home;
 mod agent_images;
 pub mod agent_mcp;
 pub mod agent_mcp_service;
+#[cfg(unix)]
+pub mod agent_memory_answer;
+pub mod agent_memory_kept;
+pub mod agent_memory_propose;
+pub mod agent_memory_search;
 pub mod agent_output;
 pub mod agent_output_read;
 pub mod agent_rules;
@@ -55,6 +60,10 @@ pub mod agent_surgical_edit;
 pub mod agent_surgical_map;
 pub mod agent_team;
 pub mod agent_team_forms;
+#[cfg(unix)]
+pub mod agent_test_note;
+#[cfg(unix)]
+pub mod agent_test_record;
 pub mod agent_turn_asks;
 pub mod agent_turn_facts;
 pub mod agent_verify;
@@ -80,8 +89,11 @@ pub mod config;
 pub mod config_agents;
 pub mod config_backends;
 mod config_home;
+pub mod config_memory;
 mod config_program;
+mod config_sidecar;
 pub mod config_sign_in;
+pub mod config_tools;
 #[cfg(unix)]
 pub mod connection;
 #[cfg(target_os = "linux")]
@@ -105,12 +117,11 @@ mod last_agent;
 pub mod lifetime;
 pub mod limits;
 #[cfg(unix)]
-#[cfg(unix)]
-#[cfg(target_os = "linux")]
 mod log;
 mod model_probe;
 pub mod models;
 pub mod mutation;
+pub mod notices;
 #[cfg(unix)]
 mod optional_mode;
 pub mod peer;
@@ -118,6 +129,10 @@ pub mod peer;
 pub mod places;
 pub mod plan_limits;
 mod private_store;
+#[cfg(unix)]
+pub mod project_chat;
+#[cfg(unix)]
+pub mod project_memory;
 pub mod proofs;
 pub mod quotas;
 pub mod registry;
@@ -142,6 +157,7 @@ pub mod spend_format;
 pub mod supervisor;
 #[cfg(unix)]
 mod supervisor_accepted;
+mod supervisor_access;
 mod supervisor_agent;
 mod supervisor_capsule;
 #[cfg(unix)]
@@ -151,11 +167,15 @@ mod supervisor_drafts;
 #[cfg(unix)]
 mod supervisor_explain;
 #[cfg(unix)]
+mod supervisor_find_uses;
+#[cfg(unix)]
 mod supervisor_handover;
 #[cfg(unix)]
 mod supervisor_images;
 mod supervisor_join;
 mod supervisor_joined;
+#[cfg(unix)]
+mod supervisor_memory;
 #[cfg(unix)]
 mod supervisor_models;
 #[cfg(unix)]
@@ -163,12 +183,16 @@ mod supervisor_mutants;
 #[cfg(unix)]
 mod supervisor_plan;
 #[cfg(unix)]
+mod supervisor_project_chat;
+#[cfg(unix)]
 mod supervisor_proofs;
 mod supervisor_proofs_cleanup;
 #[cfg(unix)]
 mod supervisor_repo_cache;
 mod supervisor_review;
 mod supervisor_review_start;
+#[cfg(unix)]
+mod supervisor_roadmap;
 mod supervisor_shared;
 #[cfg(unix)]
 pub mod supervisor_sign_in;
@@ -184,6 +208,7 @@ mod supervisor_team_back;
 #[cfg(unix)]
 mod supervisor_team_clash;
 mod supervisor_team_contracts;
+mod supervisor_team_decide;
 #[cfg(unix)]
 mod supervisor_team_review;
 mod supervisor_team_run;
@@ -196,6 +221,8 @@ mod supervisor_team_test;
 #[cfg(unix)]
 mod supervisor_team_together;
 mod supervisor_team_wait;
+#[cfg(unix)]
+mod supervisor_tools;
 #[cfg(unix)]
 mod supervisor_turns;
 #[cfg(unix)]
@@ -215,6 +242,7 @@ mod team_goals;
 mod team_judge;
 #[cfg(all(test, unix))]
 mod test_agent;
+pub mod tool_plugins;
 pub mod trusted_config;
 pub mod walkthrough;
 pub mod worktrees;

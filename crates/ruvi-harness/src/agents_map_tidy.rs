@@ -70,9 +70,21 @@ impl AgentsMap {
         let Some(open) = open.as_mut().filter(|open| open.flow == flow) else {
             return;
         };
-        if open.tidy.is_none() {
-            open.tidy = Some(tidy);
+        open.tidy.get_or_insert(tidy);
+    }
+
+    /// Takes the places before the last tidy-up of cards that are still on
+    /// the map of `tidy`. A team or a goal that is gone has none to go to.
+    fn last(&self, tidy: &Tidy) -> Option<Born> {
+        let mut undo = self.undo();
+        while let Some(mut back) = undo.pop() {
+            back.teams.retain(|id, _| tidy.board.teams.contains_key(id));
+            back.goals.retain(|id, _| tidy.goals.contains(id));
+            if !(back.teams.is_empty() && back.goals.is_empty()) {
+                return Some(back);
+            }
         }
+        None
     }
 
     fn undo(&self) -> std::sync::MutexGuard<'_, Vec<Born>> {
@@ -84,13 +96,8 @@ impl AgentsMap {
         let Some((flow, tidy, socket)) = self.drawn() else {
             return;
         };
-        let (tidy, found) = match tokio::task::spawn_blocking(move || {
-            let found = tidy.moves();
-            (tidy, found)
-        })
-        .await
-        {
-            Ok(result) => result,
+        let (found, tidy) = match tokio::task::spawn_blocking(move || (tidy.moves(), tidy)).await {
+            Ok(found) => found,
             Err(err) if err.is_panic() => std::panic::resume_unwind(err.into_panic()),
             Err(_) => return,
         };
@@ -114,17 +121,9 @@ impl AgentsMap {
         let Some((flow, tidy, socket)) = self.drawn() else {
             return;
         };
-        let Some(mut back) = self.undo().pop() else {
-            self.restore_tidy(flow, tidy);
-            return;
+        let Some(back) = self.last(&tidy) else {
+            return self.restore_tidy(flow, tidy);
         };
-        // A team or a goal that is gone since has no place to go back to.
-        back.teams.retain(|id, _| tidy.board.teams.contains_key(id));
-        back.goals.retain(|id, _| tidy.goals.contains(id));
-        if back.teams.is_empty() && back.goals.is_empty() {
-            self.restore_tidy(flow, tidy);
-            return;
-        }
         let saved = back.clone();
         if let Err(err) = move_cards(socket, back).await {
             self.undo().push(saved);

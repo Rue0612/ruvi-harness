@@ -149,7 +149,7 @@ impl Turn {
             }
             TurnEnd::Cancelled | TurnEnd::Failed => {}
         }
-        if let Some(reviews) = reviews {
+        if let Some(reviews) = reviews.filter(|_| !self.target.is_project()) {
             self.review(reviews, outcomes).await;
         }
         let alone = self.mode == Mode::Plan && alone;

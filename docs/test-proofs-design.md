@@ -31,6 +31,7 @@ Every new or changed `fn` with `tests` in its name path, or in a file under `tes
 | Passes | Passes | **No proof** |
 | Any | Fails | **Failing** |
 | The test is in a changed source file, outside a crate's `src` and `tests`, or in a module the old code can't build | | **Not provable** |
+| A crate isn't downloaded, so Cargo builds nothing | | **Not provable**, and says to run `cargo fetch` |
 | Stopped by the time limit | | **Unfinished** |
 
 - It runs in its own worktrees and build directories, never the agent's. An agent could plant a test binary there.
@@ -48,7 +49,7 @@ Every new or changed `fn` with `tests` in its name path, or in a file under `tes
 - `cargo clippy --workspace --all-targets -- -D warnings`
 - `cargo test --workspace`
 
-A gate that fails runs again without the agent's work. If it fails there too, it says "failed, and it also fails without this change".
+A gate that fails runs again without the agent's work. If it fails there too, it says "failed, and it also fails without this change". A gate that Cargo can't build because a crate isn't downloaded did not run, and says so.
 
 They are fixed. **They never come from the repository,** which could run anything. A list in `config.toml` can come with a second language.
 

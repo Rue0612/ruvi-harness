@@ -6,10 +6,11 @@
 //! confinement inside both the main repository and the new worktree are copied.
 
 use std::fs;
-use std::io::{self, Read};
+use std::io;
 use std::path::{Component, Path, PathBuf};
 
 use ruvi_harness_sandbox::confine_path;
+use ruvi_harness_sandbox::plain_file::{LastLink, read_small_text_with};
 
 use crate::git::Git;
 
@@ -225,33 +226,34 @@ pub fn copy_worktree_includes(
     git: &Git,
 ) -> Result<IncludeReport, WorktreeError> {
     let include_rel = Path::new(WORKTREE_INCLUDE_FILE);
+    let skipped = || {
+        Ok(IncludeReport {
+            copied: Vec::new(),
+            skipped: vec![include_rel.to_path_buf()],
+        })
+    };
+    if confine_path(repo_root, include_rel).is_err() {
+        return skipped();
+    }
     let include_raw = repo_root.join(include_rel);
-    let include_meta = match fs::symlink_metadata(&include_raw) {
-        Ok(meta) => meta,
+    let limit = usize::try_from(MAX_WORKTREEINCLUDE_FILE_BYTES).unwrap_or(usize::MAX);
+    let content = match read_small_text_with(&include_raw, LastLink::Refuse, limit) {
+        Ok(content) => content,
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(IncludeReport::default()),
+        Err(err)
+            if matches!(
+                err.kind(),
+                io::ErrorKind::InvalidInput
+                    | io::ErrorKind::FileTooLarge
+                    | io::ErrorKind::InvalidData
+            ) =>
+        {
+            return skipped();
+        }
         Err(err) => return Err(WorktreeError::Io(err)),
     };
-    if !include_meta.file_type().is_file()
-        || include_meta.len() > MAX_WORKTREEINCLUDE_FILE_BYTES
-        || confine_path(repo_root, include_rel).is_err()
-    {
-        return Ok(IncludeReport {
-            copied: Vec::new(),
-            skipped: vec![include_rel.to_path_buf()],
-        });
-    }
-
-    let Some(content) = read_bounded_include_file(&include_raw)? else {
-        return Ok(IncludeReport {
-            copied: Vec::new(),
-            skipped: vec![include_rel.to_path_buf()],
-        });
-    };
     let Some(rules) = parse_rules(&content) else {
-        return Ok(IncludeReport {
-            copied: Vec::new(),
-            skipped: vec![include_rel.to_path_buf()],
-        });
+        return skipped();
     };
     if rules.is_empty() {
         return Ok(IncludeReport::default());
@@ -288,19 +290,6 @@ pub fn copy_worktree_includes(
         copy_one_include(repo_root, worktree_path, rel, &mut report, &mut total_bytes)?;
     }
     Ok(report)
-}
-
-/// Reads at most [`MAX_WORKTREEINCLUDE_FILE_BYTES`] bytes from `.worktreeinclude`,
-/// returning `Ok(None)` if the file exceeds the cap or is not valid UTF-8.
-fn read_bounded_include_file(path: &Path) -> io::Result<Option<String>> {
-    let file = fs::File::open(path)?;
-    let mut raw = Vec::new();
-    let limit = MAX_WORKTREEINCLUDE_FILE_BYTES.saturating_add(1);
-    file.take(limit).read_to_end(&mut raw)?;
-    if u64::try_from(raw.len()).unwrap_or(u64::MAX) > MAX_WORKTREEINCLUDE_FILE_BYTES {
-        return Ok(None);
-    }
-    Ok(String::from_utf8(raw).ok())
 }
 
 fn copy_one_include(

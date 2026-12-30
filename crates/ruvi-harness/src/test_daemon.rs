@@ -7,7 +7,7 @@ use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use ruvi_harnessd::chats::{Chat, ChatKey, Chats, WorksFor, now};
+use ruvi_harnessd::chats::{Chat, ChatKey, Chats, Talk, WorksFor, now};
 use ruvi_harnessd::socket::{DEFAULT_SOCKET_NAME, DaemonSocket};
 use ruvi_harnessd::supervisor::{GlobalQuotas, Supervisor};
 use serde_json::{Value, json};
@@ -50,6 +50,22 @@ pub fn serve_live(
             });
         }
     });
+}
+
+/// The next call to `listener` that a test speaks for, what answers it and
+/// what the client says next. The notes that wait are asked for on the side,
+/// at any time: that is left unanswered.
+pub fn next_call(listener: &DaemonSocket) -> (Value, UnixStream, BufReader<UnixStream>) {
+    loop {
+        let stream = listener.accept().unwrap();
+        let mut reader = BufReader::new(stream.try_clone().unwrap());
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        let request: Value = serde_json::from_str(&line).unwrap();
+        if request["method"] != "memory/waiting" {
+            return (request, stream, reader);
+        }
+    }
 }
 
 /// A real daemon that serves one project.
@@ -100,6 +116,7 @@ impl Daemon {
             unread: false,
             memory: 0,
             works_for: WorksFor::default(),
+            talk: Talk::default(),
         };
         chats.store(&hold.unwrap(), &chat).unwrap();
         Target {

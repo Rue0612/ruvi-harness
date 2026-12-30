@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::agents::{AgentSlot, harness_mcp_servers};
+use crate::agents::AgentSlot;
 use crate::backend::{AgentBackend, BackendKind, ModelDescriptor, SessionOpenRequest};
 use crate::chats::ChatKey;
 use crate::hidden_chars::show_hidden;
@@ -19,6 +19,7 @@ use crate::supervisor::{
     parse_params,
 };
 use crate::supervisor_handover::ENDED;
+use crate::supervisor_project_chat::is_project_chat;
 
 /// Most characters of why a driver could not say its models.
 const MAX_PROBLEM: usize = 200;
@@ -80,7 +81,7 @@ impl Supervisor {
     }
 
     /// Whether the config has `agent`, of a kind that starts.
-    fn can_start(&self, agent: &str) -> bool {
+    pub(crate) fn can_start(&self, agent: &str) -> bool {
         let config = self.config.agents.get(agent);
         config.is_some_and(|config| config.kind != BackendKind::Acp)
     }
@@ -195,12 +196,18 @@ impl Supervisor {
         let req: AgentModelParams = parse_params(params)?;
         let root = self.repo_root_of(&req.repo_path)?;
         let key = ChatKey::new(&root, &req.id).map_err(err_code(CHAT_ERROR))?;
+        let is_project = is_project_chat(&req.id);
         let chat = self.chats.load(&key).map_err(err_code(CHAT_ERROR))?;
         let choice = ModelChoice {
             agent: req.agent.unwrap_or_else(|| chat.backend.clone()),
             model: req.model,
         };
         self.check_choice(&choice)?;
+        if is_project {
+            let (agent, model) = (choice.agent.clone(), choice.model.clone());
+            self.change_project_chat_ai(choice)?;
+            return Ok(json!({ "id": req.id, "agent": agent, "model": model }));
+        }
         let slot = self.agents.get(&root, &req.id);
         if choice.agent == chat.backend && chat.has_session() {
             self.keep_model(&key, choice.model.clone())?;
@@ -240,14 +247,13 @@ impl Supervisor {
         if wanted.next == wanted.now {
             return Ok(());
         }
-        let own_program = self.own_program.as_deref();
         let opened = backend.open_session(&SessionOpenRequest {
             task_id: slot.info.id.clone(),
             cwd: slot.info.worktree.clone(),
             model: wanted.next.clone(),
             resume_session_id: Some(slot.info.session_id.clone()),
             capsule_context: None,
-            mcp_servers: own_program.map(harness_mcp_servers).unwrap_or_default(),
+            mcp_servers: slot.mcp_servers.clone(),
         });
         let problem = match opened {
             Ok(session) if session.session_id == slot.info.session_id => {

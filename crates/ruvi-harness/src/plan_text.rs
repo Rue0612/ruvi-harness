@@ -41,8 +41,10 @@ const SHORT: usize = 12;
 pub struct Edit {
     /// `daemon.sock`.
     pub socket: Daemon,
-    /// The draft's id.
+    /// Its id.
     pub goal: String,
+    /// The only task that may change, in a goal that runs.
+    pub task: Option<String>,
     /// Of the text the daemon has.
     pub hash: String,
     pub text: String,
@@ -79,25 +81,31 @@ pub struct PlanTexts {
 }
 
 /// The file of `edit` in `dir`. Another text of the same plan has another
-/// file, so what the user has not sent is never written over.
+/// file, and so has each task that may change alone: what the user has not
+/// sent is never written over, or sent for another task.
 fn file(dir: &Path, edit: &Edit) -> PathBuf {
     let letters = |text: &str| -> String {
-        let safe = |c: &char| c.is_ascii_alphanumeric() || *c == '-';
+        let safe = |c: &char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_');
         text.chars().filter(safe).collect()
     };
     let hash: String = letters(&edit.hash).chars().take(SHORT).collect();
-    dir.join(format!("{}-{hash}.toml", letters(&edit.goal)))
+    let task = edit
+        .task
+        .as_deref()
+        .map(|task| format!("-{}", letters(task)));
+    let task = task.unwrap_or_default();
+    dir.join(format!("{}-{hash}{task}.toml", letters(&edit.goal)))
 }
 
 /// Makes `dir`. Ruvi names files in its events without links in the path, so
 /// this does too.
-fn place(dir: &Path) -> io::Result<PathBuf> {
+pub(crate) fn place(dir: &Path) -> io::Result<PathBuf> {
     ensure_private_dir(dir)?;
     dir.canonicalize()
 }
 
 /// Writes `text` to a new file at `path`. A link there is not followed.
-fn write(path: &Path, text: &str) -> io::Result<()> {
+pub(crate) fn write(path: &Path, text: &str) -> io::Result<()> {
     match std::fs::remove_file(path) {
         Err(err) if err.kind() != io::ErrorKind::NotFound => return Err(err),
         _ => {}
@@ -202,8 +210,9 @@ impl PlanTexts {
         // Open already: the user goes on where they were.
         let known = {
             let open = self.lock();
+            let of = |edit: &Edit| (edit.goal.clone(), edit.task.clone(), edit.hash.clone());
             let mut open = open.iter();
-            open.find(|(_, had)| had.goal == edit.goal && had.hash == edit.hash)
+            open.find(|(_, had)| of(had) == of(&edit))
                 .map(|(path, _)| path.clone())
         };
         if let Some(path) = known {
@@ -265,10 +274,16 @@ impl PlanTexts {
             Ok(text) => text,
             Err(err) => return tell(host, Level::Error, err.to_string()).await,
         };
-        let params = json!({ "goal": edit.goal, "hash": edit.hash, "text": text });
+        let mut params = json!({ "goal": edit.goal, "hash": edit.hash, "text": text });
+        let method = if let Some(task) = &edit.task {
+            params["task"] = json!(task);
+            "team/change_task"
+        } else {
+            "team/change"
+        };
         let client = DaemonClient::new(&edit.socket);
         let called = tokio::task::spawn_blocking(move || {
-            let answer = client.call("team/change", &params);
+            let answer = client.call(method, &params);
             let answer = answer.map_err(|err| err.to_string())?;
             serde_json::from_value::<Answer>(answer).map_err(|err| err.to_string())
         });
@@ -294,8 +309,11 @@ impl PlanTexts {
                 {
                     (open.hash, open.text) = (hash, text);
                 }
-                let message = "the plan on the map has your text; nothing started";
-                tell(host, Level::Info, message.to_owned()).await;
+                let message = match &edit.task {
+                    None => "the plan on the map has your text; nothing started".to_owned(),
+                    Some(task) => format!("{task} has your text; start a new agent on its card"),
+                };
+                tell(host, Level::Info, message).await;
             }
         }
     }

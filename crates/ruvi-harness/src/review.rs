@@ -45,6 +45,8 @@ use ruvi_plugin_sdk::protocol::methods;
 pub(crate) const REVIEW_POLICY: &str = "review";
 /// Title prefix of a turn's review tab.
 const REVIEW_TITLE_PREFIX: &str = "Review";
+/// Said of an open review whose files all changed on the same lines since.
+const NOTHING_LEFT: &str = "nothing left to apply";
 /// Said of the file of a judging test.
 const JUDGED_THIS_WORK: &str = "is the test of the plan that judged this work. \
     The agent did not write it.";
@@ -139,7 +141,7 @@ pub async fn after_turn(
             let id = &answer["flow"];
             reviews
                 .mutations
-                .opened(id, target, &work.base, &work.head, &flow["nodes"]);
+                .opened(id, target, (&work.base, &work.head), &flow);
             let nodes = (raw_nodes, nodes_of(&flow));
             reviews.tests.mapped(host, shown.review, id, nodes);
             if explain {
@@ -177,7 +179,11 @@ impl Work {
     pub(crate) fn note(&self, id: u64, review: &Review) -> String {
         let count = review.proposed.len();
         let files = if count == 1 { "file" } else { "files" };
-        let mut note = format!("Review {id} · {count} {files}");
+        let mut note = if count == 0 {
+            format!("Review {id} · {NOTHING_LEFT}")
+        } else {
+            format!("Review {id} · {count} {files}")
+        };
         if let Some(summary) = self.summary(review) {
             let _ = write!(note, "\n{summary}");
         }
@@ -378,6 +384,7 @@ fn join_diverged(
 ) -> Result<Vec<JoinFileResult>, String> {
     let params = json!({
         "repoPath": target.project_root,
+        "id": target.id,
         "base": base,
         "head": head,
         "files": files,

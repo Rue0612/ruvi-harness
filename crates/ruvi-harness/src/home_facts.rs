@@ -11,8 +11,11 @@ use crate::other_ruvis::OtherRuvis;
 use ruvi_harnessd::spend_format::format_usd;
 use serde_json::{Value, json};
 
+use crate::home::{About, project_ai};
 use crate::limits_rows::Limits;
 use crate::models_rows::{Choice, Choices};
+use crate::notices_view::count_on;
+use ruvi_harnessd::notices::Saved;
 
 /// The kind of agent that never starts (harness decision `0017`).
 const ACP: &str = "acp";
@@ -40,6 +43,10 @@ pub(crate) struct Facts {
     /// The one started last.
     pub(crate) last: Option<String>,
     pub(crate) worktrees: Option<usize>,
+    /// Commands that the user allows its agents.
+    pub(crate) commands: Option<usize>,
+    /// Notes that the project keeps for its agents.
+    pub(crate) notes: Option<usize>,
     /// Saved chats.
     pub(crate) chats: Option<usize>,
     /// Running agents, in every project.
@@ -47,8 +54,12 @@ pub(crate) struct Facts {
     /// The AI chosen for all, and the one chosen for chats.
     /// What all agents spent, of their limit.
     pub(crate) spent: Option<String>,
+    /// How much of it the user is told of; `None` without teams.
+    pub(crate) notices: Option<String>,
     pub(crate) default_ai: Option<Choice>,
     pub(crate) chats_ai: Option<Choice>,
+    /// Which AI answers in the project's chat, when the home is about it.
+    pub(crate) project_ai: Option<Choice>,
 }
 
 /// `err` in few words: the home has three rows for it.
@@ -60,7 +71,7 @@ pub(crate) fn told(err: &ClientError) -> String {
 }
 
 /// Asks the daemon what the home shows. Blocks.
-pub(crate) fn facts(place: &Place) -> Result<Facts, String> {
+pub(crate) fn facts(place: &Place, about: About) -> Result<Facts, String> {
     let client = DaemonClient::new(&place.socket);
     let backends = client
         .call("backend/list", &Value::Null)
@@ -96,16 +107,25 @@ pub(crate) fn facts(place: &Place) -> Result<Facts, String> {
         let cap = cost.cap.map(format_usd).unwrap_or_default();
         format!("{} of {cap}", format_usd(cost.used))
     });
+    // Without teams, or in an older daemon, there is nothing to choose.
+    let notices = client.call("notice/list", &Value::Null).ok();
+    let notices: Option<Saved> = notices.and_then(|list| serde_json::from_value(list).ok());
     Ok(Facts {
+        notices: notices.map(count_on),
         spent,
         chats_ai: choices.chats.or_else(|| choices.default.clone()),
         default_ai: choices.default,
+        project_ai: (about == About::Project)
+            .then(|| project_ai(place))
+            .flatten(),
         agents: agents
             .filter(|a| a["kind"] != ACP)
             .filter_map(|a| Some(a["id"].as_str()?.to_owned()))
             .collect(),
         last: backends["last"].as_str().map(str::to_owned),
         worktrees: count("worktree/list", "worktrees"),
+        commands: count("access/list", "commands"),
+        notes: count("memory/notes", "notes"),
         chats: count("chat/list", "chats"),
         running: running.map(|here| here + there),
     })

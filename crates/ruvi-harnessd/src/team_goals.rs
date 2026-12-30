@@ -26,6 +26,8 @@ use crate::team_files::TeamFiles;
 
 #[path = "team_goals_clash.rs"]
 mod clash;
+#[path = "team_goals_decide.rs"]
+mod decide;
 #[path = "team_drafts.rs"]
 mod drafts;
 #[path = "team_goals_end.rs"]
@@ -33,6 +35,7 @@ mod end;
 #[path = "team_goals_list.rs"]
 mod list;
 
+pub use self::access::TeamRequest;
 use self::clash::Clash;
 pub use self::clash::{ClashWhy, Reviewed, Side};
 use self::drafts::Draft;
@@ -390,9 +393,7 @@ impl Goals {
     /// for others or for the review.
     #[must_use]
     pub fn have_agent(&self, root: &Path, agent: &str) -> bool {
-        let kept = self.lock();
-        let mut goals = kept.goals_of(root);
-        goals.any(|goal| !goal.is_over() && goal.team.has_agent(agent))
+        self.lock().has_task(root, agent)
     }
 
     /// Whether the agent of chat `key` has a task of a goal, so the goal goes
@@ -475,6 +476,8 @@ impl Goals {
 fn number(id: &str) -> Option<u64> {
     id.strip_prefix(ID_PREFIX)?.parse().ok()
 }
+#[path = "team_goals_access.rs"]
+mod access;
 #[path = "team_goals_places.rs"]
 mod places;
 #[path = "team_goals_queue.rs"]

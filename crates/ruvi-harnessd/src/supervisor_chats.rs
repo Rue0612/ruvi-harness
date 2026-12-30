@@ -16,6 +16,7 @@ use crate::supervisor::{
     err_code, parse_params,
 };
 use crate::supervisor_agent::AgentIdParams;
+use crate::supervisor_project_chat::is_project_chat;
 use crate::worktrees::{WORKTREES_DIR, WorktreeStore, project_key};
 
 /// How every method here starts.
@@ -77,7 +78,7 @@ impl Supervisor {
         }
     }
 
-    fn chat_root(&self, repo_path: &std::path::Path) -> Result<PathBuf, RpcError> {
+    pub(crate) fn chat_root(&self, repo_path: &std::path::Path) -> Result<PathBuf, RpcError> {
         if let Some(root) = self.repo_cache.get(repo_path) {
             return Ok(root);
         }
@@ -105,6 +106,15 @@ impl Supervisor {
     fn handle_chat_save(&self, params: Value) -> RpcResult {
         let req: ChatSaveParams = parse_params(params)?;
         let key = self.chat_key(&req.chat)?;
+        let mut req = req;
+        if is_project_chat(&req.chat.id) {
+            let now = now();
+            req.blocks.iter_mut().for_each(|block| block.at = Some(now));
+            if self.keeps_project_chat_in_memory() {
+                self.project_chats.unsaved.save(&key, req.blocks);
+                return Ok(json!({ "saved": true }));
+            }
+        }
         let saved = self
             .chats
             .save(&key, &req.blocks)
@@ -148,7 +158,7 @@ impl Supervisor {
                 "model": chat.model,
                 "title": chat.title,
                 "lastUsed": chat.last_used,
-                "running": self.agents.get(&root, &chat.id).is_some(),
+                "running": self.is_running(&root, &chat.id),
             })
         });
         Ok(json!({ "chats": listed.collect::<Vec<_>>() }))
@@ -172,6 +182,9 @@ impl Supervisor {
     fn handle_chat_read(&self, params: Value) -> RpcResult {
         let req: ChatReadParams = parse_params(params)?;
         let key = self.chat_key(&req.chat)?;
+        if is_project_chat(&req.chat.id) && self.keeps_project_chat_in_memory() {
+            return Ok(json!(self.project_chats.unsaved.read(&key, req.from)));
+        }
         let page = self
             .chats
             .read_page(&key, req.from, req.revision)
@@ -184,6 +197,9 @@ impl Supervisor {
         let root = self.chat_root(&req.chat.repo_path)?;
         let key = ChatKey::new(&root, &req.chat.id).map_err(err_code(CHAT_ERROR))?;
         self.chats.load(&key).map_err(err_code(CHAT_ERROR))?;
+        if req.stop_if_running && is_project_chat(&req.chat.id) {
+            self.stop_project_answer(&key);
+        }
         let stopped = req.stop_if_running && self.close_agent(&root, &req.chat.id).is_some();
         let hold = self.chats.hold(&key).map_err(err_code(CHAT_ERROR))?;
         match self.chats.load(&key) {
@@ -193,9 +209,23 @@ impl Supervisor {
             Err(ChatError::NotFound(_)) if stopped => {}
             Err(err) => return Err(err_code(CHAT_ERROR)(err)),
         }
+        if self.requests.forget(&root, &req.chat.id) {
+            self.agents.changes().tell();
+        }
+        if is_project_chat(&req.chat.id) {
+            let store = WorktreeStore::open(&root, self.collective.data_dir())
+                .map_err(err_code(WORKTREE_ERROR))?;
+            self.forget_project_chat(&store, &key);
+        }
         // Only an empty one goes: what `chat/place` made and no agent used.
         let _ = std::fs::remove_dir(self.place_of_chat(&root, &req.chat.id));
         Ok(json!({ "deleted": req.chat.id }))
+    }
+
+    /// Whether an agent of the chat `id` runs.
+    fn is_running(&self, root: &Path, id: &str) -> bool {
+        let answers = |key| self.project_chats.is_answering(&key);
+        self.agents.get(root, id).is_some() || ChatKey::new(root, id).is_ok_and(answers)
     }
 
     fn place_of_chat(&self, root: &Path, id: &str) -> PathBuf {
@@ -215,6 +245,7 @@ impl Supervisor {
         if let Err(err) = kept {
             eprintln!("ruvi-harnessd: chat `{}`: {err}", slot.chat.id());
         }
+        self.start_capsule(slot);
     }
 
     /// Notes that the agent of `key` does a task of a team.
@@ -258,6 +289,7 @@ impl Supervisor {
         if let Err(err) = self.chats.tidy_all(days, awaited) {
             eprintln!("ruvi-harnessd: old chats are not deleted: {err}");
         }
+        self.tidy_project_chats();
         forget_unused(self.collective.data_dir(), DAY * days);
     }
 }

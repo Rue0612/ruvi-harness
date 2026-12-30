@@ -80,7 +80,7 @@ impl Supervisor {
             };
             let [base, current, other] = file.sides().map(|side| side.as_ref().map(|s| s.blob));
             let current = joiner.read(current)?;
-            match joiner.join(&file.path, base, current, other)? {
+            match joiner.join(&file.path, base, &current, other)? {
                 JoinOutcome::Joined { text, .. } => draft.put(&file.path, file.mode(), &text),
                 JoinOutcome::Deleted => draft.remove(&file.path),
                 JoinOutcome::Held(_) => draft.keep_current(&file),

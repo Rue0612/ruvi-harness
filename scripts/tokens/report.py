@@ -23,7 +23,7 @@ KINDS = {
     "talk": "conversation",
 }
 FILE_TOOLS = ("Read", "read_symbol", "read_slice")
-FINDING_TOOLS = ("Grep", "Glob", "search_text", "list_files", "repo_map")
+FINDING_TOOLS = ("Grep", "Glob", "search_text", "list_files", "repo_map", "find_uses")
 COMMAND_TOOLS = ("shell_cargo", "shell_git", "verify", "output_read", "lsp_diagnostics")
 RULES_END = "The rules end here."
 

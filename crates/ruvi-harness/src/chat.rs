@@ -30,6 +30,7 @@ use ruvi_plugin_sdk::protocol::{
 use ruvi_plugin_sdk::tokio::host::{Host, HostError};
 use serde_json::{Value, json};
 
+use crate::access_view::AccessView;
 use crate::chat_feed::{Feed, Opens};
 use crate::chat_history::Saver;
 use crate::chat_output::{self, ChatOut, TurnEnd};
@@ -40,6 +41,7 @@ use crate::mode::{Mode, SWITCH_MODE};
 use crate::models_rows::Choice;
 use crate::models_view::ModelsView;
 use crate::news::News;
+use crate::notes::Notes;
 use crate::outcome::{Agent, Outcomes};
 use crate::review::Reviews;
 use crate::sign_in_view::SignInView;
@@ -49,7 +51,7 @@ const TAB_TITLE_PREFIX: &str = "Chat";
 /// Drawn before the text in the input box.
 const INPUT_PROMPT: &str = "> ";
 /// Shown, dimmed, while the input box is empty.
-const INPUT_PLACEHOLDER: &str = "Message the agent; <CR> sends, <C-j> adds a line";
+const INPUT_PLACEHOLDER: &str = "Message the agent; Enter sends, Ctrl-j adds a line";
 /// Told when the user opens reasons that were not sent yet.
 const REASONS_HINT: &str = "these reasons go to the agent with your next message";
 /// Told when the user opens a review that is over.
@@ -100,6 +102,8 @@ pub struct Chats {
     reviews: Option<Reviews>,
     /// The reviews that wait for the user, and the reasons owed to agents.
     outcomes: Outcomes,
+    /// The notes of agents that wait for the user.
+    pub(crate) notes: Notes,
     /// Told when what waits for the user changes.
     news: News,
     /// Set when the chats are saved.
@@ -110,6 +114,8 @@ pub struct Chats {
     help: HelpAccess,
     /// Where the user chooses another AI when a plan ran out.
     models: ModelsView,
+    /// Where the user writes a command for an agent.
+    pub access: AccessView,
 }
 
 impl Chats {
@@ -159,6 +165,7 @@ impl Chats {
             .collect();
         let failed = failed.into_iter().map(|a| (a, SEE_FAILURE.to_owned()));
         failed
+            .chain(self.notes.needs())
             .chain(self.outcomes.needs())
             .map(|((root, id), what)| ((root.canonicalize().unwrap_or(root), id), what))
             .collect()
@@ -211,7 +218,8 @@ impl Chats {
         let (host, chats, outbox) = (host.clone(), self.clone(), chat.outbox.clone());
         let (target, worktree) = (chat.target.clone(), chat.worktree.clone());
         let feed = chat.feed.clone();
-        let wakes = chat.team.asleep || target.socket.generation() != chat.daemons_gone;
+        let closed = chat.team.asleep || target.socket.generation() != chat.daemons_gone;
+        let wakes = closed && !target.is_project();
         let limit_key = chat.keys.change_limit.clone();
         // Shown here, so it comes before anything else the chat is sent.
         show_sent(&feed, &message);
@@ -241,6 +249,7 @@ impl Chats {
                     limit_key: limit_key.clone(),
                 };
                 let ended = turn.run(chats.reviews.as_ref(), &chats.outcomes).await;
+                chats.notes.look_aside(&target, &feed);
                 if let Some(held) = ended.held {
                     let place = (&target, &feed, input);
                     if let Some(again) = chats.after_held(&host, place, sent, held).await {
@@ -274,7 +283,7 @@ impl Chats {
             return;
         };
         chat.mode = chat.mode.switched();
-        ai::show_status(host, p.input.0, chat.mode, chat.ai.as_ref());
+        ai::show_status(host, p.input.0, &chat.target, chat.mode, chat.ai.as_ref());
     }
 
     /// Takes a `chat/open`: shows what the block stands for.
@@ -289,11 +298,12 @@ impl Chats {
         let Some(opens) = chat.feed.opens(p.block) else {
             return;
         };
-        let (host, worktree) = (host.clone(), chat.worktree.clone());
+        let (host, worktree) = (host.clone(), chat.target.files(&chat.worktree));
         match opens {
             Opens::FailedTurn => chat.feed.settle(p.block),
             Opens::PlanWait => chat.plan_wait.open(p.block),
             Opens::Reasons => drop(tokio::spawn(async move { tell(&host, REASONS_HINT).await })),
+            Opens::Notes => self.open_notes(&host, chat),
             Opens::Review(review) => {
                 tokio::spawn(async move {
                     let focus = json!({ "review": review });
@@ -377,8 +387,8 @@ pub async fn open(
     // Only an agent that worked before can have work not yet reviewed.
     let earlier = start.goes_on || history.as_ref().is_ok_and(|blocks| !blocks.is_empty());
     let tab_params = TabOpenParams {
-        root: worktree.to_string_lossy().into_owned(),
-        title: Some(format!("{TAB_TITLE_PREFIX} {}", target.id)),
+        root: target.files(&worktree).to_string_lossy().into_owned(),
+        title: Some(target.title()),
         focus: true,
         transcript: false,
         chat: true,
@@ -394,8 +404,8 @@ pub async fn open(
     let input_params = UiInputOpenParams {
         tab: TabRef(tab),
         prompt: Some(INPUT_PROMPT.to_owned()),
-        placeholder: Some(INPUT_PLACEHOLDER.to_owned()),
-        keys: ai::box_keys(&start),
+        placeholder: Some(target.placeholder().to_owned()),
+        keys: ai::box_keys(&target, &start),
         images,
     };
     let input = host
@@ -423,14 +433,20 @@ pub async fn open(
         feed = feed.saved(saver.clone(), target.clone(), history.unwrap_or_default());
     }
     chats.outcomes.reopened(&target, &feed);
-    ai::show_status(host, input, start.mode, ai.as_ref());
+    // The daemon lets it only read, whatever this says.
+    let mode = if target.is_project() {
+        Mode::Plan
+    } else {
+        start.mode
+    };
+    ai::show_status(host, input, &target, mode, ai.as_ref());
     let chat = Chat {
         daemons_gone: target.socket.generation(),
         target,
         worktree,
         feed,
         outbox: Outbox::default(),
-        mode: start.mode,
+        mode,
         ai,
         keys: start.keys,
         team: InTeam::new(start.asleep),
@@ -438,10 +454,13 @@ pub async fn open(
     };
     chats.lock().insert(input, chat);
     chats.news.tell();
+    chats.look_at_notes(input);
     chats.catch_up(host, input, missed, earlier);
     Ok(input)
 }
 
+#[path = "chat_access.rs"]
+mod access;
 #[path = "chat_ai.rs"]
 mod ai;
 pub(crate) use ai::runs as running_ai;
@@ -453,6 +472,8 @@ mod asks;
 mod held;
 #[path = "chat_locate.rs"]
 mod locate;
+#[path = "chat_project.rs"]
+pub(crate) mod project;
 #[path = "chat_reviews.rs"]
 mod reviews;
 #[path = "chat_sign_in.rs"]

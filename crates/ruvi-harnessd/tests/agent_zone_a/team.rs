@@ -12,6 +12,7 @@ use super::explain::assert_unavailable;
 use super::git::git;
 use super::team_asks::is_answer;
 use super::team_clash::FIX_PROMPT;
+use super::team_decide::a_stuck_task_gets_the_users_text;
 use super::{BACKEND, Fixture, call};
 
 /// How the first message of a team's agent starts.
@@ -34,7 +35,7 @@ const SECRET: &str = "secret_of_the_test";
 pub const MANIFEST: &str = "[package]\nname = \"probe\"\nversion = \"0.1.0\"\nedition = \"2021\"\n";
 /// Longest any step of the team may take: some builds.
 const LONGEST: Duration = Duration::from_secs(180);
-const LOOK_EVERY: Duration = Duration::from_millis(50);
+pub const LOOK_EVERY: Duration = Duration::from_millis(50);
 
 /// Whether a team's agent got `prompt`.
 pub fn is_team_prompt(prompt: &str) -> bool {
@@ -253,6 +254,7 @@ pub fn a_team_does_its_plan() {
         json!([])
     );
 
+    a_stuck_task_gets_the_users_text(&sup, NEVER);
     // One more agent for the stuck task, and the goal is stopped under it.
     on(&sup, "team/retry", &json!({ "task": NEVER })).unwrap();
     wait_for(&sup, NEVER, "working");

@@ -3,15 +3,20 @@
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
+use std::path::Path;
 
 use collective::cartography::wire::{MAX_BLOB_BYTES, SkipReason as HelperSkip, SourcePosition};
 use collective::compact::cargo::compact_cargo_json;
+use collective::compact::stopped::error_lines;
 use collective::verify::fingerprint::{Content, Fingerprint, parse_sha256sum};
 use collective::verify::status::{STATUS_ARGS, WorktreeStatus, parse_status};
 use collective::verify::{ChangesOutcome, Step, StepResult, StepRunner, StepStatus};
+use ruvi_harness_sandbox::{PROTECTED_WORKTREE_FILES, is_mount_placeholder};
 
+use crate::agent_shell_cargo::{MISSING_CRATE, stopped_without_crate};
+use crate::agent_shell_git::ShellGit;
 use crate::agent_verify::Verifier;
-use crate::agent_zone_c::{ConsoleRun, plain_lines, status_line};
+use crate::agent_zone_c::{CommandConsole, ConsoleRun, plain_lines, status_line};
 use crate::cartography::{BlobIndex, DEFAULT_BLOB_TIMEOUT, SkipCause, index_blobs};
 
 /// Suffix of the files the syntax step parses.
@@ -52,16 +57,27 @@ impl Snapshot {
     /// Lists the changes of `verifier`'s worktree and hashes them, both in
     /// its Zone C.
     pub fn take(verifier: &Verifier) -> Self {
+        Self::of(&verifier.tools.git, verifier.tools.hasher.as_ref())
+    }
+
+    /// Lists the changes that `git` sees and hashes them with `hasher`.
+    pub fn of(git: &ShellGit, hasher: &dyn CommandConsole) -> Self {
         let args: Vec<String> = STATUS_ARGS.iter().map(|&arg| arg.to_owned()).collect();
-        let status = match verifier.tools.git.run(&args) {
-            Ok(run) if run.exit_code == Some(EXIT_OK) => Ok(parse_status(&run.stdout)),
+        let status = match git.run(&args) {
+            Ok(run) if run.exit_code == Some(EXIT_OK) => {
+                let mut listed = parse_status(&run.stdout);
+                listed.changes.retain(|change| {
+                    !is_sandboxs(&git.worktree().join(&change.path), &change.path)
+                });
+                Ok(listed)
+            }
             Ok(run) => Err(git_failure(&run)),
             Err(line) => Err(line),
         };
         let fingerprint = status
             .as_ref()
             .ok()
-            .and_then(|listed| fingerprint(verifier, listed));
+            .and_then(|listed| fingerprint(hasher, listed));
         Self {
             status,
             fingerprint,
@@ -69,8 +85,14 @@ impl Snapshot {
     }
 }
 
+/// Whether the file at `place`, `path` in the worktree, is only there for the
+/// sandbox, which covers what the agent may not write.
+fn is_sandboxs(place: &Path, path: &str) -> bool {
+    PROTECTED_WORKTREE_FILES.contains(&path) && is_mount_placeholder(place)
+}
+
 /// Hashes every present change in Zone C and combines the digests.
-fn fingerprint(verifier: &Verifier, status: &WorktreeStatus) -> Option<Fingerprint> {
+fn fingerprint(hasher: &dyn CommandConsole, status: &WorktreeStatus) -> Option<Fingerprint> {
     let present: Vec<&str> = status
         .changes
         .iter()
@@ -83,7 +105,7 @@ fn fingerprint(verifier: &Verifier, status: &WorktreeStatus) -> Option<Fingerpri
         args.extend(paths.iter().map(|&path| path.to_owned()));
         // A path that cannot be hashed (a directory, an unreadable file)
         // makes the run fail but still prints the others.
-        outputs.push(verifier.tools.hasher.run(&args).ok()?.stdout);
+        outputs.push(hasher.run(&args).ok()?.stdout);
     }
     let digests: BTreeMap<&str, &str> = outputs
         .iter()
@@ -243,15 +265,23 @@ impl StepRunner for LoopRunner<'_> {
             Ok(run) => run,
             Err(result) => return result,
         };
-        let rendered = compact_cargo_json(&run.stdout).render();
-        let mut lines = rendered.lines().map(str::to_owned);
-        let summary = lines.next().unwrap_or_default();
+        if stopped_without_crate(&run) {
+            return StepResult::new(Step::Check, StepStatus::Unavailable, MISSING_CRATE)
+                .with_details(error_lines(&run.stderr));
+        }
+        let report = compact_cargo_json(&run.stdout);
+        let rendered = report.render();
+        let mut lines: Vec<String> = rendered.lines().map(str::to_owned).collect();
+        let summary = lines.remove(0);
+        if report.success.is_none() && run.exit_code != Some(EXIT_OK) {
+            lines.extend(error_lines(&run.stderr));
+        }
         let status = if run.exit_code == Some(EXIT_OK) {
             StepStatus::Passed
         } else {
             StepStatus::Failed
         };
-        StepResult::new(Step::Check, status, summary).with_details(lines.collect())
+        StepResult::new(Step::Check, status, summary).with_details(lines)
     }
 }
 

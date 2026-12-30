@@ -215,11 +215,12 @@ impl Fixture {
         Some((base, head))
     }
 
-    fn join(&self, base: &str, head: &str, files: &Value) -> Value {
+    fn join(&self, id: &str, base: &str, head: &str, files: &Value) -> Value {
         self.call(
             "review/join",
             &json!({
                 "repoPath": self.repo,
+                "id": id,
                 "base": base,
                 "head": head,
                 "files": files,
@@ -265,6 +266,7 @@ fn two_agents_and_unsaved_edit_all_survive() {
         return;
     };
     let join_a = fx.join(
+        &id_a,
         &base_a,
         &head_a,
         &json!([{ "path": "src/lib.rs", "current": USER_UNSAVED_LIB }]),
@@ -281,6 +283,7 @@ fn two_agents_and_unsaved_edit_all_survive() {
     assert!(text_a.contains("3\n"), "{text_a}");
 
     let join_b = fx.join(
+        &id_b,
         &base_b,
         &head_b,
         &json!([{ "path": "src/lib.rs", "current": text_a }]),
@@ -312,6 +315,7 @@ fn work_after_a_rejected_change_is_joined_without_it() {
         return;
     };
     let answer = fx.join(
+        &id,
         &rejected,
         &head,
         &json!([{ "path": "src/lib.rs", "current": BASE_LIB }]),
@@ -324,6 +328,70 @@ fn work_after_a_rejected_change_is_joined_without_it() {
 }
 
 #[test]
+fn a_rejected_change_done_again_is_joined() {
+    let fx = Fixture::new(BASE_LIB);
+    let (id, worktree) = fx.new_worktree("agent-a");
+    write(&worktree, "src/lib.rs", AGENT_A_LIB.as_bytes());
+    write(&worktree, "src/new.rs", b"pub fn one() {}\n");
+    let Some((_, first)) = fx.prepare(&id) else {
+        return;
+    };
+    write(&worktree, "src/lib.rs", CONFLICT_AGENT.as_bytes());
+    write(&worktree, "src/new.rs", b"pub fn two() {}\n");
+    let (_, second) = fx.prepare(&id).expect("the same git");
+    // The user has neither the first version nor this one.
+    let last = CONFLICT_AGENT.replace("100", "1000");
+    write(&worktree, "src/lib.rs", last.as_bytes());
+    write(&worktree, "src/new.rs", b"pub fn three() {}\n");
+    let (_, head) = fx.prepare(&id).expect("the same git");
+    for rejected in [first, second] {
+        let answer = fx.join(
+            &id,
+            &rejected,
+            &head,
+            &json!([
+                { "path": "src/lib.rs", "current": BASE_LIB },
+                { "path": "src/new.rs", "current": null },
+            ]),
+        );
+        let Some(results) = results_or_skip(&answer) else {
+            return;
+        };
+        assert_eq!(results[0]["outcome"], "joined", "{answer}");
+        assert_eq!(results[0]["text"], last);
+        assert_eq!(results[1]["outcome"], "joined", "{answer}");
+        assert_eq!(results[1]["text"], "pub fn three() {}\n");
+    }
+}
+
+#[test]
+fn a_rejected_change_done_again_keeps_what_the_user_accepted_and_wrote() {
+    let fx = Fixture::new(BASE_LIB);
+    let (id, worktree) = fx.new_worktree("agent-a");
+    let both = AGENT_A_LIB.replace("    3\n", "    30\n");
+    write(&worktree, "src/lib.rs", both.as_bytes());
+    let Some((_, reviewed)) = fx.prepare(&id) else {
+        return;
+    };
+    // The user took `gamma`, not `alpha`, and wrote `beta`.
+    let user = AGENT_B_LIB.replace("    2\n", "    20\n");
+    let again = both.replace("    10\n", "    11\n");
+    write(&worktree, "src/lib.rs", again.as_bytes());
+    let (_, head) = fx.prepare(&id).expect("the same git");
+    let answer = fx.join(
+        &id,
+        &reviewed,
+        &head,
+        &json!([{ "path": "src/lib.rs", "current": user }]),
+    );
+    let Some(results) = results_or_skip(&answer) else {
+        return;
+    };
+    assert_eq!(results[0]["outcome"], "joined", "{answer}");
+    assert_eq!(results[0]["text"], again.replace("    2\n", "    20\n"));
+}
+
+#[test]
 fn same_function_edited_on_both_sides_is_joined_and_marked() {
     let fx = Fixture::new(SHARED_BASE);
     let (id_a, wt_a) = fx.new_worktree("agent-a");
@@ -332,6 +400,7 @@ fn same_function_edited_on_both_sides_is_joined_and_marked() {
         return;
     };
     let answer = fx.join(
+        &id_a,
         &base,
         &head,
         &json!([{ "path": "src/lib.rs", "current": SHARED_USER }]),
@@ -359,6 +428,7 @@ fn overlapping_conflict_is_held() {
         return;
     };
     let answer = fx.join(
+        &id_a,
         &base,
         &head,
         &json!([{ "path": "src/lib.rs", "current": CONFLICT_USER }]),
@@ -380,6 +450,7 @@ fn path_outside_diff_is_rejected() {
         return;
     };
     let answer = fx.join(
+        &id_a,
         &base,
         &head,
         &json!([{ "path": "Cargo.toml", "current": "x" }]),

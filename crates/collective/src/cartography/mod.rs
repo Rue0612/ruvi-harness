@@ -32,9 +32,12 @@ pub mod contracts;
 pub mod graph;
 mod index;
 pub mod join_check;
+mod lookup;
 pub mod names;
 pub mod reach;
+mod reexports;
 pub mod refs;
+mod std_names;
 pub mod stubs;
 pub mod symbol;
 pub mod wire;
@@ -46,15 +49,21 @@ mod arch_diff_tests;
 #[cfg(test)]
 mod ast1_tests;
 #[cfg(test)]
-mod graph_tests;
+pub(crate) mod graph_tests;
 #[cfg(test)]
 mod index_tests;
 #[cfg(test)]
 mod join_check_tests;
 #[cfg(test)]
+mod lookup_tests;
+#[cfg(test)]
 mod names_tests;
 #[cfg(test)]
+mod reexports_tests;
+#[cfg(test)]
 mod refs_tests;
+#[cfg(test)]
+mod std_names_tests;
 #[cfg(test)]
 mod symbol_tests;
 #[cfg(test)]

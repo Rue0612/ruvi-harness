@@ -7,15 +7,15 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use ruvi_harnessd::config::KeysConfig;
 use ruvi_plugin_sdk::protocol::{
-    Level, UiKeyParams, UiOpenResult, UiResizedParams, UiUpdateParams, View, ViewId, ViewKind,
-    ViewRef, methods,
+    Level, UiKeyParams, UiResizedParams, UiUpdateParams, View, ViewId, ViewKind, ViewRef, methods,
 };
 use ruvi_plugin_sdk::tokio::host::Host;
 use serde_json::{Value, json};
 
 use crate::limits_rows::{Figure, Limits, Row, Screen, Whose, limits, pick, title};
-use crate::mode::view_key;
+use crate::mode::{choices, view_key};
 use crate::models_view::ask;
+use crate::singleton_float::{self, FloatState};
 
 /// What the window sends for the key that takes a line.
 const CHOOSE: &str = "choose";
@@ -67,6 +67,7 @@ impl Open {
     /// The window as it is now, keeping what each line does.
     fn list(&mut self) -> View {
         let Screen { lines, rows } = self.screen();
+        let selectable = choices(&rows, |row| *row == Row::Text);
         self.rows = rows;
         let mut keys = vec![view_key(CHOOSE_KEY, CHOOSE, "choose")];
         if self.at.is_some() {
@@ -79,9 +80,32 @@ impl Open {
             width: Some(WIDTH),
             height: Some(HEIGHT),
             list: true,
-            cursor: None,
+            selectable: Some(selectable),
             keys,
+            ..View::default()
         }
+    }
+}
+
+impl FloatState for Open {
+    fn view_id(&self) -> ViewId {
+        ViewId(self.view)
+    }
+
+    fn set_view_id(&mut self, id: ViewId) {
+        self.view = id.0;
+    }
+
+    fn cols(&self) -> Option<u16> {
+        self.cols
+    }
+
+    fn set_cols(&mut self, cols: Option<u16>) {
+        self.cols = cols;
+    }
+
+    fn render(&mut self) -> View {
+        self.list()
     }
 }
 
@@ -116,7 +140,7 @@ impl LimitsView {
             Ok(limits) => limits,
             Err(problem) => return tell(host, Level::Warn, problem).await,
         };
-        let mut open = Open {
+        let open = Open {
             view: 0,
             cols: None,
             socket,
@@ -126,23 +150,8 @@ impl LimitsView {
             at: None,
             rows: Vec::new(),
         };
-        let list = open.list();
-        match host
-            .request::<_, UiOpenResult>(methods::UI_OPEN, &list)
-            .await
-        {
-            Ok(UiOpenResult {
-                view: ViewId(view),
-                cols,
-                ..
-            }) => {
-                open.view = view;
-                *self.lock() = Some(open);
-                if let Some(cols) = cols {
-                    self.lay_out(host, view, cols);
-                }
-            }
-            Err(err) => tell(host, Level::Error, err.message).await,
+        if let Some((view, cols)) = singleton_float::show(&self.open, host, open).await {
+            self.lay_out(host, view.0, cols);
         }
     }
 
@@ -253,3 +262,7 @@ async fn keep(socket: &Daemon, params: Value) -> Result<Limits, String> {
 async fn tell(host: &Host, level: Level, message: String) {
     crate::plugin::show(host, true, level, message).await;
 }
+
+#[cfg(test)]
+#[path = "limits_view_tests.rs"]
+mod tests;

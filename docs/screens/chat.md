@@ -18,7 +18,7 @@ From top to bottom:
 | --- | --- |
 | Place line, only for an agent on a map | The way to the agent (`project › team › goal › task`) and the keys to the map and to the next thing that waits. The small map is over the chat, and goes while it would cover text |
 | Blocks | The conversation, oldest first, one empty row between blocks. The chat follows new ones until you move |
-| Text box | `> ` and what you write, from 1 to 8 rows. Empty: `Message the agent; <CR> sends, <C-j> adds a line`. Pasted or named images are listed under the text |
+| Text box | `> ` and what you write, from 1 to 8 rows. Empty: `Message the agent; Enter sends, Ctrl-j adds a line`. Pasted or named images are listed under the text |
 | Statusline | The mode (Normal, Insert or Visual), the tab's name, then `Build` or `Plan` and the AI's name. `N pending` at the right end when something waits |
 
 A **panel** has a bar on its left and an empty row above and below. A **plain** block is only indented. The selected block has its own background, `❯` on its first row, and that row in bold. A message marked to reply to has a solid bar (`█`).
@@ -31,7 +31,7 @@ A **panel** has a bar on its left and an empty row above and below. A **plain** 
 | Agent's text | plain | Streams in as it is written | nothing |
 | Tool | `∵` | The tool and what it works on, paths from the agent's folder | Opens that file, only if it is inside the agent's folder |
 | End of turn | `■`, muted | `<agent> · turn ended`, what it spent, and why it stopped when that was not normal | nothing |
-| Review | panel, title in bold | `Review N · k files`, what to watch, and whether the agent is explaining or what that cost | Opens the review |
+| Review | panel, title in bold | `Review N · k files`, or `Review N · nothing left to apply` when your files changed in the same lines, what to watch, and whether the agent is explaining or what that cost | Opens the review |
 | Review ended | panel | What you kept, one line per file, and what happens to your reasons | On reasons not sent yet, says that they go with your next message |
 | Question, permission | panel, warning color | What is asked, with its answers below | see [Answering](#4-answering) |
 | Notice | muted | A note of the harness, such as `error: …` or `status: …` | On a failed turn, takes it off the pending list |
@@ -92,6 +92,8 @@ Other cards use the same block:
 | --- | --- |
 | `Your <AI> sign-in ended` | `Sign in again`, `Not now`. After signing in, your message goes out by itself ([0060](../decisions/0060-an-ended-sign-in-asks-in-the-chat.md)) |
 | `Your <AI> plan ran out`, or `<AI> has no usage left` | Wait and go on when it renews, try or go on now, pay for extra usage, choose another AI, stop. Which ones show depends on the AI. Paying is never selected at first ([0075](../decisions/0075-a-plan-that-ran-out-asks-once.md)) |
+| `<agent> asks for access` | `Write the command`, `Deny`. The first opens a window ([access.md](access.md)) |
+| `A command you allowed has changed` | `See the change`, `Deny`. The first opens the same window |
 | `One agent is enough`, when the plan needs no team | `One agent, start now`, `Several agents` |
 
 ![The plan of the AI ran out](https://raw.githubusercontent.com/Rue0612/ruvi-media/4c6092dc2ea5ec1a51532b71aac4ce3f436de5bb/ruvi-harness/screens-chat/11-plan-ran-out.png)
@@ -110,7 +112,7 @@ When it ends, the chat says what you kept. Your reject reasons go ahead of your 
 
 ### 6. What waits for you
 
-A question, a permission, an open review, unsent reasons and a failed turn count in `N pending`. `<C-n>` goes to the next one. `p`, `<leader>hp` or a click on the count lists them from every chat; `<CR>` goes to the message, `<C-t>` shows its card on the map ([Ruvi 0052](https://github.com/Rue0612/ruvi/blob/main/docs/decisions/0052-the-pending-list-leads-to-the-chat.md)).
+A question, a permission, an open review, unsent reasons, notes and a failed turn count in `N pending`. `<C-n>` goes to the next one. `p`, `<leader>hp` or a click on the count lists them from every chat; `<CR>` goes to the message, `<C-t>` shows its card on the map ([Ruvi 0052](https://github.com/Rue0612/ruvi/blob/main/docs/decisions/0052-the-pending-list-leads-to-the-chat.md)).
 
 ![What waits for you](https://raw.githubusercontent.com/Rue0612/ruvi-media/4c6092dc2ea5ec1a51532b71aac4ce3f436de5bb/ruvi-harness/screens-chat/06-pending.png)
 
@@ -119,6 +121,31 @@ A question, a permission, an open review, unsent reasons and a failed turn count
 `:Harness chat`, or `<leader>hc`, lists the project's chats in a window titled `Chats`, the last used first: the agent, `running` or how long ago, and the first message. `<CR>` goes on with one, also when its agent ended. `d` deletes it, after a question that starts on `Cancel` and that no single letter can confirm ([0024](../decisions/0024-saved-chats.md)).
 
 ![The saved chats](https://raw.githubusercontent.com/Rue0612/ruvi-media/4c6092dc2ea5ec1a51532b71aac4ce3f436de5bb/ruvi-harness/screens-chat/08-saved.png)
+
+### 8. The project's chat
+
+`:Harness` goes to it. It is a chat as the others, named `Project chat`, where you ask about the whole project ([0110](../decisions/0110-one-chat-for-each-project.md)). What differs:
+
+- It only reads, so there is no `Build` or `Plan`, no review and no permission. The statusline shows only the AI, and the empty box says `Message the project; Enter sends`.
+- `<C-a>` chooses the AI of the `Orchestrator`, which answers here.
+- `<CR>` on a tool's line opens your own file.
+- Nothing shows when the AI's conversation starts again: for you it is one chat.
+
+![The project's chat](https://raw.githubusercontent.com/Rue0612/ruvi-media/b836b6f4461a40950c5ef6416be3affeff930178/ruvi-harness/project-chat/chat.png)
+
+### 9. Notes of the agent
+
+An agent can write down a place or a command for the next ones. When it did, the turn ends with a line that waits, `2 notes to look at`. `<CR>` opens them as text, in a review of Ruvi that shows a list ([0103](../decisions/0103-memory-is-on-by-default.md)). Each note has its title, its text and the places it is about, which start with `at`. You change them as any text, and the keys of the review keep or leave out each one.
+
+![Two notes wait](https://raw.githubusercontent.com/Rue0612/ruvi-media/94279b93725039265c3d3f852115123f84f1d3ae/ruvi-harness/agent-notes/chat.png)
+
+![The notes as text, one kept and one being changed](https://raw.githubusercontent.com/Rue0612/ruvi-media/94279b93725039265c3d3f852115123f84f1d3ae/ruvi-harness/agent-notes/notes.png)
+
+When you finish, the line says what was kept. A note you left out is deleted. One with no answer, or that you changed into something that can't be checked, waits again with your text, and the line says why.
+
+![What came of them](https://raw.githubusercontent.com/Rue0612/ruvi-media/94279b93725039265c3d3f852115123f84f1d3ae/ruvi-harness/agent-notes/kept.png)
+
+![A changed note that was refused](https://raw.githubusercontent.com/Rue0612/ruvi-media/94279b93725039265c3d3f852115123f84f1d3ae/ruvi-harness/agent-notes/refused.png)
 
 ## Actions
 
@@ -191,12 +218,15 @@ Cards (questions and reviews), panels for blocks, a text box, notices, a popup w
 | A tab, never a side panel or split | [0005](../decisions/0005-v1-agent-chat-tab.md) |
 | Typed blocks drawn by Ruvi, modes, pending list | [Ruvi 0032](https://github.com/Rue0612/ruvi/blob/main/docs/decisions/0032-harness-chat-blocks-modes-pending.md), [0020](../decisions/0020-chat-blocks-and-pending.md) |
 | Questions in the chat, after you stop typing | [Ruvi 0044](https://github.com/Rue0612/ruvi/blob/main/docs/decisions/0044-questions-wait-for-typing.md), [Ruvi 0045](https://github.com/Rue0612/ruvi/blob/main/docs/decisions/0045-questions-in-the-chat.md), [0026](../decisions/0026-tool-questions-in-the-chat.md) |
+| One chat for the project, which only reads | [0110](../decisions/0110-one-chat-for-each-project.md) |
 | Messages wait for the turn | [0027](../decisions/0027-messages-wait-for-the-turn.md) |
+| Notes open as text, to change before you keep them | [0103](../decisions/0103-memory-is-on-by-default.md) |
 | Images | [Ruvi 0060](https://github.com/Rue0612/ruvi/blob/main/docs/decisions/0060-images-in-a-plugin-chat.md), [0065](../decisions/0065-images-go-to-the-agent.md) |
 
 Each record lists what was rejected and why.
 
 ## Not built yet
 
+- In the project's chat: agents opened from it, with a line for each, and their questions.
 - A message sent during a turn can't reach the agent in the middle of it ([0027](../decisions/0027-messages-wait-for-the-turn.md)).
 - A Ruvi whose chat is already open doesn't show the turns that another Ruvi starts ([0077](../decisions/0077-a-turn-outlives-its-ruvi.md)).

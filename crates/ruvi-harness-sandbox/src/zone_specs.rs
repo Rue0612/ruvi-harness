@@ -11,8 +11,9 @@ use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
+use crate::long_run::LongRun;
 use crate::path_guard::PathEscapeError;
 use crate::place::{Sandbox, Sandboxes};
 use crate::policy::SandboxPolicy;
@@ -23,7 +24,7 @@ use crate::worktree_guards::{collect_worktree_guards, fix_file};
 
 pub use crate::run_capped::MAX_ZONE_C_OUTPUT_BYTES;
 pub use crate::specs::{
-    COMMAND_TMP, StubGuard, ZoneASpec, ZoneCSpec, ZoneGit, is_mount_placeholder,
+    COMMAND_TMP, StubGuard, ZoneASpec, ZoneCSpec, ZoneGit, ZoneTool, is_mount_placeholder,
 };
 
 /// Default wall-clock timeout for Zone C console commands.
@@ -148,6 +149,31 @@ impl Sandboxes {
         Ok(wait_with_timeout(&mut sandbox, spec.timeout, input, stop)?)
     }
 
+    /// Starts `tool` in Zone C and lets it run until something ends it: the
+    /// moment `ends_at`, one of `stops` or a drop. What must outlast it, such as its
+    /// temporary directory, goes in `kept`.
+    ///
+    /// # Errors
+    /// The sandbox can't be made or started.
+    pub fn open_zone_c(
+        &self,
+        spec: &ZoneCSpec<'_>,
+        tool: &ZoneTool<'_>,
+        ends: (Instant, &[RunStop]),
+        kept: impl Send + 'static,
+    ) -> Result<LongRun, SandboxError> {
+        self.check()?;
+        let (mut request, guard) = zone_c_request(spec, tool.program.as_os_str(), &[])?;
+        // Mounted too, in case another mount covers the place it is in.
+        let itself = Mount::read_only(tool.program);
+        request.mounts.insert(tool.program.to_path_buf(), itself);
+        request.read.push(tool.program.to_path_buf());
+        request.execute.push(tool.program.to_path_buf());
+        request.terminals = tool.terminals;
+        let mut sandbox = self.sandbox(request);
+        Ok(LongRun::start(&mut sandbox, ends, (guard, kept))?)
+    }
+
     /// Fail-closed: nothing is prepared for a sandbox that nobody would make.
     fn check(&self) -> Result<(), SandboxError> {
         if !cfg!(target_os = "linux") {
@@ -169,12 +195,20 @@ impl Sandboxes {
         let mut policy = spec.policy();
         let shims = crate::shim_mounts::shim_mounts(spec, &policy.write)?;
         let mut mounts = BTreeMap::new();
-        let guard = collect_worktree_guards(
+        let mut guard = collect_worktree_guards(
             &mut mounts,
             spec.worktree,
             spec.git.link,
             spec.canary_env_file,
         )?;
+        if spec.read_only_worktree {
+            // The program can't make what isn't there, and neither could the
+            // sandbox, to cover it.
+            for path in guard.absent() {
+                mounts.remove(path);
+            }
+            guard = StubGuard::default();
+        }
         for dir in spec.hidden_dirs {
             mounts.insert(dir.to_path_buf(), Mount::nothing());
         }
@@ -301,6 +335,7 @@ fn zone_request(
         execute: policy.execute,
         mounts,
         network,
+        terminals: false,
         limits: policy.limits,
     }
 }

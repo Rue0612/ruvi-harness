@@ -67,6 +67,7 @@ impl IndexerSandbox {
             execute: runnable,
             mounts: BTreeMap::new(),
             network: Network::None,
+            terminals: false,
             limits: ResourceLimits {
                 cpu_secs: Some(INDEXER_CPU_SECS),
                 nofile: Some(INDEXER_NOFILE),

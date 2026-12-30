@@ -9,16 +9,18 @@
 
 use std::fmt::Debug;
 use std::path::PathBuf;
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use collective::compact::cargo::compact_cargo_json;
 use collective::compact::libtest::compact_test_output;
+use collective::compact::stopped::{error_lines, misses_crate};
 use ruvi_harness_sandbox::{
     CargoOutputKind, CargoShimDecision, ConsoleDecision, ConsolePolicyBroker, ConsoleRequest,
-    ExecutionMode, classify_cargo,
+    ExecutionMode, RunStop, classify_cargo,
 };
 use serde_json::{Value, json};
 
+use crate::agent_test_record::TestRecord;
 use crate::agent_zone_c::{
     CommandConsole, ConsoleRun, ShellAnswer, answer_with, plain_lines, string_args,
 };
@@ -36,24 +38,35 @@ pub const DENY_BROKER: &str =
 /// The execution mode of the agent's current turn, read by its tools. It
 /// starts as [`ExecutionMode::Plan`], so nothing builds before a turn says so.
 #[derive(Debug)]
-pub struct TurnMode(Mutex<ExecutionMode>);
+pub struct TurnMode(Mutex<(ExecutionMode, RunStop)>);
 
 impl Default for TurnMode {
     fn default() -> Self {
-        Self(Mutex::new(ExecutionMode::Plan))
+        Self(Mutex::new((ExecutionMode::Plan, RunStop::default())))
     }
 }
 
 impl TurnMode {
     /// Sets the mode of the turn about to run.
     pub fn set(&self, mode: ExecutionMode) {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = mode;
+        self.lock().0 = mode;
+    }
+
+    fn lock(&self) -> MutexGuard<'_, (ExecutionMode, RunStop)> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// The current turn's mode.
     #[must_use]
     pub fn get(&self) -> ExecutionMode {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.lock().0
+    }
+
+    /// The current turn's mode, and what ends the programs that may not
+    /// outlast the turn.
+    #[must_use]
+    pub fn turn(&self) -> (ExecutionMode, RunStop) {
+        self.lock().clone()
     }
 
     /// Sets `mode` for one turn: when the guard drops, however the turn
@@ -61,18 +74,21 @@ impl TurnMode {
     /// never keep a Build turn's rights.
     #[must_use]
     pub fn for_turn(&self, mode: ExecutionMode) -> TurnModeGuard<'_> {
-        self.set(mode);
+        *self.lock() = (mode, RunStop::default());
         TurnModeGuard(self)
     }
 }
 
-/// Puts a [`TurnMode`] back to Plan when the turn it was set for ends.
+/// Puts a [`TurnMode`] back to Plan when the turn it was set for ends, and ends
+/// the programs that the turn left open.
 #[derive(Debug)]
 pub struct TurnModeGuard<'a>(&'a TurnMode);
 
 impl Drop for TurnModeGuard<'_> {
     fn drop(&mut self) {
-        self.0.set(ExecutionMode::Plan);
+        let mut turn = self.0.lock();
+        turn.0 = ExecutionMode::Plan;
+        turn.1.stop();
     }
 }
 
@@ -82,6 +98,7 @@ pub struct ShellCargo {
     console: Box<dyn CommandConsole>,
     worktree: PathBuf,
     mode: std::sync::Arc<TurnMode>,
+    tests: Option<TestRecord>,
 }
 
 impl ShellCargo {
@@ -97,7 +114,15 @@ impl ShellCargo {
             console,
             worktree,
             mode,
+            tests: None,
         }
+    }
+
+    /// Records how the agent's tests end, in the project's memory.
+    #[must_use]
+    pub fn with_test_record(mut self, tests: Option<TestRecord>) -> Self {
+        self.tests = tests;
+        self
     }
 
     /// Classifies and runs `arguments` (`{ "args": [...] }`).
@@ -127,8 +152,6 @@ impl ShellCargo {
             args: &args,
             cwd: &self.worktree,
             worktree: &self.worktree,
-            writable_paths: &[],
-            wants_network: false,
         };
         if !matches!(
             ConsolePolicyBroker.evaluate(&request),
@@ -136,7 +159,14 @@ impl ShellCargo {
         ) {
             return Err(DENY_BROKER.to_owned());
         }
-        Ok((self.console.run(&args)?, output))
+        let tests = self.tests.as_ref();
+        let tests = tests.filter(|_| output == CargoOutputKind::TestText);
+        let before = tests.and_then(TestRecord::files);
+        let run = self.console.run(&args)?;
+        if let Some(tests) = tests {
+            tests.ran(&args, before, &run);
+        }
+        Ok((run, output))
     }
 }
 
@@ -158,11 +188,41 @@ pub fn definition() -> Value {
     })
 }
 
+/// What the agent reads when a crate is not on this computer.
+pub(crate) const MISSING_CRATE: &str = "a crate is not downloaded, and commands have no internet: \
+    the user can download the crates of the project's Cargo.lock with `cargo fetch`";
+
+/// Whether Cargo stopped before it built anything, because a crate is not
+/// on this computer.
+pub(crate) fn stopped_without_crate(run: &ConsoleRun) -> bool {
+    run.exit_code.is_some_and(|code| code != 0)
+        && run.stdout.trim().is_empty()
+        && misses_crate(&run.stderr)
+}
+
+/// `rendered`, then Cargo's own error when the run has no result.
+fn with_reason(rendered: String, no_result: bool, run: &ConsoleRun) -> String {
+    let mut lines = vec![rendered];
+    if no_result && run.exit_code != Some(0) {
+        lines.extend(error_lines(&run.stderr));
+    }
+    if stopped_without_crate(run) {
+        lines.push(MISSING_CRATE.to_owned());
+    }
+    lines.join("\n")
+}
+
 /// The compact rendering for `output`, then how the run ended.
 fn answer(run: &ConsoleRun, output: CargoOutputKind) -> ShellAnswer {
     let body = match output {
-        CargoOutputKind::CompilerJson => compact_cargo_json(&run.stdout).render(),
-        CargoOutputKind::TestText => compact_test_output(&run.stdout).render(),
+        CargoOutputKind::CompilerJson => {
+            let report = compact_cargo_json(&run.stdout);
+            with_reason(report.render(), report.success.is_none(), run)
+        }
+        CargoOutputKind::TestText => {
+            let report = compact_test_output(&run.stdout);
+            with_reason(report.render(), report.totals.is_none(), run)
+        }
         CargoOutputKind::Plain => {
             plain_lines(&format!("{}\n{}", run.stdout, run.stderr), MAX_PLAIN_LINES)
         }

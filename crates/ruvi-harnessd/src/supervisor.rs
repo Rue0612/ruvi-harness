@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 
 use crate::agent_help::HelpStore;
 use crate::agents::AgentTable;
+use crate::allowed::requests::AccessRequests;
 use crate::allowed::store::AllowedCommands;
 use crate::cartography::CartographyState;
 use crate::chats::Chats;
@@ -21,15 +22,21 @@ use crate::explain::PendingExplains;
 use crate::lifetime::Lifetime;
 use crate::limits::Limits;
 use crate::models::Models;
+use crate::notices::Notices;
 use crate::peer::PeerAsk;
 use crate::plan_limits::PlanLimits;
+use crate::project_chat::ProjectChats;
+use crate::project_memory::ProjectMemories;
 pub use crate::quotas::{DEFAULT_MAX_GLOBAL_AGENTS, DEFAULT_MAX_GLOBAL_COMMANDS, GlobalQuotas};
 use crate::quotas::{QuotaEnforcer, QuotaError, QuotaSnapshot};
 use crate::registry::TaskRepoRegistry;
 use crate::shared::SharedDir;
 use crate::sign_in_start::SigningIn;
+use crate::supervisor_access::ACCESS_METHODS;
 use crate::supervisor_chats::CHAT_METHODS;
+use crate::supervisor_project_chat::PROJECT_CHAT_METHODS;
 use crate::supervisor_repo_cache::RepoRootCache;
+use crate::supervisor_roadmap::ROADMAP_METHODS;
 use crate::supervisor_sign_in::SIGN_IN_METHODS;
 use crate::supervisor_team::TEAM_METHODS;
 use crate::supervisor_turns::TURN_METHODS;
@@ -98,14 +105,22 @@ pub struct Supervisor {
     pub(crate) explains: PendingExplains,
     /// The chats kept on disk.
     pub(crate) chats: Chats,
+    /// The project's chat, and its answers that run.
+    pub(crate) project_chats: ProjectChats,
+    /// What agents found out about each project.
+    pub(crate) memories: ProjectMemories,
     /// Bounded cache of verified `repo_path -> repo_root` resolutions.
     pub(crate) repo_cache: RepoRootCache,
     /// What teams of agents work on.
     pub(crate) goals: Goals,
     /// The commands the user allowed in each project.
     pub(crate) allowed: AllowedCommands,
+    /// What agents asked access for, and what they may run once.
+    pub(crate) requests: AccessRequests,
     /// The spending limits the user chose.
     pub(crate) limits: Limits,
+    /// What the user wants to be told of.
+    pub(crate) notices: Notices,
     /// The plans that ran out.
     pub(crate) plans: PlanLimits,
     /// The AI models the user chose.
@@ -167,9 +182,13 @@ impl Supervisor {
             config_file: None,
             goals: Goals::new(Arc::clone(agents.changes()), team_files, areas),
             allowed: AllowedCommands::new(collective.data_dir()),
+            requests: AccessRequests::default(),
             chats: Chats::new(collective.data_dir()),
+            project_chats: ProjectChats::default(),
+            memories: ProjectMemories::new(collective.data_dir()),
             models: Models::new(&shared),
             limits: Limits::of(&shared),
+            notices: Notices::of(&shared),
             // Each project asks for itself, so a yes to pay never counts in another.
             plans: PlanLimits::new(collective.data_dir()),
             repo_cache: RepoRootCache::default(),
@@ -291,9 +310,6 @@ impl Supervisor {
             "task/list" => self.handle_task_list(),
             "task/attach_repo" => self.handle_task_attach(params),
             "task/detach_repo" => self.handle_task_detach(params),
-            "task/record_turn" => self.handle_task_record_turn(params),
-            "task/quota_exhausted" => self.handle_task_quota_exhausted(params),
-            "task/resume" => self.handle_task_resume(params),
             "repo/list" => self.handle_repo_list(),
             "worktree/new" => self.handle_worktree_new(params),
             "worktree/list" => self.handle_worktree_list(params),
@@ -322,11 +338,23 @@ impl Supervisor {
             "model/set" => self.handle_model_set(params),
             _ if method.starts_with(SIGN_IN_METHODS) => self.dispatch_sign_in(method, params, peer),
             "plan/answer" => self.handle_plan_answer(params),
+            "memory/waiting" => self.handle_memory_waiting(params),
+            "memory/notes" => self.handle_memory_notes(params),
+            "memory/change" => self.handle_memory_change(params),
+            "memory/forget" => self.handle_memory_forget(params),
+            "memory/answer" => self.handle_memory_answer(params),
             "limit/list" => self.handle_limit_list(params),
+            "notice/list" => self.handle_notice_list(),
+            "notice/set" => self.handle_notice_set(params),
             "limit/set" => self.handle_limit_set(params),
             _ if method.starts_with(CHAT_METHODS) => self.dispatch_chat(method, params),
+            _ if method.starts_with(PROJECT_CHAT_METHODS) => {
+                self.dispatch_project_chat(method, params)
+            }
             _ if method.starts_with(TURN_METHODS) => self.dispatch_turn(method, params, peer),
             _ if method.starts_with(TEAM_METHODS) => self.dispatch_team(method, params),
+            _ if method.starts_with(ACCESS_METHODS) => self.dispatch_access(method, params),
+            _ if method.starts_with(ROADMAP_METHODS) => self.dispatch_roadmap(method, params),
             "backend/list" => Ok(self.handle_backend_list()),
             _ => Err((METHOD_NOT_FOUND, format!("unknown method `{method}`"))),
         }
@@ -385,6 +413,8 @@ pub(crate) mod end;
 pub(crate) mod leases;
 #[path = "supervisor_limits.rs"]
 mod limits;
+#[path = "supervisor_notices.rs"]
+mod notices;
 #[path = "supervisor_tasks.rs"]
 mod tasks;
 

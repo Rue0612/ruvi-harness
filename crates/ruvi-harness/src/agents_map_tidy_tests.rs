@@ -347,3 +347,31 @@ fn tidy_does_not_stall_current_thread_runtime_timers() {
         );
     });
 }
+
+/// A map that is tidy already is not drawn again, so its keys have to go on
+/// working without that.
+#[tokio::test]
+async fn the_keys_work_again_after_a_press_that_moves_nothing() {
+    use crate::agents_map::Open;
+    use crate::test_daemon::Ruvi;
+
+    let mut ruvi = Ruvi::new();
+    let agents_map = AgentsMap::default();
+    *agents_map.lock() = Some(Open {
+        flow: 1,
+        agents: std::collections::HashMap::new(),
+        elsewhere: std::collections::HashMap::new(),
+        teams: std::collections::HashMap::new(),
+        tidy: Some(Tidy::default()),
+        socket: PathBuf::from("/nowhere/daemon.sock").into(),
+    });
+    let host = ruvi.host.clone();
+    // Nothing to put back yet: this takes nothing from the next press.
+    agents_map.untidy(&host).await;
+    for _ in 0..2 {
+        assert!(agents_map.lock().as_ref().unwrap().tidy.is_some());
+        let answer = json!(null);
+        let ((), told) = tokio::join!(agents_map.tidy(&host), ruvi.take("ui/notify", &answer));
+        assert_eq!(told["message"], "the map is tidy already");
+    }
+}
