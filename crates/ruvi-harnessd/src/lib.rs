@@ -41,6 +41,7 @@ pub mod agent_mcp;
 pub mod agent_mcp_service;
 #[cfg(unix)]
 pub mod agent_memory_answer;
+pub mod agent_memory_kept;
 pub mod agent_memory_propose;
 pub mod agent_memory_search;
 pub mod agent_output;

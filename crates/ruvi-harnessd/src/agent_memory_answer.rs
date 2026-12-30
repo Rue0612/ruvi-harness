@@ -37,7 +37,7 @@ pub struct NoteText {
 }
 
 impl NoteText {
-    fn of(note: &StoredNote) -> Self {
+    pub(crate) fn of(note: &StoredNote) -> Self {
         let front = &note.frontmatter;
         Self {
             id: front.id.clone(),

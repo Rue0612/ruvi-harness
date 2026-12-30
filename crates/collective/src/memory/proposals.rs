@@ -77,6 +77,27 @@ impl Memory {
         self.purge(at_ms, id, PurgeReason::Forgotten)
     }
 
+    /// The notes that other tasks may get, and the quarantined ones, newest
+    /// first. The rest still wait for an answer in their own task.
+    #[must_use]
+    pub fn kept(&self) -> Vec<&StoredNote> {
+        let of_all = |note: &&StoredNote| note.status.promoted || note.status.quarantined;
+        let mut kept: Vec<&StoredNote> = self.notes().filter(of_all).collect();
+        kept.sort_by_key(|note| std::cmp::Reverse(note.frontmatter.created_seq));
+        kept
+    }
+
+    /// Deletes note `id`, one of [`Self::kept`], because the user says so.
+    ///
+    /// # Errors
+    /// No such note is kept, or the memory can't be written.
+    pub fn forget(&mut self, at_ms: u64, id: &str) -> Result<(), MemoryError> {
+        if !self.kept().iter().any(|note| note.frontmatter.id == id) {
+            return Err(MemoryError::Unknown(id.to_owned()));
+        }
+        self.purge(at_ms, id, PurgeReason::Forgotten)
+    }
+
     fn waits(&self, task: &str, id: &str) -> Result<&StoredNote, MemoryError> {
         let mut waiting = self.waiting(task).into_iter();
         waiting
