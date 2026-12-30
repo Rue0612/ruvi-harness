@@ -199,6 +199,7 @@ mod supervisor_team_back;
 #[cfg(unix)]
 mod supervisor_team_clash;
 mod supervisor_team_contracts;
+mod supervisor_team_decide;
 #[cfg(unix)]
 mod supervisor_team_review;
 mod supervisor_team_run;

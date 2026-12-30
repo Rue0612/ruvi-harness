@@ -86,6 +86,8 @@ pub enum TaskState {
     NeedsReview,
     Stuck,
     Done,
+    /// The user wants the goal without it.
+    LeftOut,
     /// One that a newer daemon knows.
     #[serde(other)]
     Other,
@@ -190,6 +192,9 @@ pub struct Task {
     /// The agents that gave up on it.
     #[serde(default)]
     pub closed: Option<Vec<Closed>>,
+    /// While it is stuck: the tasks that can't be done without it.
+    #[serde(default)]
+    pub built_on: Vec<String>,
     /// The calls of its agent that wait for the user's yes.
     #[serde(default)]
     pub asks: Option<Vec<Ask>>,
@@ -254,6 +259,9 @@ pub struct OtherGoal {
 pub struct Closed {
     pub agent: String,
     pub why: String,
+    /// What it spent.
+    #[serde(default)]
+    pub tokens: Option<u64>,
 }
 
 impl Task {
@@ -330,6 +338,12 @@ impl Goal {
             GoalState::Draft => 1,
             _ => self.tasks.iter().filter(|t| t.needs_user()).count(),
         }
+    }
+
+    /// How many tasks it has, without those that the user left out.
+    pub fn total(&self) -> usize {
+        let is_in = |task: &&Task| task.state != TaskState::LeftOut;
+        self.tasks.iter().filter(is_in).count()
     }
 
     /// Whether nobody works on it any more, for good.
