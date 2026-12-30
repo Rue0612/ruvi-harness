@@ -64,6 +64,28 @@ impl AgentsMap {
         Some((open.tidy.take()?, open.socket.clone()))
     }
 
+    /// Gives `tidy` back when no card moved: the map is not drawn again then,
+    /// and its keys have to go on working.
+    fn not_moved(&self, tidy: Tidy) {
+        if let Some(open) = self.lock().as_mut() {
+            open.tidy.get_or_insert(tidy);
+        }
+    }
+
+    /// Takes the places before the last tidy-up of cards that are still on
+    /// the map of `tidy`. A team or a goal that is gone has none to go to.
+    fn last(&self, tidy: &Tidy) -> Option<Born> {
+        let mut undo = self.undo();
+        while let Some(mut back) = undo.pop() {
+            back.teams.retain(|id, _| tidy.board.teams.contains_key(id));
+            back.goals.retain(|id, _| tidy.goals.contains(id));
+            if !(back.teams.is_empty() && back.goals.is_empty()) {
+                return Some(back);
+            }
+        }
+        None
+    }
+
     fn undo(&self) -> std::sync::MutexGuard<'_, Vec<Born>> {
         self.undo.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -73,12 +95,13 @@ impl AgentsMap {
         let Some((tidy, socket)) = self.drawn() else {
             return;
         };
-        let found = match tokio::task::spawn_blocking(move || tidy.moves()).await {
+        let (found, tidy) = match tokio::task::spawn_blocking(move || (tidy.moves(), tidy)).await {
             Ok(found) => found,
             Err(err) if err.is_panic() => std::panic::resume_unwind(err.into_panic()),
             Err(_) => return,
         };
         let Some((moved, back)) = found else {
+            self.not_moved(tidy);
             let message = "the map is tidy already".to_owned();
             return show(host, true, Level::Info, message).await;
         };
@@ -86,6 +109,7 @@ impl AgentsMap {
         self.undo().push(back);
         if let Err(err) = move_cards(socket, moved).await {
             self.undo().pop();
+            self.not_moved(tidy);
             let message = format!("the map was not tidied: {err}");
             show(host, true, Level::Error, message).await;
         }
@@ -96,13 +120,11 @@ impl AgentsMap {
         let Some((tidy, socket)) = self.drawn() else {
             return;
         };
-        let Some(mut back) = self.undo().pop() else {
-            return;
+        let Some(back) = self.last(&tidy) else {
+            return self.not_moved(tidy);
         };
-        // A team or a goal that is gone since has no place to go back to.
-        back.teams.retain(|id, _| tidy.board.teams.contains_key(id));
-        back.goals.retain(|id, _| tidy.goals.contains(id));
         if let Err(err) = move_cards(socket, back).await {
+            self.not_moved(tidy);
             let message = format!("the map was not put back: {err}");
             show(host, true, Level::Error, message).await;
         }
