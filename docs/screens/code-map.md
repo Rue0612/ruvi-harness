@@ -12,6 +12,8 @@ Ruvi draws both views and moves in them; its page is [The parts of a program](ht
 
 ## States
 
+![The folders of a program, with a dot on what changed](https://raw.githubusercontent.com/Rue0612/ruvi-media/5255a04fa80fa8b605a4588b2b6806568f266833/ruvi-harness/code-map/folders.png)
+
 ![Into a folder, a part and one that it uses, then from above and back](https://raw.githubusercontent.com/Rue0612/ruvi-media/8ac268af74bde1b8c04bccd18c48a2885eb836e1/ruvi-harness/code-map/walk.gif)
 
 ![One part, with what it is for and what changed](https://raw.githubusercontent.com/Rue0612/ruvi-media/8ac268af74bde1b8c04bccd18c48a2885eb836e1/ruvi-harness/code-map/one-part.png)
