@@ -8,6 +8,7 @@ pub mod history;
 pub mod note;
 pub mod provenance;
 pub mod scoring;
+pub mod search;
 pub mod store;
 
 #[cfg(test)]

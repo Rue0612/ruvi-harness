@@ -60,6 +60,7 @@ fn it_reads_and_only_opens_agents() {
             "list_files",
             "search_text",
             "ruvi_help",
+            "memory_search",
             own[0],
             own[1],
             own[2],

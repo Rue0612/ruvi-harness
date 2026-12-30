@@ -18,7 +18,7 @@ From top to bottom:
 | --- | --- |
 | Place line, only for an agent on a map | The way to the agent (`project › team › goal › task`) and the keys to the map and to the next thing that waits. The small map is over the chat, and goes while it would cover text |
 | Blocks | The conversation, oldest first, one empty row between blocks. The chat follows new ones until you move |
-| Text box | `> ` and what you write, from 1 to 8 rows. Empty: `Message the agent; <CR> sends, <C-j> adds a line`. Pasted or named images are listed under the text |
+| Text box | `> ` and what you write, from 1 to 8 rows. Empty: `Message the agent; Enter sends, Ctrl-j adds a line`. Pasted or named images are listed under the text |
 | Statusline | The mode (Normal, Insert or Visual), the tab's name, then `Build` or `Plan` and the AI's name. `N pending` at the right end when something waits |
 
 A **panel** has a bar on its left and an empty row above and below. A **plain** block is only indented. The selected block has its own background, `❯` on its first row, and that row in bold. A message marked to reply to has a solid bar (`█`).
@@ -127,7 +127,7 @@ A question, a permission, an open review, unsent reasons and a failed turn count
 
 `:Harness` goes to it. It is a chat as the others, named `Project chat`, where you ask about the whole project ([0110](../decisions/0110-one-chat-for-each-project.md)). What differs:
 
-- Its own agent only reads, so there is no `Build` or `Plan`, no review and no permission. The statusline shows only the AI, and the empty box says `Message the project; <CR> sends`.
+- Its own agent only reads, so there is no `Build` or `Plan`, no review and no permission. The statusline shows only the AI, and the empty box says `Message the project; Enter sends`.
 - `<C-a>` chooses the AI of the `Orchestrator`, which answers here.
 - `<CR>` on a tool's line opens your own file.
 - Nothing shows when the AI's conversation starts again: for you it is one chat.

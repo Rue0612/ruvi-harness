@@ -86,6 +86,7 @@ impl ReaderSandbox {
             execute,
             mounts: BTreeMap::new(),
             network: Network::None,
+            terminals: false,
             limits: ResourceLimits {
                 cpu_secs: Some(READER_CPU_SECS),
                 nofile: Some(DEFAULT_CONSOLE_NOFILE),

@@ -3,8 +3,10 @@
 use std::path::PathBuf;
 use std::process::Command;
 
+use collective::cartography::graph::SymbolGraph;
 use collective::cartography::symbol::{FileSymbols, SymbolRecord};
 use ruvi_harnessd::agent_file_create::FileCreator;
+use ruvi_harnessd::agent_find_uses::{ProjectUses, UsesSource};
 use ruvi_harnessd::agent_surgical::{FileReader, SymbolSource};
 use ruvi_harnessd::agent_surgical_edit::FileWriter;
 use ruvi_harnessd::agent_surgical_map::{MapFiles, MapQuery, MapSource};
@@ -79,8 +81,9 @@ impl SymbolSource for Host {
     }
 }
 
-impl MapSource for Host {
-    fn files(&self, query: MapQuery<'_>) -> Result<MapFiles, String> {
+impl Host {
+    /// Each tracked Rust file that matches `query`, indexed as it is now.
+    fn indexed(&self, query: MapQuery<'_>) -> Result<Vec<(String, BlobIndex)>, String> {
         let list = ["ls-files".into(), "*.rs".into()];
         let list = Program("git", self.root.clone()).run(&list)?.stdout;
         let paths: Vec<&str> = list.lines().filter(|path| query.matches(path)).collect();
@@ -90,16 +93,46 @@ impl MapSource for Host {
             .collect::<Result<Vec<_>, _>>()
             .map_err(|err| err.to_string())?;
         let blobs: Vec<&[u8]> = texts.iter().map(Vec::as_slice).collect();
+        let answers = self.index(&blobs)?;
+        Ok(paths.into_iter().map(str::to_owned).zip(answers).collect())
+    }
+}
+
+impl MapSource for Host {
+    fn files(&self, query: MapQuery<'_>) -> Result<MapFiles, String> {
         let mut found = MapFiles::default();
-        for (path, indexed) in paths.iter().zip(self.index(&blobs)?) {
+        for (path, indexed) in self.indexed(query)? {
             match indexed {
-                BlobIndex::Symbols { symbols, .. } => found.files.push(
-                    FileSymbols::new((*path).to_owned(), symbols)
-                        .map_err(|err| format!("{err:?}"))?,
-                ),
+                BlobIndex::Symbols { symbols, .. } => found
+                    .files
+                    .push(FileSymbols::new(path, symbols).map_err(|err| format!("{err:?}"))?),
                 BlobIndex::Skipped(_) => found.unindexed += 1,
             }
         }
         Ok(found)
+    }
+}
+
+impl UsesSource for Host {
+    fn uses(&self) -> Result<ProjectUses, String> {
+        let mut unindexed = 0;
+        let mut files = Vec::new();
+        for (path, indexed) in self.indexed(MapQuery::default())? {
+            match indexed {
+                BlobIndex::Symbols { symbols, refs } => files.push((
+                    FileSymbols::new(path, symbols).map_err(|err| format!("{err:?}"))?,
+                    refs,
+                )),
+                BlobIndex::Skipped(_) => unindexed += 1,
+            }
+        }
+        let inputs: Vec<_> = files
+            .iter()
+            .map(|(symbols, refs)| (symbols, refs))
+            .collect();
+        Ok(ProjectUses {
+            graph: SymbolGraph::build(&inputs),
+            unindexed,
+        })
     }
 }

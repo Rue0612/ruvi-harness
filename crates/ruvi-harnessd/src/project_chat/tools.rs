@@ -15,6 +15,7 @@ use crate::agent_diagnostics::TOOL_LSP_DIAGNOSTICS;
 use crate::agent_file_search::{TOOL_LIST_FILES, TOOL_SEARCH_TEXT};
 use crate::agent_help::TOOL_RUVI_HELP;
 use crate::agent_mcp_service::{AgentToolService, McpCaller, TOOLS_CALL, TOOLS_LIST};
+use crate::agent_memory_search::TOOL_MEMORY_SEARCH;
 use crate::agent_output_read::{TOOL_OUTPUT_READ, tool_error, tool_text};
 use crate::agent_surgical::{TOOL_READ_SLICE, TOOL_READ_SYMBOL};
 use crate::agent_surgical_map::TOOL_REPO_MAP;
@@ -43,6 +44,7 @@ const READING_TOOLS: &[&str] = &[
     TOOL_LIST_FILES,
     TOOL_SEARCH_TEXT,
     TOOL_RUVI_HELP,
+    TOOL_MEMORY_SEARCH,
 ];
 /// Most bytes of messages in one answer.
 const FOUND_BYTES: usize = 12 * 1024;

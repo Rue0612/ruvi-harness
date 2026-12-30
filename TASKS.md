@@ -50,9 +50,10 @@ Daemon, three zones, quotas, worktrees, driver agents, tool permission dialog, `
 - [x] Walkthrough of each review
 - [x] Explanations and their cache, in the daemon
 - [x] A call by a name that the standard library has too is not a sure link ([decision 0108](./docs/decisions/0108-a-common-name-proves-no-link.md))
+- [x] Links follow a module's `use`, and a path through a type uses the type ([decision 0109](./docs/decisions/0109-links-through-use-and-types.md))
 - [ ] The review map tells an unsure link from a sure one
 - [ ] Whose method a call is, from the types written in the code
-- [ ] The code map next, in this order. First, agents can ask it who uses something and what may break (being built)
+- [ ] The code map next, in this order. First, agents can ask it who uses something and what may break. Done (`find_uses`)
 - [ ] Then your own map, opened on what changed since your last look
 - [ ] Code map in levels: programs, then their parts, then functions. The drawing comes first
 - [ ] Follow an action step by step, for you and for agents
@@ -67,6 +68,7 @@ Daemon, three zones, quotas, worktrees, driver agents, tool permission dialog, `
 - [x] Wasted calls in the flight recorder ([design](./docs/flight-recorder-design.md))
 - [x] Surgical reads and edits for agents ([design](./docs/surgical-tools-design.md))
 - [x] `repo_map` for agents, of the code as it is now ([design](./docs/surgical-tools-design.md))
+- [x] `find_uses` for agents: who uses a symbol, asked before changing it ([design](./docs/surgical-tools-design.md))
 - [x] `list_files`, `search_text` and `create_file` for agents without a terminal ([design](./docs/surgical-tools-design.md))
 - [x] Red→Green proofs and gate badges in the review ([design](./docs/test-proofs-design.md))
 - [x] Review signals without a model: untested functions, new use of processes, network and files ([design](./docs/reviewer-design.md))
@@ -77,12 +79,12 @@ Daemon, three zones, quotas, worktrees, driver agents, tool permission dialog, `
 - [x] Notes, event log and single writer, on by default ([decision 0103](./docs/decisions/0103-memory-is-on-by-default.md))
 - [x] The daemon opens each project's memory, with a switch for each project
 - [x] The daemon notes by itself which test failed with which change, with surprise, promotion and decay
-- [ ] Agents get the titles that fit their task and `memory_search`; a note that is used lasts longer
+- [x] Agents get the titles that fit their task and `memory_search`; a note that is used lasts longer
 - [ ] Agents propose notes with `memory_propose`, and you say yes on one card at the end of a task
 - [ ] Surprise of a test outside the blast radius of an edit, once the code graph resolves more links
 - [ ] A note with a command that worked, or a name that doesn't match the code, can pass to other tasks, each only after your yes. No note when the code map already answers
 - [ ] Quarantine and purge
-- [ ] Stable first-prompt block
+- [x] Stable first-prompt block
 - [ ] Export notes, and read committed ones as `repo`
 - [ ] `:harnessstats`
 - [ ] Benchmark gates (§8 of the design)
@@ -99,7 +101,8 @@ Daemon, three zones, quotas, worktrees, driver agents, tool permission dialog, `
 ## v2: agents working together
 
 - [x] 2.3 Many tasks on one screen, as part of the team map (with `teams` on)
-- [ ] 2.4 AI reviewer on demand, after the Collective ([design](./docs/reviewer-design.md))
+- [x] "Test the tests" is the `t` key of the whole review map instead of a node, and each function shows its result
+- [ ] 2.4 AI reviewer on demand, after the Collective ([design](./docs/reviewer-design.md)). On the review map it is the `f` key, "Find problems with another AI", and runs only when asked
 - [ ] README and demo GIF for v2
 
 ## v3: remote, routing and proofs
@@ -117,9 +120,9 @@ No version yet.
 - [ ] Time-Travel: go back to earlier states of an agent's work
 - [ ] A/B Duel: two models on the same task
 - [ ] `:harnessteach`: skip what you already know
-- [ ] Tool plugins, like the agent ones: engines, tools and others, for example to test in a browser or take screenshots of what an agent is testing in its sandbox. Needs its own proposal first. The proposal starts with letting agents test terminal programs. Plugins speak MCP, and the terminal tool comes first, in five pull requests: two in Ruvi, two here and one in a new repository. Approved to start on 2026-12-29; the first pull request, in Ruvi, is merged. The screens are being redrawn: watching the agent opens a new terminal window. A live picture-in-picture inside Ruvi is for the graphical version only
+- [ ] Tool plugins, like the agent ones: engines, tools and others, for example to test in a browser or take screenshots of what an agent is testing in its sandbox. Needs its own proposal first. The proposal starts with letting agents test terminal programs. Plugins speak MCP, and the terminal tool comes first, in five pull requests: two in Ruvi, two here and one in a new repository. Approved to start on 2026-12-29; the two in Ruvi are merged. The harness can already take tools you add ([decision 0114](./docs/decisions/0114-tools-you-add-speak-mcp.md)); the terminal tool itself is not written yet. The screens are being redrawn: watching the agent opens a new terminal window. A live picture-in-picture inside Ruvi is for the graphical version only
 - [ ] Test a program together with the agent, smallest version, after the terminal tool: the agent takes it up to the point you ask, in a shared terminal; you use it; you give it back with a note
 - [ ] History mode of the team map: finished goals, search in them, ask the AI about them, and let the AI build a map from old ones. How long they are kept is decided then
-- [ ] The map of the plan, next to the architecture map. The plan lives in the harness: drawn by code from the plan, with no AI, so it costs no tokens and updates by itself. No design yet. It gets a second view, a board (kanban) beside the map, that shows what each agent is doing. The board is approved: a columns layout of Ruvi's map (Ruvi `T8.20`, done). A task can carry an optional source and its id in an outside service. The plan is already saved for each project; no screen uses it yet
+- [ ] The map of the plan, next to the architecture map. The plan lives in the harness: drawn by code from the plan, with no AI, so it costs no tokens and updates by itself. The first screens are done (`:Harness plan`, [screen](./docs/screens/plan.md)): a map by stage and a board by status, not yet showing what each agent is doing. The board is approved: a columns layout of Ruvi's map (Ruvi `T8.20`, done). A task can carry an optional source and its id in an outside service. The plan is already saved for each project and can take the tasks of `TASKS.md`
 - [ ] One connection plugin for each outside service, Jira first: it brings its tasks to the board and, if you allow it, sends the state back
 - [ ] A warning for text that is not real English, as one more layer against prompt injection. No design yet

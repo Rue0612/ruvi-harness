@@ -39,6 +39,8 @@ use crate::home::{About, Home};
 use crate::plan_text::{PlanTexts, WRITTEN};
 use crate::prompt_context::PromptContext;
 #[cfg(unix)]
+use crate::roadmap_view::RoadmapView;
+#[cfg(unix)]
 use crate::team_waits::TeamWaits;
 #[cfg(unix)]
 use crate::worktrees_view::WorktreesView;
@@ -72,6 +74,9 @@ mod project;
 #[cfg(unix)]
 #[path = "plugin_restart.rs"]
 mod restart;
+#[cfg(unix)]
+#[path = "plugin_roadmap.rs"]
+mod roadmap;
 #[cfg(unix)]
 #[path = "plugin_tabs.rs"]
 mod tabs;
@@ -141,6 +146,8 @@ struct Plugin {
     #[cfg(unix)]
     map: AgentsMap,
     #[cfg(unix)]
+    roadmap: RoadmapView,
+    #[cfg(unix)]
     waits: TeamWaits,
     #[cfg(unix)]
     teams: AreasScreen,
@@ -174,6 +181,8 @@ impl Plugin {
             home,
             #[cfg(unix)]
             map: AgentsMap::default(),
+            #[cfg(unix)]
+            roadmap: RoadmapView::default(),
             #[cfg(unix)]
             waits: TeamWaits::default(),
             #[cfg(unix)]
@@ -320,6 +329,7 @@ impl Plugin {
         match sub {
             Subcommand::Home => return self.open_project(),
             Subcommand::Map => return self.open_map(),
+            Subcommand::Plan => return self.open_plan(),
             Subcommand::Teams => return self.open_teams(false),
             Subcommand::Chat => return self.list_chats(),
             Subcommand::SignIn(agent) => return self.show_sign_ins(agent),

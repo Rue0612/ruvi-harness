@@ -5,6 +5,7 @@ use super::ambient::{Ambient, ambient_with_expanded, join_strs};
 use super::graph::{GraphFile, MAX_CANDIDATES, NodeId};
 use super::index::{NameIndex, ScopeView};
 use super::names::shared_scope;
+use super::reexports::Reexports;
 use super::refs::{RefKind, SymbolRef};
 use super::std_names::is_std_method;
 use super::symbol::{SymbolKind, SymbolRecord};
@@ -12,6 +13,7 @@ use super::symbol::{SymbolKind, SymbolRecord};
 /// The resolution of one reference from one symbol.
 pub(super) struct Lookup<'s, 'p, 'a> {
     pub(super) names: &'p NameIndex<'a>,
+    pub(super) reexports: &'p Reexports<'a>,
     pub(super) file: u32,
     pub(super) graph_file: &'a GraphFile,
     pub(super) scope: ScopeView<'s, 'p, 'a>,
@@ -33,13 +35,26 @@ impl<'a> Lookup<'_, '_, 'a> {
         self.across(key)
     }
 
-    /// Whether `targets` may not be what `reference` calls: there are
-    /// several, or the name alone can't tell them from a method of the
-    /// standard library, as in `items.len()`. A longer path, a `use` of the
+    /// The type that `key` goes through, as `Disk` in `Disk::new` or in
+    /// `Disk::Full`: its variants and derived methods aren't symbols.
+    pub(super) fn owner(&self, key: &[&'a str], expanded: &mut Vec<&'a str>) -> Vec<NodeId> {
+        let Some((_, owner)) = key.split_last() else {
+            return Vec::new();
+        };
+        let mut found = self.resolve(owner, expanded);
+        found.retain(|&node| self.names.is_type(node));
+        found
+    }
+
+    /// Whether `targets` may not be what `reference` names: there are
+    /// several (the `impl` blocks of a type don't count beside it), or the
+    /// name alone can't tell them from a method of the standard library, as in `items.len()`. A longer path, a `use` of the
     /// name or a function of the same file does tell.
     pub(super) fn is_guess(&self, reference: &SymbolRef, targets: &[NodeId]) -> bool {
-        let [target] = targets else {
-            return !targets.is_empty();
+        let target = match targets {
+            [] => return false,
+            [target] => target,
+            _ => return !self.names.is_one_type(targets),
         };
         let [name] = reference.path.as_slice() else {
             return false;
@@ -129,38 +144,14 @@ impl<'a> Lookup<'_, '_, 'a> {
         (!found.is_empty()).then(|| bounded(dedup(found)))
     }
 
-    /// Candidates in the source's crate, else anywhere in the tree.
-    fn across(&self, key: &[&str]) -> Vec<NodeId> {
-        match collect_bounded(self.names.matching_in_crate(self.file, key)) {
-            TierMatch::Bounded(nodes) => nodes,
-            TierMatch::TooMany => Vec::new(),
-            TierMatch::Empty => match collect_bounded(self.names.matching_global(key)) {
-                TierMatch::Bounded(nodes) => nodes,
-                TierMatch::Empty | TierMatch::TooMany => Vec::new(),
-            },
+    /// Candidates in the source's crate, else anywhere in the tree, else
+    /// through the `use` items of the modules that `key` goes through.
+    fn across(&self, key: &[&'a str]) -> Vec<NodeId> {
+        let found = self.names.across(self.file, key);
+        if found.is_empty() {
+            return bounded(dedup(self.reexports.follow(self.names, key)));
         }
-    }
-}
-
-/// Outcome of scanning one tier up to [`MAX_CANDIDATES`] + 1 matches.
-enum TierMatch {
-    Empty,
-    Bounded(Vec<NodeId>),
-    TooMany,
-}
-
-fn collect_bounded(iter: impl Iterator<Item = NodeId>) -> TierMatch {
-    let mut nodes = Vec::new();
-    for node in iter {
-        if nodes.len() == MAX_CANDIDATES {
-            return TierMatch::TooMany;
-        }
-        nodes.push(node);
-    }
-    if nodes.is_empty() {
-        TierMatch::Empty
-    } else {
-        TierMatch::Bounded(nodes)
+        found
     }
 }
 

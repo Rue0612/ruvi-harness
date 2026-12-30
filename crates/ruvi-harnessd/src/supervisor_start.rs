@@ -8,37 +8,34 @@ use ruvi_harness_sandbox::RunStop;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::agent_accepted::{AcceptedCode, WithAcceptedCode};
 use crate::agent_chat_read::MarkedMessages;
 use crate::agent_diagnostics::EditorDiagnostics;
-use crate::agent_help::WithHelp;
-use crate::agent_mcp_service::AgentToolService;
 use crate::agent_rules::{self, MAX_PROJECT_RULES_BYTES, PROJECT_RULES_FILE};
 use crate::agent_shell_cargo::TurnMode;
 use crate::agent_stats::AgentStats;
-use crate::agent_team_forms::WithTeamForms;
 use crate::agent_turn_asks::TurnAsks;
-use crate::agents::{AGENTS_DIR, AgentInfo, AgentSlot, Claim, LaunchInputs, launch};
-use crate::agents_launch::LaunchError;
-use crate::allowed::request_tool::WithRequests;
+use crate::agents::{AgentInfo, AgentSlot, Claim, LaunchInputs, launch};
+use crate::agents_launch::{LaunchError, harness_mcp_servers};
 use crate::backend::BackendCapabilities;
 use crate::chats::{Chat, ChatKey, Hold, Talk, WorksFor, now};
 use crate::config_backends::BackendConfig;
 use crate::last_agent;
 use crate::models::ModelUse;
-use crate::project_chat::tools::ProjectChatTools;
 use crate::sign_in::SignInError;
 use crate::supervisor::end::restarting;
 use crate::supervisor::{
     AGENT_ERROR, CHAT_ERROR, NOT_SIGNED_IN, RpcError, RpcResult, Supervisor, WORKTREE_ERROR,
     err_code, parse_params,
 };
-use crate::supervisor_agent::{AgentIdParams, ConsolePlace};
+use crate::supervisor_agent::AgentIdParams;
 use crate::supervisor_models::check_name;
 use crate::supervisor_project_chat::{is_project_chat, only_answers};
-use crate::supervisor_team_talk::AgentTalk;
+use crate::supervisor_tools::ConsolePlace;
 use crate::worktrees::closed::delete;
-use crate::worktrees::{AgentGit, AgentWorktree, WorktreeStore, project_key};
+use crate::worktrees::{AgentGit, AgentWorktree, WorktreeStore};
+
+#[path = "supervisor_start_tools.rs"]
+mod tools;
 
 /// The agent's own git directory, inside its directory.
 const GIT_DIR: &str = "git";
@@ -76,6 +73,13 @@ struct Start<'a> {
 struct Reads {
     /// What it hears when its conversation starts.
     told: Option<String>,
+}
+
+impl Start<'_> {
+    /// Whether the agent's provider knows nothing of the chat yet.
+    fn is_new_talk(&self) -> bool {
+        !self.resume.is_some_and(Chat::has_session)
+    }
 }
 
 impl Supervisor {
@@ -271,20 +275,11 @@ impl Supervisor {
             .map_err(err_code(AGENT_ERROR))
     }
 
-    /// The forms that the agent in `worktree` can send, once it is in a team.
-    fn agent_talk(&self, store: &WorktreeStore, worktree: &AgentWorktree) -> AgentTalk {
-        AgentTalk {
-            supervisor: self.clone(),
-            root: store.repo_root().to_path_buf(),
-            agent: worktree.id.clone(),
-        }
-    }
-
     /// What the agent hears before anything else: the rules, when its
     /// conversation starts, and what happened to a chat that goes on.
     fn told_at_start(&self, start: &Start<'_>) -> Result<Option<String>, RpcError> {
         let mut told = Vec::new();
-        if !start.resume.is_some_and(Chat::has_session) {
+        if start.is_new_talk() {
             told.extend(self.rules(start.store, start.saved)?);
         }
         if let Some(reads) = &start.reads {
@@ -307,23 +302,6 @@ impl Supervisor {
             .and_then(|saved| store.text_at(&saved, PROJECT_RULES_FILE, MAX_PROJECT_RULES_BYTES))
             .map_err(err_code(WORKTREE_ERROR))?;
         Ok(agent_rules::tell(&self.config.rules, &project))
-    }
-
-    /// An agent's own `tools`, with what it shares with others: its requests
-    /// for access, accepted code, the talk of its team and Ruvi's help.
-    fn shared_tools(
-        &self,
-        tools: Arc<dyn AgentToolService>,
-        accepted: &Arc<AcceptedCode>,
-        talk: AgentTalk,
-        mode: &Arc<TurnMode>,
-        stats: &Arc<AgentStats>,
-    ) -> Arc<dyn AgentToolService> {
-        let asks = Box::new(talk.clone());
-        let tools = WithRequests::new(tools, asks, Arc::clone(mode), Arc::clone(stats));
-        let tools = Arc::new(WithAcceptedCode::new(Arc::new(tools), Arc::clone(accepted)));
-        let tools = Arc::new(WithTeamForms::new(tools, Box::new(talk), Arc::clone(stats)));
-        Arc::new(WithHelp::new(tools, self.help.clone(), Arc::clone(stats)))
     }
 
     /// Starts the agent in its worktree, keeps its chat and lists it.
@@ -350,18 +328,16 @@ impl Supervisor {
             let problem = "cannot find the ruvi-harnessd executable";
             (AGENT_ERROR, problem.to_owned())
         })?;
-        let data_dir = self.collective.data_dir();
-        let agent_dir = data_dir
-            .join(AGENTS_DIR)
-            .join(project_key(store.repo_root()))
-            .join(&worktree.id);
+        let agent_dir = self.agents_dir(store).join(&worktree.id);
         let git = AgentGit::new(agent_dir.join(GIT_DIR));
+        let plugins = self.installed_tools(start.reads.is_some())?;
+        let mcp_servers = harness_mcp_servers(&own_program, &plugins);
         let turn_mode = Arc::new(TurnMode::default());
         let asks = Arc::new(TurnAsks::default());
         let commands = RunStop::default();
         let diagnostics = Arc::new(EditorDiagnostics::new(worktree.path.clone()));
         let marked = Arc::new(MarkedMessages::default());
-        let stats = Arc::new(AgentStats::open(data_dir, &worktree.id));
+        let stats = Arc::new(AgentStats::open(self.collective.data_dir(), &worktree.id));
         let place = ConsolePlace {
             repo_root: store.repo_root(),
             backend,
@@ -373,20 +349,16 @@ impl Supervisor {
             agent_dir: &agent_dir,
             own_program: &own_program,
             commands: commands.clone(),
+            plugins,
         };
-        let (tools, accepted) = self.console_tools(place, &turn_mode, &asks);
+        let (tools, accepted, notes) = self.console_tools(place, &turn_mode, &asks);
         let accepted = Arc::new(accepted);
         let tools = tools
             .with_stats(Arc::clone(&stats))
             .with_diagnostics(Arc::clone(&diagnostics))
             .with_marked(Arc::clone(&marked));
-        let talk = self.agent_talk(store, worktree);
-        let tools = Arc::new(tools);
-        let mut tools = self.shared_tools(tools, &accepted, talk, &turn_mode, &stats);
-        if start.reads.is_some() {
-            let (root, chat) = (store.repo_root().to_path_buf(), start.hold.key().clone());
-            tools = Arc::new(ProjectChatTools::new(tools, self.clone(), root, chat));
-        }
+        let shared = (&accepted, notes.as_ref(), &turn_mode, &stats);
+        let tools = self.shared_tools(&start, Arc::new(tools), shared);
         let number = start.resume.map_or(0, |chat| chat.memory);
         let told_first = self.told_at_start(&start)?;
         let claim = Arc::new(claim(store, worktree, start.hold)?);
@@ -403,11 +375,13 @@ impl Supervisor {
             own_program: &own_program,
             lease_id: start.lease_id,
             mcp_service: tools,
+            mcp_servers,
             turn_mode,
             asks,
             commands,
             editor_diagnostics: diagnostics,
             marked,
+            notes,
             accepted,
             stats,
             changes: Arc::clone(self.agents.changes()),

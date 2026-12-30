@@ -123,6 +123,7 @@ impl MergeFileSandbox {
             execute,
             mounts: BTreeMap::new(),
             network: Network::None,
+            terminals: false,
             limits: ResourceLimits {
                 cpu_secs: Some(MERGE_CPU_SECS),
                 nofile: Some(DEFAULT_CONSOLE_NOFILE),
