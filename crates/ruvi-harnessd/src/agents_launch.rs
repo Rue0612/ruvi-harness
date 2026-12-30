@@ -372,6 +372,7 @@ fn start_servers(
         input.worktree.id.clone(),
         kill_target,
         input.commands.clone(),
+        input.notes.clone(),
     );
     let proxy = EgressProxyServer::start(
         dirs.proxy_dir.join(DEFAULT_PROXY_SOCKET_NAME),

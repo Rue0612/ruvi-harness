@@ -1,6 +1,6 @@
 # 0115. The code map shows what changed
 
-Proposed, 2026-12-30. The look and the folders are accepted (Rue).
+Accepted, 2026-12-30. The look and the folders are accepted (Rue).
 
 **Decision:** `:harness code-map` shows the parts of a program and who uses whom, and marks those that changed since the user last looked.
 
@@ -9,7 +9,7 @@ Proposed, 2026-12-30. The look and the folders are accepted (Rue).
 - **A card is a name,** and a dot when the part changed. The rest is beside the one part the user opens: the first sentence of its own `//!` comment, and what changed, in the titles of the commits. No model writes on it.
 - **The first folders come from the code,** as the teams do: links, and files that change together.
 - **`o` makes others.** By what works together, from the code. By what each part does, or as the user says, by an agent. The folders are a suggestion on the map until `y`, and `u` goes back.
-- **The agent can't change what is true.** It gives names, and which part goes where. An answer that leaves a part out, has one twice or makes one up is refused, and it gets one more try. It runs only when the user asks, in the sandbox of the project's chat, which only reads. It has no chat, is on no list, and everything of it is deleted after the answer.
+- **The agent can't change what is true.** It gives names, and which part goes where. An answer that leaves a part out, has one twice or makes one up is refused, and it gets one more try. It runs only when the user asks, in the sandbox of the project's chat, which only reads, and without the project's notes. It has no chat, is on no list, and everything of it is deleted after the answer.
 - **Folders and places are kept,** in one file for each project in the harness's data: names of parts, with a folder, a column and a row. A new part joins the folder it is most linked to. The file says nothing about when the user looked.
 - **One commit per project is saved,** the one the user saw last, when the map closes. With it goes the time, to know when it is too old. The next look replaces both. They are deleted after `code_map_days` (30), also when the map isn't opened again, by the project's daemon: it looks when it starts and every hour. `0` writes nothing, and nothing is marked as changed.
 

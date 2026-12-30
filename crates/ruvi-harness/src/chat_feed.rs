@@ -21,9 +21,11 @@ use tokio::sync::mpsc;
 
 use crate::chat::Target;
 use crate::chat_history::{Saver, TOGETHER, writer};
-use crate::chat_marks::Mark;
 use crate::chat_output::{ChatOut, clean};
 use crate::news::News;
+
+#[path = "chat_feed_find.rs"]
+mod find;
 
 #[path = "chat_feed_stream.rs"]
 mod stream;
@@ -50,6 +52,8 @@ pub enum Opens {
     File(String),
     /// A turn that failed. Seeing it is all there is to do.
     FailedTurn,
+    /// The notes of the chat's agent that wait.
+    Notes,
     /// The reasons that go with the user's next message.
     Reasons,
     /// A settled plan wait notice; opening it offers to change the choice.
@@ -143,7 +147,12 @@ impl Feed {
             if let Some(names) = block.names {
                 state.opens.insert(id, Opens::File(names));
             }
-            shown.push(ChatBlock { id, kind, text });
+            shown.push(ChatBlock {
+                id,
+                kind,
+                text,
+                task: None,
+            });
         }
         drop(state);
         let tab = TabRef(self.tab);
@@ -200,38 +209,6 @@ impl Feed {
         state.waiting.insert(id);
         self.send_waiting(&state);
         Some(id)
-    }
-
-    /// The line of the last review, when the chat never showed how it ended.
-    #[must_use]
-    pub fn unfinished_review(&self) -> Option<u64> {
-        let state = self.lock();
-        let last = state.shown.iter().rev().find(|(_, (kind, _))| {
-            matches!(kind, ChatBlockKind::Review | ChatBlockKind::ReviewEnded)
-        });
-        last.and_then(|(id, (kind, _))| (*kind == ChatBlockKind::Review).then_some(*id))
-    }
-
-    /// The blocks that end with `words` and don't wait for the user.
-    #[must_use]
-    pub fn settled_with(&self, words: &str) -> Vec<(u64, String)> {
-        let state = self.lock();
-        let shown = state.shown.iter();
-        shown
-            .filter(|(id, (_, text))| text.ends_with(words) && !state.waiting.contains(id))
-            .map(|(id, (_, text))| (*id, text.clone()))
-            .collect()
-    }
-
-    /// The notices that start with `tag`, and what follows it.
-    #[must_use]
-    pub fn notices(&self, tag: &str) -> Vec<(u64, String)> {
-        let state = self.lock();
-        let notices = state.shown.iter().filter_map(|(id, (kind, text))| {
-            let rest = text.strip_prefix(tag)?;
-            (*kind == ChatBlockKind::Notice).then(|| (*id, rest.to_owned()))
-        });
-        notices.collect()
     }
 
     /// The tab the chat is in.
@@ -339,7 +316,15 @@ impl Feed {
             shown.clone_from(&text);
         }
         let tab = TabRef(self.tab);
-        self.call(methods::CHAT_UPDATE, &ChatUpdateParams { tab, block, text });
+        self.call(
+            methods::CHAT_UPDATE,
+            &ChatUpdateParams {
+                tab,
+                block,
+                text,
+                task: None,
+            },
+        );
     }
 
     /// The block no longer waits for the user.
@@ -363,29 +348,6 @@ impl Feed {
     #[must_use]
     pub fn opens(&self, block: u64) -> Option<Opens> {
         self.lock().opens.get(&block).cloned()
-    }
-
-    /// The blocks the user marked, in the order given. One the chat no
-    /// longer has is left out.
-    #[must_use]
-    pub fn marked(&self, blocks: &[u64]) -> Vec<Mark> {
-        let state = self.lock();
-        let is_agent =
-            |(_, (kind, _)): &(&u64, &(ChatBlockKind, String))| *kind == ChatBlockKind::Agent;
-        let last = state.shown.iter().rev().find(is_agent).map(|(id, _)| *id);
-        let mark = |id: &u64| {
-            let (kind, text) = state.shown.get(id)?;
-            Some(Mark {
-                kind: *kind,
-                text: text.clone(),
-                words: match state.opens.get(id) {
-                    Some(Opens::File(words)) => Some(words.clone()),
-                    _ => None,
-                },
-                last: last == Some(*id),
-            })
-        };
-        blocks.iter().filter_map(mark).collect()
     }
 
     fn settle_where(&self, settled: impl Fn(u64, Option<&Opens>) -> bool) {
@@ -470,7 +432,12 @@ impl Feed {
         state.waiting = state.waiting.split_off(&oldest);
         state.origins = state.origins.split_off(&oldest);
         state.shown.insert(id, (kind, text.clone()));
-        let blocks = vec![ChatBlock { id, kind, text }];
+        let blocks = vec![ChatBlock {
+            id,
+            kind,
+            text,
+            task: None,
+        }];
         let tab = TabRef(self.tab);
         self.call(methods::CHAT_APPEND, &ChatAppendParams { tab, blocks });
         id

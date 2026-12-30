@@ -6,13 +6,17 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+use ruvi_harnessd::agent_memory_search::TOOL_MEMORY_SEARCH;
 use ruvi_harnessd::code_organize::QUESTION_START;
 use serde_json::{Value, json};
 
+use super::fake_driver::tool_answer;
 use super::{Fixture, STALL_LIMIT, call, git};
 
 /// How the daemon asks after a wrong answer.
 const AGAIN_START: &str = "That can't be used";
+/// What a tool that isn't there answers.
+const NO_SUCH_TOOL: &str = "unknown tool";
 /// Whether the agent, which is a process of its own, was told to be.
 static IS_NEVER_RIGHT: AtomicBool = AtomicBool::new(false);
 /// Words of the user that make the fake driver answer like this.
@@ -40,6 +44,8 @@ pub fn answer(prompt: &str) -> Option<String> {
     if can_write || !Path::new("src/disk.rs").exists() {
         return Some("it must read the files and change none".to_owned());
     }
+    let notes = tool_answer(TOOL_MEMORY_SEARCH, &json!({ "query": "disk" }));
+    assert!(notes.contains(NO_SUCH_TOOL), "notes reach it: {notes}");
     IS_NEVER_RIGHT.store(prompt.contains(NEVER_RIGHT), Ordering::Relaxed);
     let wrong = prompt.contains(NEVER_RIGHT) || prompt.contains(RIGHT_AT_LAST);
     Some(if wrong { "saved: disk, web" } else { FOLDERS }.to_owned())

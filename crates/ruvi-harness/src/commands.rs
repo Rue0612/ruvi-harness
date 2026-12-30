@@ -82,24 +82,6 @@ impl Outcome {
     }
 }
 
-/// One-line summary of the agent worktrees.
-fn list_text(list: &[AgentWorktree]) -> String {
-    if list.is_empty() {
-        return "no agent worktrees".to_owned();
-    }
-    let items: Vec<String> = list
-        .iter()
-        .map(|w| {
-            if w.missing {
-                format!("{} (worktree gone, branch kept)", w.id)
-            } else {
-                w.id.clone()
-            }
-        })
-        .collect();
-    items.join(", ")
-}
-
 /// Runs `sub` over `daemon.sock` against `ruvi-harnessd`, using the daemon's
 /// trusted `~/.config/ruvi/config.toml` settings. A prompt carries
 /// `context`, what Ruvi knows.
@@ -219,6 +201,7 @@ fn run_via_client(
         | S::Plan
         | S::Teams
         | S::SignIn(_)
+        | S::Notifications
         | S::Chat
         | S::Restart => Outcome::warn(TABS_NEED_RUVI.to_owned()),
         S::Cancel(id) | S::Stop(id) => end(client, sub, project_root, id)?,
@@ -292,10 +275,6 @@ fn send_prompt(
     .map_err(|err| err.to_string())
 }
 
-fn branch_stays(id: &str, branch: &str, why: &str) -> String {
-    format!("{id}: removed, but its branch `{branch}` stays: {why}")
-}
-
 /// Runs `sub` directly against the repository of `project_root`, with
 /// worktrees under `data_dir`. Blocks on git.
 #[must_use]
@@ -315,13 +294,14 @@ fn run_in(
     sub: &Subcommand,
     config: &HarnessConfig,
 ) -> Result<Outcome, WorktreeError> {
+    use Subcommand as S;
     Ok(match sub {
-        Subcommand::New(name) => {
+        S::New(name) => {
             let w = store.create(name)?;
             Outcome::info(format!("{}: new worktree on branch {}", w.id, w.branch))
         }
-        Subcommand::List => Outcome::info(list_text(&store.list()?)),
-        Subcommand::Open(id) => {
+        S::List => Outcome::info(list_text(&store.list()?)),
+        S::Open(id) => {
             let w = store.get(id)?;
             if w.missing {
                 return Err(WorktreeError::Gone(w.id));
@@ -331,7 +311,7 @@ fn run_in(
                 ..Outcome::info(format!("{}: opened in a new tab", w.id))
             }
         }
-        Subcommand::Checkpoint(id, message) => {
+        S::Checkpoint(id, message) => {
             let message = message.as_deref().unwrap_or(&config.checkpoint_message);
             match store.checkpoint(id, message, &config.identity())? {
                 Some(commit) => {
@@ -340,8 +320,8 @@ fn run_in(
                 None => Outcome::info(format!("{id}: nothing to commit")),
             }
         }
-        Subcommand::Remove(id) | Subcommand::Discard(id) => {
-            let removed = store.remove(id, matches!(sub, Subcommand::Discard(_)))?;
+        S::Remove(id) | S::Discard(id) => {
+            let removed = store.remove(id, matches!(sub, S::Discard(_)))?;
             match removed.branch_kept {
                 None => Outcome::info(format!("{id}: removed")),
                 Some(why) => {
@@ -350,28 +330,26 @@ fn run_in(
                 }
             }
         }
-        Subcommand::Home
-        | Subcommand::Plan
-        | Subcommand::Map
-        | Subcommand::CodeMap
-        | Subcommand::Teams
-        | Subcommand::SignIn(_)
-        | Subcommand::Chat
-        | Subcommand::Restart => Outcome::warn(TABS_NEED_RUVI.to_owned()),
-        Subcommand::Start(_)
-        | Subcommand::Prompt(..)
-        | Subcommand::Cancel(_)
-        | Subcommand::Stop(_)
-        | Subcommand::Running
-        | Subcommand::Usage => Outcome::warn(AGENTS_NEED_DAEMON.to_owned()),
+        S::Home
+        | S::CodeMap
+        | S::Plan
+        | S::Map
+        | S::Teams
+        | S::SignIn(_)
+        | S::Notifications
+        | S::Chat
+        | S::Restart => Outcome::warn(TABS_NEED_RUVI.to_owned()),
+        S::Start(_) | S::Prompt(..) | S::Cancel(_) | S::Stop(_) | S::Running | S::Usage => {
+            Outcome::warn(AGENTS_NEED_DAEMON.to_owned())
+        }
     })
 }
 
-#[cfg(unix)]
 #[path = "commands_outcome.rs"]
 mod outcome;
 #[cfg(unix)]
 use outcome::prompt_outcome;
+use outcome::{branch_stays, list_text};
 
 #[cfg(test)]
 #[path = "commands_tests.rs"]

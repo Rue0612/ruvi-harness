@@ -170,6 +170,43 @@ fn worktreeinclude_fails_closed_when_file_or_rules_exceed_limits() {
     let report = copy_worktree_includes(&f.repo, &wt.path, &Git::in_dir(&f.repo)).unwrap();
     assert_eq!(report.copied, Vec::<PathBuf>::new());
     assert_eq!(report.skipped, vec![PathBuf::from(".worktreeinclude")]);
+
+    // Non-UTF-8 .worktreeinclude fails closed and is skipped.
+    std::fs::write(f.repo.join(".worktreeinclude"), [0xff, 0xfe]).unwrap();
+    let report = copy_worktree_includes(&f.repo, &wt.path, &Git::in_dir(&f.repo)).unwrap();
+    assert_eq!(report.copied, Vec::<PathBuf>::new());
+    assert_eq!(report.skipped, vec![PathBuf::from(".worktreeinclude")]);
+}
+
+#[cfg(unix)]
+#[test]
+fn worktreeinclude_skips_symlink_and_fifo_rule_file_without_blocking() {
+    use std::os::unix::fs::symlink;
+
+    let f = fixture();
+    std::fs::write(f.repo.join(".gitignore"), ".env\n").unwrap();
+    std::fs::write(f.repo.join(".env"), "SECRET=1\n").unwrap();
+    std::fs::write(f.repo.join("real-rules"), ".env\n").unwrap();
+    let store = WorktreeStore::open(&f.repo, &f.data).unwrap();
+    let wt = store.create("claude").unwrap();
+
+    let include = f.repo.join(WORKTREE_INCLUDE_FILE);
+    symlink(f.repo.join("real-rules"), &include).unwrap();
+    let report = copy_worktree_includes(&f.repo, &wt.path, &Git::in_dir(&f.repo)).unwrap();
+    assert_eq!(report.copied, Vec::<PathBuf>::new());
+    assert_eq!(report.skipped, vec![PathBuf::from(WORKTREE_INCLUDE_FILE)]);
+
+    std::fs::remove_file(&include).unwrap();
+    assert!(
+        Command::new("mkfifo")
+            .arg(&include)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let report = copy_worktree_includes(&f.repo, &wt.path, &Git::in_dir(&f.repo)).unwrap();
+    assert_eq!(report.copied, Vec::<PathBuf>::new());
+    assert_eq!(report.skipped, vec![PathBuf::from(WORKTREE_INCLUDE_FILE)]);
 }
 
 /// Looking at the worktrees never breaks one that is being made: its record

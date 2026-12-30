@@ -5,13 +5,14 @@
 //! who changes the login next moves it to where the agents read it, also after
 //! a crash in the middle.
 
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
 
+use ruvi_harness_sandbox::plain_file::{LastLink, open_plain};
 use ruvi_harness_sandbox::private_fs::ensure_private_dir;
 
-use crate::shared::{open_plain, say};
+use crate::shared::say;
 use crate::worktrees::closed::delete;
 
 /// What the provider's program writes until the user is signed in.
@@ -61,7 +62,7 @@ impl NewLogin {
             return Err(io::Error::new(io::ErrorKind::NotFound, why));
         }
         for file in files(&self.dir)? {
-            open_plain(&file, OpenOptions::new().read(true))?.sync_all()?;
+            open_plain(&file, LastLink::Refuse)?.sync_all()?;
         }
         sync(&self.dir)?;
         fs::rename(&self.dir, &self.ready)?;

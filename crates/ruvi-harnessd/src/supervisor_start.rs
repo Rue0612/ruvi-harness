@@ -101,6 +101,13 @@ impl Start<'_> {
     fn is_new_talk(&self) -> bool {
         !self.resume.is_some_and(Chat::has_session)
     }
+
+    /// Whether the project's notes reach it. One that reads only files gets
+    /// nothing else.
+    fn gets_notes(&self) -> bool {
+        let reads = self.reads.as_ref();
+        reads.is_none_or(|reads| reads.in_project_chat)
+    }
 }
 
 impl Supervisor {
@@ -373,6 +380,7 @@ impl Supervisor {
             plugins,
         };
         let (tools, accepted, notes) = self.console_tools(place, &turn_mode, &asks);
+        let notes = notes.filter(|_| start.gets_notes());
         let accepted = Arc::new(accepted);
         let tools = tools
             .with_stats(Arc::clone(&stats))

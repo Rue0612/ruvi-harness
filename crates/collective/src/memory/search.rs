@@ -109,7 +109,7 @@ impl Memory {
 }
 
 /// The words of `text`, in lower case, those of a name apart.
-fn words(text: &str) -> BTreeSet<String> {
+pub(super) fn words(text: &str) -> BTreeSet<String> {
     text.split(|c: char| !c.is_alphanumeric())
         .filter(|word| word.chars().count() >= MIN_WORD_CHARS)
         .map(str::to_lowercase)

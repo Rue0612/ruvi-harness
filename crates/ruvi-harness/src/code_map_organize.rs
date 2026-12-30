@@ -146,6 +146,7 @@ fn view(page: &Page) -> View {
         width: Some(WIDTH),
         height: Some(HEIGHT),
         list: !keys.is_empty(),
+        details: Vec::new(),
         field: field.map(|at| ViewField {
             label: LABEL.to_owned(),
             mask: None,

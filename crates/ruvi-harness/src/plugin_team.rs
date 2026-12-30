@@ -141,7 +141,7 @@ impl Doing {
                 None => return,
             },
             PLAN => return self.read_plan().await,
-            START => return self.start_plan().await,
+            START => return Box::pin(self.start_plan()).await,
             REFUSE => return self.refuse_plan().await,
             EDIT => return self.edit_plan().await,
             ASK => return self.ask_for_changes(&text).await,
@@ -311,7 +311,7 @@ impl Plugin {
     /// Takes a `chat/map`: shows the map, on the card of the chat's agent
     /// when it has one.
     pub(super) fn chat_map(&self, params: Value) {
-        let Ok(ChatMapParams { tab }) = serde_json::from_value(params) else {
+        let Ok(ChatMapParams { tab, .. }) = serde_json::from_value(params) else {
             return;
         };
         let agent = self.chats.in_tab(tab.0);

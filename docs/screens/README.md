@@ -22,6 +22,7 @@ A page doesn't repeat what [`docs/decisions/`](../decisions/README.md) and the [
 | Pending list | [pending.md](pending.md) |
 | An agent asks for a command | [access.md](access.md) |
 | Commands that agents may run | [commands.md](commands.md) |
+| Notes of the project | [notes.md](notes.md) |
 
 Sign-in, the map of teams and the pages of a team's plan have no page yet.
 
