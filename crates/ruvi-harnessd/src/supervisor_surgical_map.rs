@@ -117,7 +117,7 @@ impl Supervisor {
     ///
     /// # Errors
     /// When git or the parser helper can't read them.
-    fn symbols_at(
+    pub(crate) fn symbols_at(
         &self,
         objects: &[PathBuf],
         commit: ObjectId,

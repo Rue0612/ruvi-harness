@@ -4,7 +4,7 @@ Accepted, 2026-12-29.
 
 **Decision:**
 - **Each project can have a plan of its own:** tasks with a name, and optionally a number, a stage, what they need, an owner, a state and a source. In the code it is a `roadmap`, because `plan` is the work of one team ([0030](./0030-team-plan-format.md)).
-- **It is one TOML file,** `<data dir>/roadmaps/<project>.toml`, which only your user can read. It is not in the repository, and nothing is read from there.
+- **It is one TOML file,** `<data dir>/roadmaps/<project>.toml`, which only your user can read. It is not in the repository. Only an import that you ask for reads from there ([0111](./0111-tasks-from-a-markdown-list.md)).
 - **`roadmap/read` and `roadmap/write`** are its only ways in, and only Ruvi can use them: no agent has a tool for it. A write sends the whole text and the one it was made from. When another window changed it meanwhile, nothing is replaced.
 - **Everything is checked before it is written.** A file that was damaged by hand is named in the error and stays as it is.
 - **`free` and `waits` are never written.** They follow from what each task needs.
@@ -18,7 +18,7 @@ Accepted, 2026-12-29.
 - The service of the project is already the one that writes for all its open windows, and knows what its agents do.
 
 **Rejected:**
-- Reading `TASKS.md`: its text is for people, and it can't say who has a task now.
+- Using `TASKS.md` as the plan: its text is for people, and it can't say who has a task now.
 - A plan in Ruvi itself: Ruvi doesn't know the agents, and would need a protocol to hear of them.
 - One plugin for the plan and Jira: people without Jira would give it the network for nothing.
 - Merging two texts: a merged plan is one that nobody read.

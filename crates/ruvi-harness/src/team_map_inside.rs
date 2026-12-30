@@ -6,8 +6,9 @@ use std::path::Path;
 use super::{Drawing, MIDDLE, goal_id, goal_map, is_busy, link, team_map};
 use crate::agents_map_cards::{MUTED, OK, card_id};
 use crate::team_list::{Area, Goal, Gone, Task, TaskState, in_area, uses};
-use crate::team_map_cards::{On, goal_card, task_card, team_card, working_in};
+use crate::team_map_cards::{On, goal_card, team_card, working_in};
 use crate::team_map_drafts::gone_card;
+use crate::team_map_tasks::task_card;
 use crate::team_places::{beyond, numbered, side_slots, slot, team_slots};
 
 impl Drawing<'_, '_> {

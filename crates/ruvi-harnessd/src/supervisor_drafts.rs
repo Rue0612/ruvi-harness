@@ -129,19 +129,8 @@ impl Supervisor {
     /// and no error: the editor shows each problem on its line.
     pub(crate) fn handle_team_change(&self, params: Value) -> RpcResult {
         let req: ChangeParams = parse_params(params)?;
-        match self.goals.rewrite(&req.goal, &req.hash, &req.text) {
-            Ok(hash) => Ok(json!({ "hash": hash, "problems": [] })),
-            Err(DraftError::Invalid(problems)) => {
-                let problems = problems.iter().map(|problem| {
-                    json!({
-                        "line": problem.line,
-                        "message": show_hidden_lines(&problem.message),
-                    })
-                });
-                Ok(json!({ "problems": problems.collect::<Vec<_>>() }))
-            }
-            Err(err) => Err(refused(&err)),
-        }
+        let change = self.goals.rewrite(&req.goal, &req.hash, &req.text);
+        changed(change).map_err(|err| refused(&err))
     }
 
     /// Back to the text before the last change.
@@ -160,6 +149,24 @@ impl Supervisor {
     }
 }
 
-fn refused(err: &DraftError) -> RpcError {
+/// What the editor hears of a text the user wrote: its hash, or each problem
+/// with its line.
+pub(crate) fn changed(change: Result<String, DraftError>) -> Result<Value, DraftError> {
+    match change {
+        Ok(hash) => Ok(json!({ "hash": hash, "problems": [] })),
+        Err(DraftError::Invalid(problems)) => {
+            let problems = problems.iter().map(|problem| {
+                json!({
+                    "line": problem.line,
+                    "message": show_hidden_lines(&problem.message),
+                })
+            });
+            Ok(json!({ "problems": problems.collect::<Vec<_>>() }))
+        }
+        Err(err) => Err(err),
+    }
+}
+
+pub(crate) fn refused(err: &DraftError) -> RpcError {
     (INVALID_PARAMS, err.to_string())
 }

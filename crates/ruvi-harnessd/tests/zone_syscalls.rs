@@ -94,6 +94,7 @@ fn run_in(zone: Zone, script: &str) -> Vec<String> {
                 std::os::unix::net::UnixListener::bind(proxy.join(DEFAULT_PROXY_SOCKET_NAME))
                     .unwrap();
             let spec = ZoneASpec {
+                read_only_worktree: false,
                 worktree: &worktree,
                 git: ZoneGit {
                     dir: &git,

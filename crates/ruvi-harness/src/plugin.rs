@@ -27,14 +27,14 @@ use crate::chat::Chats;
 #[cfg(unix)]
 use crate::chats_view::ChatsView;
 use crate::commands::{
-    self, CHAT_COMMAND_NAME, COMMAND_NAME, ConfirmAsk, MAP_COMMAND_NAME, Outcome, Subcommand,
-    WORKTREES_COMMAND_NAME,
+    self, CHAT_COMMAND_NAME, COMMAND_NAME, ConfirmAsk, MAP_COMMAND_NAME, NEW_COMMAND_NAME, Outcome,
+    Subcommand, WORKTREES_COMMAND_NAME,
 };
 use crate::complete;
 pub(crate) use crate::confirm::ask_user;
 use crate::help::HelpAccess;
 #[cfg(unix)]
-use crate::home::Home;
+use crate::home::{About, Home};
 #[cfg(unix)]
 use crate::plan_text::{PlanTexts, WRITTEN};
 use crate::prompt_context::PromptContext;
@@ -62,6 +62,12 @@ pub(crate) const REQUIRED_GRANTS: &[Capability] = &[
     Capability::ListenLocal,
 ];
 
+#[cfg(unix)]
+#[path = "plugin_commands.rs"]
+mod commands_window;
+#[cfg(unix)]
+#[path = "plugin_project.rs"]
+mod project;
 #[cfg(unix)]
 #[path = "plugin_restart.rs"]
 mod restart;
@@ -251,7 +257,7 @@ impl Plugin {
             #[cfg(unix)]
             methods::HOME_SHOW => {
                 self.tell_problems();
-                self.open_home(true);
+                self.open_home(About::Agent, true);
             }
             #[cfg(unix)]
             methods::HOME_ACTION => self.home_action(params),
@@ -259,6 +265,8 @@ impl Plugin {
             methods::EDITOR_EVENT => self.texts.saved(&self.host, &params),
             #[cfg(unix)]
             methods::UI_KEY => self.view_key(params),
+            #[cfg(unix)]
+            methods::UI_FIELD_SUBMIT => self.field_submit(&params),
             #[cfg(unix)]
             methods::UI_CLOSED => self.view_closed(params),
             #[cfg(unix)]
@@ -289,6 +297,7 @@ impl Plugin {
         #[cfg(unix)]
         match run.name.as_str() {
             WORKTREES_COMMAND_NAME => return self.list_worktrees(),
+            NEW_COMMAND_NAME => return self.open_home(About::Agent, false),
             MAP_COMMAND_NAME => return self.open_map(),
             CHAT_COMMAND_NAME => return self.list_chats(),
             _ => {}
@@ -308,7 +317,7 @@ impl Plugin {
     fn run_command(&self, sub: Subcommand) {
         #[cfg(unix)]
         match sub {
-            Subcommand::Home => return self.open_home(false),
+            Subcommand::Home => return self.open_project(),
             Subcommand::Map => return self.open_map(),
             Subcommand::Teams => return self.open_teams(false),
             Subcommand::Chat => return self.list_chats(),

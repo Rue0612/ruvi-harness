@@ -209,6 +209,7 @@ fn a_block_that_changed_between_two_pages_shows_once() {
         kind: "agent".to_owned(),
         text: text.to_owned(),
         names: None,
+        at: None,
     };
     let pages = vec![block(1, "wor"), block(2, "next"), block(1, "work done")];
     assert_eq!(latest(pages), [block(1, "work done"), block(2, "next")]);

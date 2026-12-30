@@ -8,6 +8,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::chats::ChatKey;
+use crate::supervisor_project_chat::is_project_chat;
 
 use crate::supervisor::{RpcResult, Supervisor, WORKTREE_ERROR, err_code, parse_params};
 
@@ -69,7 +70,9 @@ impl Supervisor {
     pub(crate) fn handle_worktree_list(&self, params: Value) -> RpcResult {
         let req: RepoOnlyParams = parse_params(params)?;
         let store = self.open_store(&req.repo_path)?;
-        let worktrees = store.list().map_err(err_code(WORKTREE_ERROR))?;
+        let mut worktrees = store.list().map_err(err_code(WORKTREE_ERROR))?;
+        // Nobody works in the one that the project's chat reads.
+        worktrees.retain(|worktree| !is_project_chat(&worktree.id));
         Ok(json!({ "worktrees": worktrees }))
     }
 

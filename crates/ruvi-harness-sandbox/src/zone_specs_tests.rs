@@ -80,6 +80,7 @@ fn an_agent_reaches_only_its_proxy_and_a_command_nothing() {
     fs::write(&canary_env, "SECRET=RUVI_CANARY_deadbeef\n").unwrap();
 
     let spec_a = ZoneASpec {
+        read_only_worktree: false,
         worktree: &wt,
         git: no_link(&git_dir),
         tmp_dir: &agent_tmp,
@@ -248,6 +249,7 @@ fn zone_a_mounts_tool_paths_and_read_only_files() {
     let login = tmp.path().join("login.json");
     let placed = agent_tmp.join("home/login.json");
     let spec = ZoneASpec {
+        read_only_worktree: false,
         worktree: &wt,
         git: no_link(tmp.path()),
         tmp_dir: &agent_tmp,
@@ -288,6 +290,7 @@ fn zone_a_mounts_a_read_only_home_with_a_writable_directory() {
     let (login, placed) = (tmp.path().join("login"), home.join(".agent/login"));
     let kept = tmp.path().join("kept");
     let spec = ZoneASpec {
+        read_only_worktree: false,
         worktree: &wt,
         git: no_link(tmp.path()),
         tmp_dir: &agent_tmp,
@@ -331,6 +334,7 @@ fn zone_a_mounts_the_mcp_dir_read_only_at_a_fixed_path() {
         fs::create_dir_all(d).unwrap();
     }
     let mut spec = ZoneASpec {
+        read_only_worktree: false,
         worktree: &wt,
         git: no_link(tmp.path()),
         tmp_dir: &agent_tmp,
@@ -477,3 +481,6 @@ fn a_fixed_file_uncovers_nothing() {
         assert!(matches!(err, SandboxError::FixedFile(_)), "{dest:?}: {err}");
     }
 }
+
+#[path = "zone_specs_only_reads_tests.rs"]
+mod only_reads;

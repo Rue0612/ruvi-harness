@@ -7,6 +7,9 @@ use serde_json::{Value, json};
 
 use super::{TOOL_TEAM_FORM, Team, TeamError, Work};
 
+/// The tool with which an agent asks for a command (decision `0102`).
+pub const TOOL_REQUEST_ACCESS: &str = "request_access";
+
 /// Calls of one agent that may wait for the user at once.
 pub const MAX_ASKS: usize = 5;
 
@@ -47,6 +50,40 @@ impl Call {
         }
     }
 
+    /// Asks for access to a command, and says `why` (decision `0102`). It
+    /// names no command: the user writes that.
+    #[must_use]
+    pub fn access(why: &str) -> Self {
+        Self {
+            tool: TOOL_REQUEST_ACCESS.to_owned(),
+            summary: why.to_owned(),
+            input: String::new(),
+        }
+    }
+
+    /// Asks whether the allowed `command` may run again: a file it names
+    /// changed. The agent wrote none of it.
+    #[must_use]
+    pub fn changed(command: &str) -> Self {
+        Self {
+            tool: TOOL_REQUEST_ACCESS.to_owned(),
+            summary: String::new(),
+            input: command.to_owned(),
+        }
+    }
+
+    /// The command of [`Self::changed`].
+    #[must_use]
+    pub fn changed_command(&self) -> Option<&str> {
+        (self.is_access() && !self.input.is_empty()).then_some(&*self.input)
+    }
+
+    /// Whether it asks for access to a command. No yes is enough for it.
+    #[must_use]
+    pub fn is_access(&self) -> bool {
+        self.tool == TOOL_REQUEST_ACCESS
+    }
+
     /// The contract whose new name it asks for.
     fn name_for(&self) -> Option<String> {
         if self.tool != TOOL_TEAM_FORM {
@@ -84,6 +121,15 @@ pub(super) struct Ask {
     answer: Answer,
 }
 
+/// How many requests for access reach the user.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AccessLimits {
+    /// Of one agent, at once.
+    pub waiting: usize,
+    /// For one task, in all.
+    pub each_task: usize,
+}
+
 /// Whether an agent may make a call now.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Asked {
@@ -114,6 +160,10 @@ impl Team {
         let task = self.task_of(agent).ok_or(TeamError::NotItsAgent)?;
         let task = task.to_owned();
         let work = self.work_mut(&task)?;
+        // It has its own way in, with its own limits.
+        if call.is_access() {
+            return Ok(Asked::TooMany);
+        }
         if let Some(at) = work.asks.iter().position(|ask| ask.call.does_as(&call)) {
             if work.asks[at].answer == Answer::Open {
                 return Ok(Asked::Waits);
@@ -129,6 +179,55 @@ impl Team {
             answer: Answer::Open,
         });
         Ok(Asked::Waits)
+    }
+
+    /// `agent` needs the user for a command: `call` is a [`Call::access`] or
+    /// a [`Call::changed`]. Whether the user is asked, which the agent must
+    /// not know.
+    ///
+    /// # Errors
+    ///
+    /// When the agent has no task.
+    pub fn request_access(
+        &mut self,
+        agent: &str,
+        call: Call,
+        limits: AccessLimits,
+    ) -> Result<bool, TeamError> {
+        let task = self.task_of(agent).ok_or(TeamError::NotItsAgent)?;
+        let task = task.to_owned();
+        let work = self.work_mut(&task)?;
+        let waiting = work.asks().filter(|call| call.is_access()).count();
+        let known = work.asks().any(|open| *open == call);
+        if known || waiting >= limits.waiting || work.access_asked >= limits.each_task {
+            return Ok(false);
+        }
+        work.access_asked += 1;
+        work.asks.push(Ask {
+            call,
+            answer: Answer::Open,
+        });
+        Ok(true)
+    }
+
+    /// The user answered the request `call` of the agent of `task`. It hears
+    /// `news`, and without any just goes on: a no is never told.
+    ///
+    /// # Errors
+    ///
+    /// When no such request waits.
+    pub fn answer_access(
+        &mut self,
+        task: &str,
+        call: &Call,
+        news: Option<String>,
+    ) -> Result<(), TeamError> {
+        let work = self.work_mut(task)?;
+        let is_it = |ask: &Ask| ask.call.is_access() && ask.call == *call;
+        let at = work.asks.iter().position(is_it);
+        work.asks.remove(at.ok_or(TeamError::NotAsked)?);
+        work.mail.letters.extend(news);
+        Ok(())
     }
 
     /// `agent` needs the user's yes for a new name, one request at a time
@@ -177,7 +276,9 @@ impl Team {
     /// When no such call waits.
     pub fn answer_ask(&mut self, task: &str, call: &Call, allow: bool) -> Result<(), TeamError> {
         let work = self.work_mut(task)?;
-        let is_it = |ask: &Ask| ask.answer == Answer::Open && ask.call == *call;
+        // A yes alone never answers a request for access.
+        let is_it =
+            |ask: &Ask| ask.answer == Answer::Open && ask.call == *call && !ask.call.is_access();
         let at = work.asks.iter().position(is_it);
         let at = at.ok_or(TeamError::NotAsked)?;
         if allow {
