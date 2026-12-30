@@ -148,3 +148,29 @@ fn a_file_hash_is_what_git_gives() {
     let of_git = "sha256:f8625e43f9e04f24291f77cdbe4c71b3c2a3b0003f60419b3ed06a058d766c8b";
     assert_eq!(file_hash("a\n").as_str(), of_git);
 }
+
+/// What waits is answered in its own task, and is no part of what is kept.
+#[test]
+fn kept_notes_are_listed_newest_first_and_forgotten_one_by_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut memory = Memory::open(dir.path()).unwrap();
+    let ids: Vec<String> = ["One", "Two", "Three"]
+        .into_iter()
+        .map(|title| memory.add(1, proposed(title, TASK)).unwrap())
+        .collect();
+    for id in &ids[..2] {
+        memory.keep(2, TASK, id, None).unwrap();
+    }
+    let titles = |memory: &Memory| -> Vec<String> {
+        let kept = memory.kept().into_iter();
+        kept.map(|note| note.frontmatter.title.clone()).collect()
+    };
+    assert_eq!(titles(&memory), ["Two", "One"]);
+    assert!(memory.forget(3, &ids[2]).is_err());
+    memory.forget(3, &ids[1]).unwrap();
+    assert!(memory.forget(3, &ids[1]).is_err());
+    drop(memory);
+    let memory = Memory::open(dir.path()).unwrap();
+    assert_eq!(titles(&memory), ["One"]);
+    assert_eq!(memory.waiting(TASK).len(), 1);
+}

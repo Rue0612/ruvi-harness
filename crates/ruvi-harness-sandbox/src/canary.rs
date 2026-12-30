@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{self, Write as _};
 use std::fs;
 use std::hash::{BuildHasher, Hasher};
-use std::io::{self, Read};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
@@ -24,6 +24,7 @@ use crate::canary_patterns::{
 };
 use crate::env_file::parse_env_file;
 use crate::env_overlay::EnvOverlay;
+use crate::plain_file::{LastLink, read_small_text_with};
 use crate::short_secret::refuse_short_secrets;
 
 /// Prefix of every generated canary token.
@@ -290,30 +291,18 @@ pub fn write_canary_env_file(
 /// The text of an environment file, which must be a regular file within
 /// [`MAX_ENV_FILE_BYTES`].
 pub(crate) fn read_regular_env_file(source_env: &Path) -> io::Result<String> {
-    let meta = fs::symlink_metadata(source_env)?;
-    if !meta.file_type().is_file() {
-        return Err(io::Error::new(
+    let limit = usize::try_from(MAX_ENV_FILE_BYTES).unwrap_or(usize::MAX);
+    read_small_text_with(source_env, LastLink::Refuse, limit).map_err(|err| match err.kind() {
+        io::ErrorKind::FileTooLarge => io::Error::new(
+            io::ErrorKind::InvalidData,
+            "a worktree's environment file exceeds the maximum allowed size",
+        ),
+        io::ErrorKind::InvalidInput => io::Error::new(
             io::ErrorKind::InvalidInput,
             "a worktree's environment file must be a regular non-symlink file",
-        ));
-    }
-    if meta.len() > MAX_ENV_FILE_BYTES {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "a worktree's environment file exceeds the maximum allowed size",
-        ));
-    }
-    let file = fs::File::open(source_env)?;
-    let mut raw = Vec::new();
-    let limit = MAX_ENV_FILE_BYTES.saturating_add(1);
-    file.take(limit).read_to_end(&mut raw)?;
-    if u64::try_from(raw.len()).unwrap_or(u64::MAX) > MAX_ENV_FILE_BYTES {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "a worktree's environment file exceeds the maximum allowed size",
-        ));
-    }
-    String::from_utf8(raw).map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))
+        ),
+        _ => err,
+    })
 }
 
 fn write_exclusive_readonly_temp(
@@ -371,6 +360,8 @@ fn random_bytes() -> [u8; CANARY_RANDOM_BYTES] {
     let mut buf = [0u8; CANARY_RANDOM_BYTES];
     #[cfg(unix)]
     {
+        use std::io::Read as _;
+
         if let Ok(mut file) = fs::File::open("/dev/urandom")
             && file.read_exact(&mut buf).is_ok()
         {

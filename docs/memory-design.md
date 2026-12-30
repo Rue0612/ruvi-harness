@@ -119,6 +119,7 @@ Memory on or off, the token budget and the disk limit are in your config, for ea
 - `output_read { handle, range? }`: the full text of a compacted output (§7).
 - One small block of titles goes before the first message of a conversation, after the rules, up to 2 KiB and with no dates. Never during a session. Only notes that fit the message: it names their file or symbol, or has at least two words and half of such a name. With none, the agent hears nothing about notes.
 - "Valid" is checked in the agent's files as they are now, its changes included. When they can't be read, no note is given.
+- You read them all in a window, where you also change and delete them ([decision 0103](./decisions/0103-memory-is-on-by-default.md)). None of that is a tool of an agent.
 - Tool schemas are sorted and fixed, so the prompt prefix doesn't change.
 
 **Rejected:**

@@ -1,6 +1,10 @@
+use std::path::Path;
 use std::time::Duration;
 
+use ruvi_plugin_sdk::protocol::methods;
+
 use super::*;
+use crate::notes_text::headings;
 use crate::test_daemon::{Ruvi, fake, fake_calls};
 
 /// What a daemon in `dir` is asked, once it says that `notes` wait and
@@ -31,7 +35,7 @@ fn target(dir: &Path, id: &str) -> Target {
 
 fn notes_in(dir: &Path) -> Notes {
     let notes = Notes::default();
-    notes.keep_in(dir);
+    notes.files.keep_in(dir);
     notes
 }
 
@@ -57,7 +61,13 @@ async fn opened(ruvi: &mut Ruvi, notes: &Notes, target: &Target) -> Value {
             break params;
         }
     };
-    let (method, focus) = ruvi.next(&json!({})).await;
+    // The chat tells Ruvi on its own that something waits, at any moment.
+    let (method, focus) = loop {
+        let call = ruvi.next(&json!({})).await;
+        if call.0 != methods::CHAT_PENDING {
+            break call;
+        }
+    };
     assert_eq!(
         (method.as_str(), &focus["review"]),
         (methods::REVIEW_FOCUS, &json!(7))

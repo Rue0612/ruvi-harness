@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use ruvi_harness_sandbox::bounded_line::{BoundedLine, read_bounded_line};
+use ruvi_harness_sandbox::slot_limit::{SlotGuard, SlotLimiter};
 use serde_json::{Value, json};
 
 use crate::peer::PeerAsk;
@@ -34,10 +35,9 @@ pub const MAX_DAEMON_CONNECTIONS: usize = 64;
 /// Lock-free concurrency limiter for `daemon.sock` worker threads.
 #[derive(Clone, Debug)]
 pub struct ConnectionLimiter {
-    active: Arc<AtomicUsize>,
+    slots: SlotLimiter,
     /// How many of the active ones may still wait for an answer.
     waiting: Arc<AtomicUsize>,
-    max: usize,
 }
 
 impl ConnectionLimiter {
@@ -45,9 +45,8 @@ impl ConnectionLimiter {
     #[must_use]
     pub fn new(max: usize) -> Self {
         Self {
-            active: Arc::default(),
+            slots: SlotLimiter::new(max),
             waiting: Arc::default(),
-            max,
         }
     }
 
@@ -55,34 +54,19 @@ impl ConnectionLimiter {
     /// cap has been reached.
     #[must_use]
     pub fn try_acquire(&self) -> Option<ConnGuard> {
-        let mut current = self.active.load(Ordering::Acquire);
-        loop {
-            if current >= self.max {
-                return None;
-            }
-            match self.active.compare_exchange_weak(
-                current,
-                current + 1,
-                Ordering::AcqRel,
-                Ordering::Acquire,
-            ) {
-                Ok(_) => {
-                    self.waiting.fetch_add(1, Ordering::Release);
-                    return Some(ConnGuard {
-                        active: Arc::clone(&self.active),
-                        waiting: Arc::clone(&self.waiting),
-                        only_listens: false,
-                    });
-                }
-                Err(observed) => current = observed,
-            }
-        }
+        let slot = self.slots.try_acquire()?;
+        self.waiting.fetch_add(1, Ordering::Release);
+        Some(ConnGuard {
+            _slot: slot,
+            waiting: Arc::clone(&self.waiting),
+            only_listens: false,
+        })
     }
 
     /// Number of currently active connections.
     #[must_use]
     pub fn active(&self) -> usize {
-        self.active.load(Ordering::Acquire)
+        self.slots.active()
     }
 
     /// How many of them may still wait for an answer.
@@ -95,7 +79,7 @@ impl ConnectionLimiter {
 /// RAII guard decrementing the active connection counter on drop.
 #[derive(Debug)]
 pub struct ConnGuard {
-    active: Arc<AtomicUsize>,
+    _slot: SlotGuard,
     waiting: Arc<AtomicUsize>,
     only_listens: bool,
 }
@@ -112,7 +96,6 @@ impl ConnGuard {
 impl Drop for ConnGuard {
     fn drop(&mut self) {
         self.only_listens();
-        self.active.fetch_sub(1, Ordering::Release);
     }
 }
 

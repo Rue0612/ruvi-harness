@@ -13,6 +13,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use collective::compact::cargo::compact_cargo_json;
 use collective::compact::libtest::compact_test_output;
+use collective::compact::stopped::{error_lines, misses_crate};
 use ruvi_harness_sandbox::{
     CargoOutputKind, CargoShimDecision, ConsoleDecision, ConsolePolicyBroker, ConsoleRequest,
     ExecutionMode, RunStop, classify_cargo,
@@ -151,8 +152,6 @@ impl ShellCargo {
             args: &args,
             cwd: &self.worktree,
             worktree: &self.worktree,
-            writable_paths: &[],
-            wants_network: false,
         };
         if !matches!(
             ConsolePolicyBroker.evaluate(&request),
@@ -189,11 +188,41 @@ pub fn definition() -> Value {
     })
 }
 
+/// What the agent reads when a crate is not on this computer.
+pub(crate) const MISSING_CRATE: &str = "a crate is not downloaded, and commands have no internet: \
+    the user can download the crates of the project's Cargo.lock with `cargo fetch`";
+
+/// Whether Cargo stopped before it built anything, because a crate is not
+/// on this computer.
+pub(crate) fn stopped_without_crate(run: &ConsoleRun) -> bool {
+    run.exit_code.is_some_and(|code| code != 0)
+        && run.stdout.trim().is_empty()
+        && misses_crate(&run.stderr)
+}
+
+/// `rendered`, then Cargo's own error when the run has no result.
+fn with_reason(rendered: String, no_result: bool, run: &ConsoleRun) -> String {
+    let mut lines = vec![rendered];
+    if no_result && run.exit_code != Some(0) {
+        lines.extend(error_lines(&run.stderr));
+    }
+    if stopped_without_crate(run) {
+        lines.push(MISSING_CRATE.to_owned());
+    }
+    lines.join("\n")
+}
+
 /// The compact rendering for `output`, then how the run ended.
 fn answer(run: &ConsoleRun, output: CargoOutputKind) -> ShellAnswer {
     let body = match output {
-        CargoOutputKind::CompilerJson => compact_cargo_json(&run.stdout).render(),
-        CargoOutputKind::TestText => compact_test_output(&run.stdout).render(),
+        CargoOutputKind::CompilerJson => {
+            let report = compact_cargo_json(&run.stdout);
+            with_reason(report.render(), report.success.is_none(), run)
+        }
+        CargoOutputKind::TestText => {
+            let report = compact_test_output(&run.stdout);
+            with_reason(report.render(), report.totals.is_none(), run)
+        }
         CargoOutputKind::Plain => {
             plain_lines(&format!("{}\n{}", run.stdout, run.stderr), MAX_PLAIN_LINES)
         }

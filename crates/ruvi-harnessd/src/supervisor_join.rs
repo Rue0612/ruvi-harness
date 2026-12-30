@@ -14,12 +14,15 @@ use crate::join::{
 };
 use crate::review::MAX_REVIEW_FILES;
 use crate::supervisor::{
-    INVALID_PARAMS, REVIEW_ERROR, RpcError, RpcResult, Supervisor, err_code, parse_params,
+    INVALID_PARAMS, REVIEW_ERROR, RpcError, RpcResult, Supervisor, WORKTREE_ERROR, err_code,
+    parse_params,
 };
 
 /// Directory under the daemon data dir holding temporary staging directories
 /// for confined `git merge-file` runs.
 const MERGE_STAGING_DIR: &str = "merge-staging";
+/// How many older versions of a file a join tries. Each is a run of git.
+const MAX_OLDER_BASES: usize = 8;
 
 /// Parameters for `review/join`.
 #[derive(Deserialize)]
@@ -27,6 +30,8 @@ const MERGE_STAGING_DIR: &str = "merge-staging";
 struct ReviewJoinParams {
     /// Path to the repository root.
     repo_path: PathBuf,
+    /// The agent whose work it is.
+    id: String,
     /// Commit hash of the review base.
     base: String,
     /// Commit hash of the agent's branch tip.
@@ -67,6 +72,10 @@ impl Supervisor {
             return Ok(json!({ "results": [] }));
         }
         let store = self.open_store(&req.repo_path)?;
+        let range = store
+            .review_range(&req.id)
+            .map_err(err_code(WORKTREE_ERROR))?;
+        let start = ObjectId::parse(&range.fork).map_err(err_code(REVIEW_ERROR))?;
         let mut reader = self.object_reader(&store)?;
         let diff_map = load_diff_map(&mut reader, base, head)?;
         for file in &req.files {
@@ -85,7 +94,8 @@ impl Supervisor {
                 let current = file
                     .current
                     .map_or(BlobSide::Absent, |text| BlobSide::Bytes(text.into_bytes()));
-                joiner.join(&file.path, base_oid, current, other_oid)?
+                let blobs = (base_oid, other_oid);
+                joiner.join_work(&file.path, blobs, &current, (start, head))?
             };
             results.push(outcome_json(&file.path, outcome));
         }
@@ -192,19 +202,52 @@ impl Joiner {
         join_file_default(sides, &self.merger, &self.parser).map_err(err_code(REVIEW_ERROR))
     }
 
+    /// Joins the change of `path` from `base` to `other` into `current`, as
+    /// [`Self::join`] does. `base` may hold a change that the user rejected
+    /// or did not answer yet: `current` does not have it, so nothing that
+    /// touches it joins. Then a version from before it is the base (decision
+    /// 0124), the newest one that joins. The versions are those of the
+    /// agent's commits after `start`, up to `tip`, which has `other`.
+    pub(crate) fn join_work(
+        &mut self,
+        path: &str,
+        (base, other): (Option<ObjectId>, Option<ObjectId>),
+        current: &BlobSide,
+        (start, tip): (ObjectId, ObjectId),
+    ) -> Result<JoinOutcome, RpcError> {
+        let first = self.join(path, base, current, other)?;
+        if !matches!(&first, JoinOutcome::Held(reason) if may_join_older(reason)) {
+            return Ok(first);
+        }
+        let history = self.reader.history_since(start, tip);
+        let versions = history
+            .map_err(err_code(REVIEW_ERROR))?
+            .into_iter()
+            .filter_map(|diff| diff.changes.into_iter().find(|c| c.path == path))
+            .map(|change| change.old);
+        for older in older_bases(versions, [base, other]) {
+            let outcome = self.join(path, older, current, other)?;
+            if !matches!(outcome, JoinOutcome::Held(_)) {
+                return Ok(outcome);
+            }
+        }
+        Ok(first)
+    }
+
     /// Joins the change of `path` from `base` to `other` into `current`.
     pub(crate) fn join(
         &mut self,
         path: &str,
         base: Option<ObjectId>,
-        current: BlobSide,
+        current: &BlobSide,
         other: Option<ObjectId>,
     ) -> Result<JoinOutcome, RpcError> {
-        let sides = [self.read(base)?, current, self.read(other)?];
+        let (base, other) = (self.read(base)?, self.read(other)?);
+        let sides = [&base, current, &other];
         if sides.iter().any(|side| matches!(side, BlobSide::TooLarge)) {
             return Ok(JoinOutcome::Held(HoldReason::TooLarge));
         }
-        let [base, current, other] = sides.each_ref().map(blob_bytes);
+        let [base, current, other] = sides.map(blob_bytes);
         let sides = FileSides {
             path,
             base,
@@ -213,6 +256,36 @@ impl Joiner {
         };
         join_file_default(sides, &self.merger, &self.parser).map_err(err_code(REVIEW_ERROR))
     }
+}
+
+/// Whether an older version may join where this one was held.
+fn may_join_older(reason: &HoldReason) -> bool {
+    match reason {
+        HoldReason::BothAdded
+        | HoldReason::DeleteModifyConflict
+        | HoldReason::LineConflict
+        | HoldReason::SymbolCheck(_) => true,
+        HoldReason::Binary | HoldReason::TooLarge => false,
+    }
+}
+
+/// The distinct `versions` that aren't in `known`, at most
+/// [`MAX_OLDER_BASES`]: the newest, and the one the work started from.
+fn older_bases(
+    versions: impl Iterator<Item = Option<ObjectId>>,
+    known: [Option<ObjectId>; 2],
+) -> Vec<Option<ObjectId>> {
+    let mut seen: Vec<Option<ObjectId>> = known.to_vec();
+    for version in versions {
+        if !seen.contains(&version) {
+            seen.push(version);
+        }
+    }
+    let mut older = seen.split_off(known.len());
+    if older.len() > MAX_OLDER_BASES {
+        older.drain(MAX_OLDER_BASES - 1..older.len() - 1);
+    }
+    older
 }
 
 fn blob_bytes(side: &BlobSide) -> Option<&[u8]> {

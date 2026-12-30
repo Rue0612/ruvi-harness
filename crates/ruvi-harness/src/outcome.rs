@@ -292,7 +292,11 @@ const DELETED: &str = "deleted (it is in the trash)";
 
 /// What the user kept of the review, one line per file.
 fn summary(resolved: &Resolved, root: &Path) -> String {
-    if resolved.applied.is_empty() {
+    let files = &resolved.applied;
+    if files
+        .iter()
+        .all(|file| !file.deleted && file.accepted_hunks + file.rejected_hunks == 0)
+    {
         return format!("Review {} closed, nothing applied", resolved.review);
     }
     let mut text = format!("Review {} ended: {}", resolved.review, resolved.decision);

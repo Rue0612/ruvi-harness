@@ -34,7 +34,8 @@ const NEWS_HEADER: &str = "The user accepted other work in this project. It is i
 and it is not part of your change:";
 /// Opens the files the agent did not get.
 const HELD_HEADER: &str = "The user also accepted changes that were not added to your files, \
-because they do not fit with what is there. Keep to your task; they are joined in the review:";
+because they do not fit with what is there. Keep to your task: \
+the review joins them, except where both changed the same lines:";
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]

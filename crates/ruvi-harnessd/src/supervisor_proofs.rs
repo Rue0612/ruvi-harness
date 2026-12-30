@@ -166,7 +166,10 @@ impl Supervisor {
         if req.open.len() > MAX_REVIEW_FILES {
             return Err((INVALID_PARAMS, "too many open files".to_owned()));
         }
-        let done = self.done_before(&store, &agent.id, base.as_str())?;
+        let range = store
+            .review_range(&agent.id)
+            .map_err(err_code(WORKTREE_ERROR))?;
+        let done = self.done_before(&store, &agent.id, &range, base.as_str())?;
         let _builds = Builds(
             [RED_TARGET_DIR, HEAD_TARGET_DIR]
                 .map(|name| dir.join(name))
@@ -176,6 +179,7 @@ impl Supervisor {
             let photo = Photo::new(&store, &dir, SCRATCH_DIRS, head.as_str())
                 .map_err(err_code(WORKTREE_ERROR))?;
             let work = Work {
+                start: &range.fork,
                 done: &done,
                 base: base.as_str(),
                 head: head.as_str(),

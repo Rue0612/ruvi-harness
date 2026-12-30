@@ -13,7 +13,7 @@ use ruvi_harnessd::client::ClientError;
 use crate::daemon::DaemonClient;
 use ruvi_plugin_sdk::protocol::{
     ConfirmChoice, ConfirmKind, Level, Span, Style, UiConfirmParams, UiConfirmResult, UiKeyParams,
-    UiOpenResult, UiResizedParams, UiUpdateParams, View, ViewId, ViewKind, ViewRef, methods,
+    UiResizedParams, UiUpdateParams, View, ViewId, ViewKind, ViewRef, methods,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -21,6 +21,7 @@ use serde_json::{Value, json};
 use crate::chat_output::clean;
 use crate::fit;
 use crate::mode::{span, view_key};
+use crate::singleton_float::{self, FloatState};
 use ruvi_plugin_sdk::tokio::host::Host;
 
 /// What the window sends for the key that opens a chat.
@@ -86,6 +87,24 @@ struct Open {
     chats: Vec<Saved>,
     /// A confirmation dialog or delete request is in flight.
     busy: bool,
+}
+
+impl FloatState for Open {
+    fn view_id(&self) -> ViewId {
+        self.view
+    }
+    fn set_view_id(&mut self, id: ViewId) {
+        self.view = id;
+    }
+    fn cols(&self) -> Option<u16> {
+        self.cols
+    }
+    fn set_cols(&mut self, cols: Option<u16>) {
+        self.cols = cols;
+    }
+    fn render(&mut self) -> View {
+        list(&self.chats, &self.source, self.cols)
+    }
 }
 
 /// Resets `Open.busy` when a delete confirmation or request finishes.
@@ -181,15 +200,12 @@ fn list(chats: &[Saved], source: &Source, cols: Option<u16>) -> View {
         width: Some(WIDTH),
         height: Some(HEIGHT),
         list: true,
-        cursor: None,
-        selectable: None,
-        field: None,
-        copy: None,
         lines: lines(chats, now(), cols),
         keys: vec![
             view_key(OPEN_KEY, OPEN, "continue"),
             view_key(&source.delete_key, DELETE, "delete"),
         ],
+        ..View::default()
     }
 }
 
@@ -251,6 +267,7 @@ fn delete_dialog(chat: &Saved, running: bool) -> (UiConfirmParams, &'static str)
 fn format_client_error(err: &ClientError) -> String {
     match err {
         ClientError::NotRunning(_) => "the harness's service is not running".to_owned(),
+        ClientError::Stopped => "the harness's service stopped before it answered".to_owned(),
         ClientError::DaemonError { message, .. } => message.clone(),
         ClientError::MalformedResponse | ClientError::Io(_) | ClientError::Json(_) => {
             "could not communicate with the harness's service".to_owned()
@@ -322,24 +339,15 @@ impl ChatsView {
             Ok(chats) => chats,
             Err(problem) => return tell(host, Level::Warn, problem).await,
         };
-        let shown = list(&chats, &source, None);
-        match host
-            .request::<_, UiOpenResult>(methods::UI_OPEN, &shown)
-            .await
-        {
-            Ok(UiOpenResult { view, cols, .. }) => {
-                *self.lock() = Some(Open {
-                    view,
-                    cols: None,
-                    source,
-                    chats,
-                    busy: false,
-                });
-                if let Some(cols) = cols {
-                    self.lay_out(host, view, cols);
-                }
-            }
-            Err(err) => tell(host, Level::Error, err.message).await,
+        let open = Open {
+            view: ViewId(0),
+            cols: None,
+            source,
+            chats,
+            busy: false,
+        };
+        if let Some((view, cols)) = singleton_float::show(&self.open, host, open).await {
+            self.lay_out(host, view, cols);
         }
     }
 

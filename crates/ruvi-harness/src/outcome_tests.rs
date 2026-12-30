@@ -251,3 +251,20 @@ fn a_deleted_file_is_named_as_deleted() {
         format!("Review 5 ended: accepted\nsrc/old.rs: {DELETED}")
     );
 }
+
+/// A review that had nothing left to apply counts nothing, whatever its
+/// decision.
+#[test]
+fn a_review_that_applied_nothing_says_so() {
+    let applied = |accepted: usize| {
+        let file =
+            json!({ "path": "/project/a.rs", "acceptedHunks": accepted, "rejectedHunks": 0 });
+        let ended = json!({ "review": REVIEW, "decision": "accepted", "applied": [file] });
+        summary(
+            &serde_json::from_value(ended).unwrap(),
+            &target().project_root,
+        )
+    };
+    assert_eq!(applied(0), "Review 5 closed, nothing applied");
+    assert!(applied(1).starts_with("Review 5 ended: accepted\n"));
+}

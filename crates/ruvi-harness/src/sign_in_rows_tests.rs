@@ -66,6 +66,21 @@ fn an_account_shows_who_where_and_the_way_out() {
     assert!(!shown.rows.contains(&Row::Back));
 }
 
+/// An agent's program may tell a moment; the day is enough.
+#[test]
+fn the_end_of_a_sign_in_is_a_day() {
+    for ends in ["2027-06-01T00:00:00Z", "2027-06-01"] {
+        let mut one = claude();
+        one.account = Some(Account {
+            ends_at: Some(ends.to_owned()),
+            ..Account::default()
+        });
+        let lines = text(&screen(&[one], &Page::Agent(0), None, None));
+        let line = lines.lines().find(|line| line.contains("Sign-in ends"));
+        assert!(line.unwrap().trim_end().ends_with(" 2027-06-01"), "{lines}");
+    }
+}
+
 #[test]
 fn multiple_agents_show_back_on_agent_pages() {
     let mut signed = claude();

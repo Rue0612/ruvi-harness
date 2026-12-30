@@ -47,25 +47,56 @@ impl Memory {
         id: &str,
         edited: Option<EditedNote>,
     ) -> Result<(), MemoryError> {
-        let old = self.waits(task, id)?;
-        let id = match edited {
-            Some(edited) => {
-                let new = NewNote {
-                    title: edited.title,
-                    body: edited.body,
-                    task: old.frontmatter.task.clone(),
-                    provenance: old.frontmatter.provenance.clone(),
-                    anchors: edited.anchors,
-                    evidence: old.evidence,
-                };
-                let new = self.add(at_ms, new)?;
-                self.purge(at_ms, id, PurgeReason::Forgotten)?;
-                new
-            }
-            None => id.to_owned(),
+        self.waits(task, id)?;
+        if let Some(edited) = edited {
+            return self.replace(at_ms, id, edited).map(|_| ());
+        }
+        self.confirm(at_ms, id)?;
+        self.promote(at_ms, id)
+    }
+
+    /// Puts what the user made of note `id`, one of [`Self::kept`], in its
+    /// place, and returns the new id. Only a note of an agent that isn't
+    /// quarantined changes: the harness's own says what a test run showed.
+    ///
+    /// # Errors
+    /// No such note is kept, `edited` breaks a limit, or the memory can't be
+    /// written. What was done before stays done.
+    pub fn change(
+        &mut self,
+        at_ms: u64,
+        id: &str,
+        edited: EditedNote,
+    ) -> Result<String, MemoryError> {
+        let changes = |note: &StoredNote| {
+            let of_agent = matches!(note.frontmatter.provenance, Provenance::Agent { .. });
+            note.status.promoted && !note.status.quarantined && of_agent
         };
-        self.confirm(at_ms, &id)?;
-        self.promote(at_ms, &id)
+        if !self.note(id).is_some_and(changes) {
+            return Err(MemoryError::Unknown(id.to_owned()));
+        }
+        self.replace(at_ms, id, edited)
+    }
+
+    /// Note `id` as the user left it, with their yes, under a new id.
+    fn replace(&mut self, at_ms: u64, id: &str, edited: EditedNote) -> Result<String, MemoryError> {
+        let old = self
+            .note(id)
+            .ok_or_else(|| MemoryError::Unknown(id.to_owned()))?;
+        let new = NewNote {
+            title: edited.title,
+            body: edited.body,
+            task: old.frontmatter.task.clone(),
+            provenance: old.frontmatter.provenance.clone(),
+            anchors: edited.anchors,
+            evidence: old.evidence,
+        };
+        let new = self.add(at_ms, new)?;
+        // The old one goes last, so a failure never leaves neither.
+        self.confirm(at_ms, &new)?;
+        self.promote(at_ms, &new)?;
+        self.purge(at_ms, id, PurgeReason::Forgotten)?;
+        Ok(new)
     }
 
     /// The user's no to note `id` of `task`, which waits: it is deleted.
@@ -77,6 +108,27 @@ impl Memory {
         self.purge(at_ms, id, PurgeReason::Forgotten)
     }
 
+    /// The notes that other tasks may get, and the quarantined ones, newest
+    /// first. The rest still wait for an answer in their own task.
+    #[must_use]
+    pub fn kept(&self) -> Vec<&StoredNote> {
+        let of_all = |note: &&StoredNote| note.status.promoted || note.status.quarantined;
+        let mut kept: Vec<&StoredNote> = self.notes().filter(of_all).collect();
+        kept.sort_by_key(|note| std::cmp::Reverse(note.frontmatter.created_seq));
+        kept
+    }
+
+    /// Deletes note `id`, one of [`Self::kept`], because the user says so.
+    ///
+    /// # Errors
+    /// No such note is kept, or the memory can't be written.
+    pub fn forget(&mut self, at_ms: u64, id: &str) -> Result<(), MemoryError> {
+        if !self.kept().iter().any(|note| note.frontmatter.id == id) {
+            return Err(MemoryError::Unknown(id.to_owned()));
+        }
+        self.purge(at_ms, id, PurgeReason::Forgotten)
+    }
+
     fn waits(&self, task: &str, id: &str) -> Result<&StoredNote, MemoryError> {
         let mut waiting = self.waiting(task).into_iter();
         waiting
@@ -85,7 +137,7 @@ impl Memory {
     }
 }
 
-/// What the user made of a note before saying yes.
+/// What the user made of a note.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EditedNote {
     /// The title.
