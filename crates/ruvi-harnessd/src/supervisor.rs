@@ -34,6 +34,7 @@ use crate::shared::SharedDir;
 use crate::sign_in_start::SigningIn;
 use crate::supervisor_access::ACCESS_METHODS;
 use crate::supervisor_chats::CHAT_METHODS;
+use crate::supervisor_code_map::CODE_METHODS;
 use crate::supervisor_project_chat::PROJECT_CHAT_METHODS;
 use crate::supervisor_repo_cache::RepoRootCache;
 use crate::supervisor_roadmap::ROADMAP_METHODS;
@@ -352,6 +353,7 @@ impl Supervisor {
             _ if method.starts_with(TURN_METHODS) => self.dispatch_turn(method, params, peer),
             _ if method.starts_with(TEAM_METHODS) => self.dispatch_team(method, params),
             _ if method.starts_with(ACCESS_METHODS) => self.dispatch_access(method, params),
+            _ if method.starts_with(CODE_METHODS) => self.dispatch_code(method, params),
             _ if method.starts_with(ROADMAP_METHODS) => self.dispatch_roadmap(method, params),
             "backend/list" => Ok(self.handle_backend_list()),
             _ => Err((METHOD_NOT_FOUND, format!("unknown method `{method}`"))),

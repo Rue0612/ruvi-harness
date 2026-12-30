@@ -96,6 +96,18 @@ A CI test holds expected hashes. If a new `syn` changes one, the scheme becomes 
 - Known gaps: the review map draws an ambiguous link like any other, a type with more than 16 `impl` blocks in its crate is lost, and a `use` inside a function isn't seen.
 - The architecture diff compares two graphs by `(path, qualname, kind)`.
 
+### Parts
+
+The code map shows a level between the program and its functions ([decision 0115](./decisions/0115-the-code-map-opens-on-what-changed.md)), in `cartography/parts.rs`:
+
+- A program is a directory with `src/`. Its parts are the files and directories at the top of `src/`, without `lib.rs` and `main.rs`, which only join them.
+- Files with the same first word are one part: `agent_mcp.rs` and `agent_stop.rs` are `agent`.
+- Tests are left out, by name (`tests`, `test_`, `_tests`), as they use everything.
+- A part uses another when any of its symbols has a sure link to one of the other's. An `ambiguous` link counts for nothing.
+- What changed is the architecture diff of two commits, by part. In words, it is the titles of the commits between them that touch the part's files.
+- The first folders are found as the teams are (`team/suggest`), from links and from files that change together, with no model. A program of a few parts has none. After that the folders are kept: a new part goes where most of the parts it is linked to are, and one that is gone leaves.
+- The places from above are kept too (`cartography/places.rs`), so a change to the code doesn't move what the user knows.
+
 ## 5. Index storage
 
 In memory only, for each repository, keyed by `(scheme, syn version, blob id)`, dropping the least used. A new tree parses only its changed files, and links are computed again for each tree.

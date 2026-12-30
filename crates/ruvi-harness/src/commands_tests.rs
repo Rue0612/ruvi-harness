@@ -9,6 +9,7 @@ fn parse_subcommands() {
     assert_eq!(parse(""), Ok(Subcommand::Home), "bare :harness is the home");
     assert_eq!(parse("map"), Ok(Subcommand::Map));
     assert_eq!(parse("plan"), Ok(Subcommand::Plan));
+    assert_eq!(parse("code-map"), Ok(Subcommand::CodeMap));
     assert_eq!(parse("teams"), Ok(Subcommand::Teams));
     assert_eq!(parse("sign-in"), Ok(Subcommand::SignIn(None)));
     assert_eq!(

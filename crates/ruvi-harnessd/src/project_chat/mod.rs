@@ -133,6 +133,11 @@ impl Answer<'_> {
             answering.agent = Some(Arc::clone(agent));
         }
     }
+
+    /// Whether the user doesn't want it any more.
+    pub(crate) fn is_cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::Acquire)
+    }
 }
 
 impl Drop for Answer<'_> {

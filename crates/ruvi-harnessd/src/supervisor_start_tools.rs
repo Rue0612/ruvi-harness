@@ -11,7 +11,7 @@ use crate::agent_shell_cargo::TurnMode;
 use crate::agent_stats::AgentStats;
 use crate::agent_team_forms::WithTeamForms;
 use crate::allowed::request_tool::WithRequests;
-use crate::project_chat::tools::ProjectChatTools;
+use crate::project_chat::tools::{ProjectOfChat, ReadingTools};
 use crate::supervisor::Supervisor;
 use crate::supervisor_team_talk::AgentTalk;
 
@@ -46,11 +46,15 @@ impl Supervisor {
         let tools = Arc::new(WithTeamForms::new(tools, Box::new(talk), Arc::clone(stats)));
         let tools = WithHelp::new(tools, self.help.clone(), Arc::clone(stats));
         let tools = with_notes(Arc::new(tools), notes, stats, start.is_new_talk());
-        if start.reads.is_none() {
+        let Some(reads) = &start.reads else {
             return tools;
-        }
-        let chat = start.hold.key().clone();
-        Arc::new(ProjectChatTools::new(tools, self.clone(), root, chat))
+        };
+        let project = reads.in_project_chat.then(|| ProjectOfChat {
+            supervisor: self.clone(),
+            root,
+            chat: start.hold.key().clone(),
+        });
+        Arc::new(ReadingTools::new(tools, project))
     }
 }
 

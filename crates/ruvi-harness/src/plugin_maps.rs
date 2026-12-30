@@ -40,7 +40,10 @@ impl Plugin {
 
     /// Takes a `ui/flow/action`, of a map or of a review's.
     pub(in crate::plugin) fn flow_action(&self, params: &Value) {
-        if self.teams.action(&self.host, params) || self.roadmap.action(&self.host, params) {
+        if self.teams.action(&self.host, params)
+            || self.roadmap.action(&self.host, params)
+            || self.code_map.action(&self.host, params)
+        {
             return;
         }
         match self.map.action(params) {
@@ -91,6 +94,7 @@ impl Plugin {
             let (map, host) = (self.map.clone(), self.host.clone());
             tokio::spawn(async move { map.focus(&host).await });
         }
+        self.code_map.flow_closed(&self.host, params);
         self.chats.flow_closed(params);
     }
 }

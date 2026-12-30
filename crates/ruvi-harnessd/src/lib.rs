@@ -78,10 +78,13 @@ mod bare_zone;
 pub mod cartography;
 #[cfg(unix)]
 pub mod chats;
-#[cfg(unix)]
 pub mod client;
 #[cfg(target_os = "linux")]
 pub mod clients;
+#[cfg(unix)]
+pub mod code_organize;
+mod code_places;
+mod code_titles;
 mod computer;
 pub mod config;
 pub mod config_agents;
@@ -160,6 +163,9 @@ mod supervisor_agent;
 mod supervisor_capsule;
 #[cfg(unix)]
 mod supervisor_chats;
+#[cfg(unix)]
+mod supervisor_code_map;
+mod supervisor_code_organize;
 #[cfg(unix)]
 mod supervisor_drafts;
 #[cfg(unix)]

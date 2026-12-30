@@ -65,14 +65,35 @@ struct Start<'a> {
     resume: Option<&'a Chat>,
     /// The user's saved files, when they were just looked up.
     saved: Option<&'a str>,
-    /// It answers in the project's chat, and only reads.
+    /// It only reads.
     reads: Option<Reads>,
 }
 
-/// An agent of the project's chat.
-struct Reads {
+/// An agent that only reads.
+pub(crate) struct Reads {
     /// What it hears when its conversation starts.
     told: Option<String>,
+    /// It answers in the project's chat, so it may look at the other agents
+    /// and at the messages there.
+    in_project_chat: bool,
+}
+
+impl Reads {
+    /// An agent of the project's chat, which hears `told`.
+    pub(crate) const fn project(told: Option<String>) -> Self {
+        Self {
+            told,
+            in_project_chat: true,
+        }
+    }
+
+    /// An agent that reads nothing but the project's files.
+    pub(crate) const fn files() -> Self {
+        Self {
+            told: None,
+            in_project_chat: false,
+        }
+    }
 }
 
 impl Start<'_> {
@@ -229,7 +250,7 @@ impl Supervisor {
         (store, worktree, config): (&WorktreeStore, &AgentWorktree, &BackendConfig),
         hold: Hold,
         chat: &Chat,
-        (saved, told): (&str, Option<String>),
+        (saved, reads): (&str, Reads),
     ) -> Result<AgentSlot, RpcError> {
         let started = self.start_apart(Start {
             backend: &chat.backend,
@@ -241,7 +262,7 @@ impl Supervisor {
             hold,
             resume: Some(chat),
             saved: Some(saved),
-            reads: Some(Reads { told }),
+            reads: Some(reads),
         });
         started.map(|(slot, _)| slot)
     }

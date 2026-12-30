@@ -21,6 +21,8 @@ use crate::quotas::{
 };
 use crate::worktrees::{DEFAULT_MAX_FINISHED_WORKTREES, Identity};
 
+/// Default days the code map remembers the commit seen last.
+pub const DEFAULT_CODE_MAP_DAYS: u32 = 30;
 /// Default author and committer name of checkpoint commits.
 pub const DEFAULT_CHECKPOINT_NAME: &str = "Ruvi harness";
 /// Default author and committer email of checkpoint commits.
@@ -154,6 +156,9 @@ pub struct HarnessConfig {
     /// ends (harness decision `0024`). An idle team is kept as long, and with
     /// `0` none is written to disk (`0033`).
     pub saved_chats_days: u32,
+    /// Days the code map remembers which commit the user saw last. `0`
+    /// writes nothing to disk (harness decision `0115`).
+    pub code_map_days: u32,
     /// Has the agent explain its work on the map of each review, for tokens
     /// (`docs/walkthrough-design.md` §5).
     pub explain_reviews: bool,
@@ -201,6 +206,7 @@ impl Default for HarnessConfig {
             access_waiting: DEFAULT_ACCESS_WAITING,
             access_each_task: DEFAULT_ACCESS_EACH_TASK,
             saved_chats_days: DEFAULT_SAVED_CHATS_DAYS,
+            code_map_days: DEFAULT_CODE_MAP_DAYS,
             explain_reviews: true,
             memory: MemoryConfig::default(),
             teams: false,

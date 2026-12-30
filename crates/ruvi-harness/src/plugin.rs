@@ -26,9 +26,11 @@ use crate::areas_screen::AreasScreen;
 use crate::chat::Chats;
 #[cfg(unix)]
 use crate::chats_view::ChatsView;
+#[cfg(unix)]
+use crate::code_map_screen::CodeMapScreen;
 use crate::commands::{
-    self, CHAT_COMMAND_NAME, COMMAND_NAME, ConfirmAsk, MAP_COMMAND_NAME, NEW_COMMAND_NAME, Outcome,
-    Subcommand, WORKTREES_COMMAND_NAME,
+    self, CHAT_COMMAND_NAME, CODE_MAP_COMMAND_NAME, COMMAND_NAME, ConfirmAsk, MAP_COMMAND_NAME,
+    NEW_COMMAND_NAME, Outcome, Subcommand, WORKTREES_COMMAND_NAME,
 };
 use crate::complete;
 pub(crate) use crate::confirm::ask_user;
@@ -65,6 +67,8 @@ pub(crate) const REQUIRED_GRANTS: &[Capability] = &[
 ];
 
 #[cfg(unix)]
+#[path = "plugin_code_map.rs"]
+mod code_map;
 #[path = "plugin_commands.rs"]
 mod commands_window;
 #[cfg(unix)]
@@ -151,6 +155,8 @@ struct Plugin {
     #[cfg(unix)]
     teams: AreasScreen,
     #[cfg(unix)]
+    code_map: CodeMapScreen,
+    #[cfg(unix)]
     worktrees: WorktreesView,
     #[cfg(unix)]
     saved: ChatsView,
@@ -186,6 +192,8 @@ impl Plugin {
             waits: TeamWaits::default(),
             #[cfg(unix)]
             teams: AreasScreen::default(),
+            #[cfg(unix)]
+            code_map: CodeMapScreen::default(),
             #[cfg(unix)]
             worktrees: WorktreesView::default(),
             #[cfg(unix)]
@@ -308,6 +316,7 @@ impl Plugin {
             WORKTREES_COMMAND_NAME => return self.list_worktrees(),
             NEW_COMMAND_NAME => return self.open_home(About::Agent, false),
             MAP_COMMAND_NAME => return self.open_map(),
+            CODE_MAP_COMMAND_NAME => return self.open_code_map(),
             CHAT_COMMAND_NAME => return self.list_chats(),
             _ => {}
         }
@@ -329,6 +338,7 @@ impl Plugin {
             Subcommand::Home => return self.open_project(),
             Subcommand::Map => return self.open_map(),
             Subcommand::Plan => return self.open_plan(),
+            Subcommand::CodeMap => return self.open_code_map(),
             Subcommand::Teams => return self.open_teams(false),
             Subcommand::Chat => return self.list_chats(),
             Subcommand::SignIn(agent) => return self.show_sign_ins(agent),

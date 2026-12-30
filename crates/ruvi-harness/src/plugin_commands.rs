@@ -30,7 +30,9 @@ impl Plugin {
 
     /// Takes the text of a window's field.
     pub(super) fn field_submit(&self, params: &Value) {
-        if !self.chats.access.submitted(&self.host, params) {
+        if !self.chats.access.submitted(&self.host, params)
+            && !self.code_map.submitted(&self.host, params)
+        {
             self.windows.commands.submitted(&self.host, params);
         }
     }

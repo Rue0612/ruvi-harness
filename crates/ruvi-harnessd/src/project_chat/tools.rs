@@ -46,12 +46,18 @@ const READING_TOOLS: &[&str] = &[
 /// Most bytes of messages in one answer.
 const FOUND_BYTES: usize = 12 * 1024;
 
-/// `inner`'s tools, narrowed to [`READING_TOOLS`], with the chat's own two.
-pub(crate) struct ProjectChatTools {
+/// `inner`'s tools, narrowed to [`READING_TOOLS`]. In the project's chat
+/// they come with the chat's own two.
+pub(crate) struct ReadingTools {
     inner: Arc<dyn AgentToolService>,
-    supervisor: Supervisor,
-    root: PathBuf,
-    chat: ChatKey,
+    project: Option<ProjectOfChat>,
+}
+
+/// What the project's chat tells its agent about.
+pub(crate) struct ProjectOfChat {
+    pub(crate) supervisor: Supervisor,
+    pub(crate) root: PathBuf,
+    pub(crate) chat: ChatKey,
 }
 
 #[derive(Deserialize)]
@@ -70,21 +76,13 @@ struct Status {
     agent: Option<String>,
 }
 
-impl ProjectChatTools {
-    pub(crate) fn new(
-        inner: Arc<dyn AgentToolService>,
-        supervisor: Supervisor,
-        root: PathBuf,
-        chat: ChatKey,
-    ) -> Self {
-        Self {
-            inner,
-            supervisor,
-            root,
-            chat,
-        }
+impl ReadingTools {
+    pub(crate) fn new(inner: Arc<dyn AgentToolService>, project: Option<ProjectOfChat>) -> Self {
+        Self { inner, project }
     }
+}
 
+impl ProjectOfChat {
     fn own_tool(&self, name: &str, arguments: Value) -> Option<Result<String, String>> {
         match name {
             TOOL_CHAT_SEARCH => Some(parse(arguments).and_then(|asked: Search| {
@@ -111,7 +109,7 @@ fn parse<T: for<'de> Deserialize<'de>>(arguments: Value) -> Result<T, String> {
     serde_json::from_value(arguments).map_err(|err| err.to_string())
 }
 
-impl AgentToolService for ProjectChatTools {
+impl AgentToolService for ReadingTools {
     fn handle(&self, caller: &McpCaller, message: &Value) -> Option<Value> {
         let id = message.get("id")?;
         match message["method"].as_str() {
@@ -119,7 +117,9 @@ impl AgentToolService for ProjectChatTools {
                 let mut response = self.inner.handle(caller, message)?;
                 let tools = response.pointer_mut("/result/tools")?.as_array_mut()?;
                 tools.retain(|tool| tool["name"].as_str().is_some_and(is_reading));
-                tools.extend([search_definition(), status_definition()]);
+                if self.project.is_some() {
+                    tools.extend([search_definition(), status_definition()]);
+                }
                 Some(response)
             }
             Some(TOOLS_CALL) => {
@@ -130,7 +130,9 @@ impl AgentToolService for ProjectChatTools {
                     return self.inner.handle(caller, message);
                 }
                 let arguments = message.pointer("/params/arguments").cloned();
-                let Some(answer) = self.own_tool(name, arguments.unwrap_or_default()) else {
+                let own =
+                    |project: &ProjectOfChat| project.own_tool(name, arguments.unwrap_or_default());
+                let Some(answer) = self.project.as_ref().and_then(own) else {
                     return Some(refused(id, METHOD_NOT_FOUND, "unknown tool"));
                 };
                 let result = answer.map_or_else(|why| tool_error(&why), |text| tool_text(&text));
