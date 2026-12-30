@@ -20,10 +20,13 @@ fn each_request_of_the_project_is_listed_and_found() {
         .iter()
         .map(|(item, _)| (&*item.kind, &*item.text, &*item.place))
         .collect();
-    let text = "Asks for access: a b";
-    assert_eq!(shown, [(KIND, text, "Servers › c-5"), (KIND, text, "c-1")]);
+    let said = "Asks for access: a b";
+    assert_eq!(shown, [(KIND, said, "Servers › c-5"), (KIND, said, "c-1")]);
     for (item, access) in &all {
         assert_eq!(find(&teams, &item.id).as_ref(), Some(access));
     }
     assert_eq!(find(&teams, "request-1"), None);
+    let mut stopped = all[0].1.clone();
+    stopped.command = Some("./gen.sh".to_owned());
+    assert_eq!(text(&stopped), "Changed: ./gen.sh");
 }

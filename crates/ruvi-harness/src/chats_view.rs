@@ -109,7 +109,7 @@ pub struct ChatsView {
 }
 
 /// How long ago `used` was, in seconds since 1970.
-fn age(used: u64, now: u64) -> String {
+pub(crate) fn age(used: u64, now: u64) -> String {
     const MINUTE: u64 = 60;
     const HOUR: u64 = 60 * MINUTE;
     const DAY: u64 = 24 * HOUR;
@@ -169,7 +169,7 @@ fn lines(chats: &[Saved], now: u64, cols: Option<u16>) -> Vec<Vec<Span>> {
 }
 
 /// Seconds since 1970.
-fn now() -> u64 {
+pub(crate) fn now() -> u64 {
     let since = SystemTime::now().duration_since(UNIX_EPOCH);
     since.unwrap_or_default().as_secs()
 }

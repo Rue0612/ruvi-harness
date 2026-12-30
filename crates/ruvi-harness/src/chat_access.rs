@@ -1,6 +1,7 @@
 //! The requests for access of a chat's agent (harness decision `0102`): each
 //! is a question in its own block, for as long as it waits. Its yes only
-//! opens the window where the user writes the command.
+//! opens the window where the user writes the command, or reads what changed
+//! in one that they allowed (decision `0112`).
 
 use ruvi_plugin_sdk::protocol::{
     ChatBlockRef, ConfirmChoice, ConfirmKind, TabRef, UiConfirmParams, UiConfirmResult, methods,
@@ -10,7 +11,7 @@ use tokio::sync::oneshot;
 
 use super::asks::{Asked, NO_ANSWER, OVER, agent_of};
 use super::{Chats, Target};
-use crate::access_rows::{ITS_WORDS, quoted, title};
+use crate::access_rows::{message, title, words};
 use crate::access_view::{Answer, send};
 use crate::chat_feed::Feed;
 use crate::confirm::DENY;
@@ -23,8 +24,8 @@ const DENIED: &str = "You denied it. The agent isn't told.";
 const NEXT: &str = "It hears of it with your next message.";
 
 /// The request in its block, before and after the answer.
-fn words(access: &Access) -> String {
-    format!("{}\n{}", title(access), quoted(access))
+fn asked(access: &Access) -> String {
+    format!("{}\n{}", title(access), words(access))
 }
 
 /// The question about `access` in block `at` of its agent's chat.
@@ -34,13 +35,15 @@ fn card(access: &Access, at: ChatBlockRef) -> UiConfirmParams {
         label: label.to_owned(),
         shortcut: Some(shortcut),
     };
+    let open = if access.command.is_some() {
+        choice(WRITE, "See the change", 's')
+    } else {
+        choice(WRITE, "Write the command", 'w')
+    };
     UiConfirmParams {
         title: title(access),
-        message: format!("{ITS_WORDS}\n{}", quoted(access)),
-        choices: vec![
-            choice(WRITE, "Write the command", 'w'),
-            choice(DENY, "Deny", 'd'),
-        ],
+        message: message(access),
+        choices: vec![open, choice(DENY, "Deny", 'd')],
         cancel_id: None,
         default_id: Some(WRITE.to_owned()),
         // The approve key is for what an agent wrote. This has nothing to
@@ -143,7 +146,7 @@ impl Question {
     /// The question ended: its block says how.
     fn end(&self, how: &str) {
         if self.chats.is_open(&self.feed) {
-            let text = format!("{}\n{how}", words(&self.access));
+            let text = format!("{}\n{how}", asked(&self.access));
             self.feed.update(self.block, &text);
             self.feed.settle(self.block);
         }
@@ -176,7 +179,7 @@ impl Chats {
                 if chat.team.access.contains_key(&access.request) {
                     continue;
                 }
-                let block = chat.feed.ask(&words(access));
+                let block = chat.feed.ask(&asked(access));
                 let (over, gone) = oneshot::channel();
                 let asked = Asked { block, over };
                 chat.team.access.insert(access.request.clone(), asked);

@@ -7,8 +7,9 @@ use super::*;
 struct Asked(Arc<Mutex<Vec<String>>>);
 
 impl AskAccess for Asked {
-    fn ask(&self, why: &str) {
-        self.0.lock().unwrap().push(why.to_owned());
+    fn ask(&self, call: Call) {
+        assert_eq!(call.changed_command(), None, "only words");
+        self.0.lock().unwrap().push(call.summary);
     }
 }
 

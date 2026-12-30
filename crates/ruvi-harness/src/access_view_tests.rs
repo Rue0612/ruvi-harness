@@ -5,7 +5,7 @@ use std::path::Path;
 use tokio::task::JoinHandle;
 
 use super::*;
-use crate::access_rows::tests::access;
+use crate::access_rows::tests::{access, changed};
 use crate::test_daemon::{Ruvi, fake_calls};
 
 const VIEW: u64 = 5;
@@ -14,7 +14,7 @@ const COMMAND: &str = "./gen.sh --all";
 type Asked = Arc<Mutex<Vec<Value>>>;
 
 fn daemon(dir: &Path, takes_it: bool) -> Asked {
-    let checked = json!({ "command": COMMAND, "seen": "abc", "differs": ["gen.sh"] });
+    let checked = json!({ "command": COMMAND, "seen": "abc", "changes": [] });
     let answers = [("access/check", checked), ("access/answer", json!({}))];
     fake_calls(dir, &answers[..=usize::from(takes_it)])
 }
@@ -121,6 +121,64 @@ async fn denying_sends_a_no() {
     let (view, asking) = open(dir.path(), &mut ruvi).await;
     let line = view.lock().as_ref().unwrap().screen().cursor.unwrap();
     view.key(&ruvi.host, &key(ON_WRITE, line));
+    ruvi.take(methods::UI_UPDATE, &Value::Null).await;
+    ruvi.take(methods::UI_CLOSE, &Value::Null).await;
+    assert_eq!(asking.await.unwrap(), Answer::Denied);
+    assert_eq!(answers(&asked)[0]["allow"], Value::Null);
+}
+
+/// Opens the window of a command that changed, on the page of the change.
+async fn open_changed(dir: &Path, ruvi: &mut Ruvi) -> (AccessView, JoinHandle<Answer>, Value) {
+    let view = AccessView::default();
+    let (shown, host, socket) = (view.clone(), ruvi.host.clone(), dir.join("daemon.sock"));
+    let asking = tokio::spawn(async move { shown.ask(&host, socket.into(), changed()).await });
+    let opened = ruvi.take(methods::UI_OPEN, &json!({ "view": VIEW })).await;
+    assert_eq!(opened.get("field"), None, "there is nothing to write");
+    assert_eq!(opened["keys"], json!([]));
+    let page = ruvi.take(methods::UI_UPDATE, &Value::Null).await;
+    (view, asking, page)
+}
+
+#[tokio::test]
+async fn a_command_that_changed_is_shown_at_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let change = json!({
+        "path": "gen.sh", "was": "file", "now": "file", "lines": [{ "added": "planted" }]
+    });
+    let checked = json!({ "command": COMMAND, "seen": "abc", "changes": [change] });
+    let said = [("access/changed", checked), ("access/answer", json!({}))];
+    let asked = fake_calls(dir.path(), &said);
+    let mut ruvi = Ruvi::new();
+    let (view, asking, page) = open_changed(dir.path(), &mut ruvi).await;
+    assert!(page["lines"].to_string().contains("+planted"));
+    // Where the cursor starts, <CR> only reads.
+    let line = usize::try_from(page["cursor"].as_u64().unwrap()).unwrap();
+    assert!(view.key(&ruvi.host, &key(ON_ALLOW, line)));
+    assert_eq!(answers(&asked).len(), 0);
+    view.key(&ruvi.host, &key("always", line));
+    ruvi.take(methods::UI_UPDATE, &Value::Null).await;
+    ruvi.take(methods::UI_CLOSE, &Value::Null).await;
+    assert_eq!(asking.await.unwrap(), Answer::Always(COMMAND.to_owned()));
+    let allow = json!({ "command": COMMAND, "seen": "abc", "always": true });
+    assert_eq!(answers(&asked)[0]["allow"], allow);
+}
+
+#[tokio::test]
+async fn a_change_that_cant_be_shown_can_only_be_denied() {
+    let dir = tempfile::tempdir().unwrap();
+    let asked = fake_calls(dir.path(), &[("access/answer", json!({}))]);
+    let mut ruvi = Ruvi::new();
+    let (view, asking, page) = open_changed(dir.path(), &mut ruvi).await;
+    assert!(page["lines"].to_string().contains("Not allowed: "));
+    for yes in ["once", "always"] {
+        view.key(&ruvi.host, &key(yes, 0));
+    }
+    let again = view.lock().as_ref().unwrap().screen().cursor.unwrap();
+    view.key(&ruvi.host, &key(ON_STOPPED, again));
+    for _ in 0..2 {
+        ruvi.take(methods::UI_UPDATE, &Value::Null).await;
+    }
+    view.key(&ruvi.host, &key(ON_STOPPED, again + 1));
     ruvi.take(methods::UI_UPDATE, &Value::Null).await;
     ruvi.take(methods::UI_CLOSE, &Value::Null).await;
     assert_eq!(asking.await.unwrap(), Answer::Denied);

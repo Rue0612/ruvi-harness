@@ -43,6 +43,8 @@ pub(crate) struct Facts {
     /// The one started last.
     pub(crate) last: Option<String>,
     pub(crate) worktrees: Option<usize>,
+    /// Commands that the user allows its agents.
+    pub(crate) commands: Option<usize>,
     /// Saved chats.
     pub(crate) chats: Option<usize>,
     /// Running agents, in every project.
@@ -120,6 +122,7 @@ pub(crate) fn facts(place: &Place, about: About) -> Result<Facts, String> {
             .collect(),
         last: backends["last"].as_str().map(str::to_owned),
         worktrees: count("worktree/list", "worktrees"),
+        commands: count("access/list", "commands"),
         chats: count("chat/list", "chats"),
         running: running.map(|here| here + there),
     })

@@ -43,7 +43,7 @@ impl Rig {
     pub async fn new(allows: bool) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let saved = json!({ "chats": [{ "id": "c-5" }] });
-        let checked = json!({ "command": "./gen.sh", "seen": "abc", "differs": [] });
+        let checked = json!({ "command": "./gen.sh", "seen": "abc", "changes": [] });
         let answers = [
             ("team/allow", json!({})),
             ("chat/list", saved),

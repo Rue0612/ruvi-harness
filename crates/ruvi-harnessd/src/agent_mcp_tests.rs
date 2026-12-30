@@ -430,6 +430,12 @@ fn allowed_command_lists_and_runs() {
         }
     }
 
+    struct Nobody;
+
+    impl crate::allowed::request_tool::AskAccess for Nobody {
+        fn ask(&self, _: collective::team::Call) {}
+    }
+
     let tmp = tempfile::tempdir().unwrap();
     let store = AllowedCommands::new(tmp.path());
     let project = AllowedIn {
@@ -440,6 +446,7 @@ fn allowed_command_lists_and_runs() {
             agent: "claude-1".to_owned(),
         },
         worktree: tmp.path().to_path_buf(),
+        asks: Arc::new(Nobody),
     };
     let mode = Arc::new(TurnMode::default());
     mode.set(ExecutionMode::Build);

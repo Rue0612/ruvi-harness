@@ -6,7 +6,17 @@ pub fn access() -> Access {
         repo_root: "/p".into(),
         request: "request-1".to_owned(),
         why: "make the icons".to_owned(),
+        command: None,
         task: None,
+    }
+}
+
+/// The question about an allowed command that stopped.
+pub fn changed() -> Access {
+    Access {
+        why: String::new(),
+        command: Some("./gen.sh --all".to_owned()),
+        ..access()
     }
 }
 
@@ -15,13 +25,22 @@ fn text(screen: &Screen) -> String {
     screen.lines.iter().map(line).collect::<Vec<_>>().join("\n")
 }
 
-fn allow_page(differs: &[&str]) -> Screen {
+fn change(was: Kind, now: Kind, lines: Vec<Line>) -> Change {
+    Change {
+        path: "gen.sh".to_owned(),
+        was,
+        now,
+        lines,
+    }
+}
+
+fn allow_page(access: &Access, changes: Vec<Change>) -> Screen {
     let checked = Checked {
         command: "./gen.sh --all".to_owned(),
         seen: "abc".to_owned(),
-        differs: differs.iter().map(|path| (*path).to_owned()).collect(),
+        changes,
     };
-    screen(&access(), &Page::Allow(checked))
+    screen(access, &Page::Allow(checked))
 }
 
 #[test]
@@ -43,7 +62,7 @@ fn the_words_of_the_agent_are_a_quote_over_the_field() {
 
 #[test]
 fn the_exact_command_is_shown_before_it_is_allowed() {
-    let screen = allow_page(&[]);
+    let screen = allow_page(&access(), vec![]);
     assert!(text(&screen).contains("\n./gen.sh --all\n"));
     assert!(!text(&screen).contains("icons"), "nothing of the agent");
     assert_eq!(screen.rows[screen.cursor.unwrap()], Row::Once);
@@ -51,10 +70,50 @@ fn the_exact_command_is_shown_before_it_is_allowed() {
 
 /// The agent may have written the file that the command runs.
 #[test]
-fn a_file_that_is_not_the_users_is_named_and_allows_nothing_by_accident() {
-    let screen = allow_page(&["gen.sh"]);
-    assert!(text(&screen).contains("gen.sh is not the same in your project"));
-    assert_eq!(screen.rows[screen.cursor.unwrap()], Row::Change);
+fn a_file_that_is_not_the_users_shows_and_allows_nothing_by_accident() {
+    let added = vec![Line::Added("rm -r docs".to_owned())];
+    let screen = allow_page(&access(), vec![change(Kind::Missing, Kind::File, added)]);
+    let text = text(&screen);
+    let told = "gen.sh is not in your project. All of it is new:\n+rm -r docs\n";
+    assert!(text.contains(told), "{text}");
+    assert_eq!(screen.rows[screen.cursor.unwrap()], Row::Read);
+    assert!(screen.rows.contains(&Row::Change));
+
+    let gone = change(Kind::Directory, Kind::Missing, vec![]);
+    let screen = allow_page(&access(), vec![gone]);
+    assert_eq!(screen.rows[screen.cursor.unwrap()], Row::Deny);
+}
+
+#[test]
+fn a_changed_command_shows_what_changed() {
+    let line = |text: &str| text.to_owned();
+    let lines = vec![
+        Line::Skipped(7),
+        Line::Same(line("lalrpop src")),
+        Line::Removed(line("exit")),
+        Line::Added(line("rm -r tests")),
+    ];
+    let screen = allow_page(&changed(), vec![change(Kind::File, Kind::File, lines)]);
+    assert_eq!(screen.title, HAS_CHANGED);
+    let shown = "gen.sh is not as it was when you allowed this. This is what differs:\n\
+        … 7 more lines, the same\n lalrpop src\n-exit\n+rm -r tests\n";
+    assert!(text(&screen).contains(shown), "{}", text(&screen));
+    let style = |start: &str| {
+        let line = screen.lines.iter().find(|l| l[0].text.starts_with(start));
+        line.unwrap()[0].style
+    };
+    assert_eq!((style("+"), style("-")), (Style::Ok, Style::Error));
+    assert!(text(&screen).contains("Always, with this new file"));
+    assert!(!screen.rows.contains(&Row::Change), "it is about this one");
+}
+
+/// What draws nothing, or hides what is around it, still shows.
+#[test]
+fn nothing_in_a_change_is_hidden() {
+    let lines = vec![Line::Added("\ta\r\u{202e}b\u{1b}[8m".to_owned())];
+    let screen = allow_page(&changed(), vec![change(Kind::File, Kind::File, lines)]);
+    let shown = "+→   a\\u000d\\u202eb\\u001b[8m";
+    assert!(text(&screen).contains(shown), "{}", text(&screen));
 }
 
 #[test]

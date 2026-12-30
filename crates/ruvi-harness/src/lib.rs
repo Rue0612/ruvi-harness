@@ -43,6 +43,8 @@ mod chat_turn;
 #[cfg(unix)]
 mod chats_view;
 pub mod commands;
+#[cfg(unix)]
+mod commands_view;
 pub mod complete;
 pub mod confirm;
 #[cfg(unix)]

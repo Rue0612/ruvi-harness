@@ -63,6 +63,9 @@ pub(crate) const REQUIRED_GRANTS: &[Capability] = &[
 ];
 
 #[cfg(unix)]
+#[path = "plugin_commands.rs"]
+mod commands_window;
+#[cfg(unix)]
 #[path = "plugin_project.rs"]
 mod project;
 #[cfg(unix)]
@@ -263,9 +266,7 @@ impl Plugin {
             #[cfg(unix)]
             methods::UI_KEY => self.view_key(params),
             #[cfg(unix)]
-            methods::UI_FIELD_SUBMIT => {
-                self.chats.access.submitted(&self.host, &params);
-            }
+            methods::UI_FIELD_SUBMIT => self.field_submit(&params),
             #[cfg(unix)]
             methods::UI_CLOSED => self.view_closed(params),
             #[cfg(unix)]

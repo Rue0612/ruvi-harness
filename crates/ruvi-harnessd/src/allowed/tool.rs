@@ -6,14 +6,16 @@
 //! in the worktree by then. Plan mode has the tool too, and refuses
 //! it (decision `0104`).
 
-use std::fmt::Debug;
+use std::fmt::{self, Debug, Formatter};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use collective::team::Call;
 use ruvi_harness_sandbox::{DEFAULT_CONSOLE_TIMEOUT, ExecutionMode, find_executable};
 use serde_json::{Value, json};
 
 use super::command::ExactCommand;
+use super::request_tool::AskAccess;
 use super::requests::{AccessRequests, Who};
 use super::store::{Allowed, AllowedCommands};
 use crate::agent_shell_cargo::TurnMode;
@@ -25,6 +27,10 @@ use crate::shared::say;
 
 /// Tool name: run one command that the user allowed.
 pub const TOOL_ALLOWED_COMMAND: &str = "allowed_command";
+/// What an agent hears of a command that stopped, whether the user is asked
+/// about it or too much waits already.
+const STOPPED: &str = "so it does not run. This is noted for the user. Don't wait for it: do \
+    what you can without it, and say at the end what is left.";
 /// The tool's one argument.
 const COMMAND: &str = "command";
 /// Lines of output shown before the handle line.
@@ -52,7 +58,7 @@ pub trait CommandRunner: Send + Sync + Debug {
 }
 
 /// Whose commands an agent may run, and where.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct AllowedIn {
     /// The lists of every project.
     pub store: AllowedCommands,
@@ -62,6 +68,16 @@ pub struct AllowedIn {
     pub who: Who,
     /// The agent's worktree.
     pub worktree: PathBuf,
+    /// Where the question about a file that changed goes.
+    pub asks: Arc<dyn AskAccess>,
+}
+
+impl Debug for AllowedIn {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AllowedIn")
+            .field("who", &self.who)
+            .finish_non_exhaustive()
+    }
 }
 
 /// What the tool answers.
@@ -109,16 +125,22 @@ impl AllowedCommandTool {
             return Ok(AllowedAnswer::List(self.lines(&list, &once)));
         };
         let is_it = |allowed: &&Allowed| allowed.command().text() == asked;
-        let always = list.iter().find(is_it);
-        let allowed = always.or_else(|| once.iter().find(is_it));
-        let allowed = allowed.ok_or(NOT_ALLOWED)?;
-        if let Some(changed) = allowed.changed_in(&self.project.worktree).first() {
+        let (always, only_once) = (list.iter().find(is_it), once.iter().find(is_it));
+        let both = || always.into_iter().chain(only_once);
+        let first = both().next().ok_or(NOT_ALLOWED)?;
+        // The user may have allowed the changed file for one run.
+        let Some(allowed) = both().find(|allowed| self.changed(allowed).is_none()) else {
+            let changed = self.changed(first).unwrap_or_default();
+            if always.is_some() {
+                self.project.asks.ask(Call::changed(asked));
+            }
             return Err(format!(
-                "`{changed}` changed since the user allowed `{asked}`, so it does not run"
+                "`{changed}` changed since the user allowed `{asked}`, {STOPPED}"
             ));
-        }
+        };
         // Used up before it runs, so two calls at once don't share it.
-        let used = always.is_none().then(|| requests.use_once(who, asked));
+        let is_always = always.is_some_and(|always| std::ptr::eq(always, allowed));
+        let used = (!is_always).then(|| requests.use_once(who, asked));
         let allowed = match &used {
             None => allowed,
             Some(once) => once.as_ref().ok_or(NOT_ALLOWED)?,
@@ -145,11 +167,15 @@ impl AllowedCommandTool {
 
     /// What the agent may run, one on each line.
     fn lines(&self, always: &[Allowed], once: &[Allowed]) -> String {
-        let not_always = |once: &&Allowed| {
-            let same = |always: &Allowed| always.command().text() == once.command().text();
-            !always.iter().any(same)
+        let in_both = |one: &Allowed, others: &[Allowed]| {
+            let text = one.command().text();
+            others.iter().any(|other| other.command().text() == text)
         };
-        let once = once.iter().filter(not_always);
+        // Of a command in both lists, the line is of the one that runs.
+        let stopped = |one: &Allowed| self.changed(one).is_some();
+        let always_runs = |one: &&Allowed| !stopped(one) || !in_both(one, once);
+        let always: Vec<Allowed> = always.iter().filter(always_runs).cloned().collect();
+        let once = once.iter().filter(|one| !in_both(one, &always));
         let once = once.map(|once| format!("{} [once]", self.line(once)));
         let always = always.iter().map(|allowed| self.line(allowed));
         let lines: Vec<String> = always.chain(once).collect();
@@ -159,9 +185,15 @@ impl AllowedCommandTool {
         lines.join("\n")
     }
 
+    /// The first file that stops `allowed` in the agent's worktree.
+    fn changed(&self, allowed: &Allowed) -> Option<String> {
+        let changed = allowed.changed_in(&self.project.worktree);
+        changed.first().map(|path| (*path).to_owned())
+    }
+
     fn line(&self, allowed: &Allowed) -> String {
         let text = allowed.command().text();
-        match allowed.changed_in(&self.project.worktree).first() {
+        match self.changed(allowed) {
             Some(changed) => format!("{text} [does not run: `{changed}` changed]"),
             None => text.to_owned(),
         }

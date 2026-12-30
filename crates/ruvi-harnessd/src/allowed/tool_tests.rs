@@ -28,7 +28,17 @@ impl CommandRunner for Arc<Runner> {
     }
 }
 
+#[derive(Clone, Default)]
+struct Asks(Arc<Mutex<Vec<Call>>>);
+
+impl AskAccess for Asks {
+    fn ask(&self, call: Call) {
+        self.0.lock().unwrap().push(call);
+    }
+}
+
 struct Fixture {
+    asks: Asks,
     tmp: tempfile::TempDir,
     store: AllowedCommands,
     requests: AccessRequests,
@@ -52,7 +62,9 @@ fn fixture() -> Fixture {
     mode.set(ExecutionMode::Build);
     let runner = Arc::new(Runner::default());
     let requests = AccessRequests::default();
+    let asks = Asks::default();
     let project = AllowedIn {
+        asks: Arc::new(asks.clone()),
         store: store.clone(),
         requests: requests.clone(),
         who: who(),
@@ -60,6 +72,7 @@ fn fixture() -> Fixture {
     };
     let tool = AllowedCommandTool::new(project, Box::new(Arc::clone(&runner)), Arc::clone(&mode));
     Fixture {
+        asks,
         tmp,
         store,
         requests,
@@ -83,6 +96,10 @@ impl Fixture {
 
     fn run(&self, command: &str) -> Result<AllowedAnswer, String> {
         self.ask(&json!({ "command": command }))
+    }
+
+    fn asked(&self) -> Vec<Call> {
+        self.asks.0.lock().unwrap().clone()
     }
 
     fn ran(&self) -> usize {
@@ -171,6 +188,7 @@ fn a_command_allowed_once_runs_once() {
 
     fs::write(fx.tmp.path().join("gen.sh"), "two\n").unwrap();
     assert!(fx.run(SCRIPT).unwrap_err().contains("changed since"));
+    assert_eq!(fx.asked(), [], "it asks for access again instead");
     fs::write(fx.tmp.path().join("gen.sh"), "one\n").unwrap();
     fx.run(SCRIPT).unwrap();
     assert_eq!(fx.run(SCRIPT), Err(NOT_ALLOWED.to_owned()));
@@ -196,14 +214,32 @@ fn a_command_whose_file_changed_waits_for_the_user() {
     fx.allow(SCRIPT);
     fx.allow("typos docs");
     fs::write(fx.tmp.path().join("gen.sh"), "two\n").unwrap();
-    let changed = "`gen.sh` changed since the user allowed `./gen.sh --all`, so it does not run";
-    assert_eq!(fx.run(SCRIPT), Err(changed.to_owned()));
+    let changed = format!("`gen.sh` changed since the user allowed `{SCRIPT}`, {STOPPED}");
+    assert_eq!(fx.run(SCRIPT), Err(changed));
+    assert_eq!(fx.asked(), [Call::changed(SCRIPT)]);
     assert_eq!(fx.ran(), 0);
     let list = AllowedAnswer::List(format!(
         "{SCRIPT} [does not run: `gen.sh` changed]\ntypos docs"
     ));
     assert_eq!(fx.ask(&json!({})), Ok(list));
     fx.run("typos docs").unwrap();
+}
+
+/// The project's list still has the old file.
+#[test]
+fn a_changed_file_allowed_once_runs_once() {
+    let fx = fixture();
+    fx.allow(SCRIPT);
+    fs::write(fx.tmp.path().join("gen.sh"), "two\n").unwrap();
+    let once = Allowed::new(SCRIPT, fx.tmp.path(), SystemTime::now()).unwrap();
+    fx.requests.allow_once(&who(), once);
+    let list = AllowedAnswer::List(format!("{SCRIPT} [once]"));
+    assert_eq!(fx.ask(&json!({})), Ok(list));
+    fx.run(SCRIPT).unwrap();
+    let fixed = vec![("gen.sh".to_owned(), "two\n".to_owned())];
+    assert_eq!(*fx.runner.0.lock().unwrap(), [(SCRIPT.to_owned(), fixed)]);
+    assert!(fx.run(SCRIPT).unwrap_err().contains("changed since"));
+    assert_eq!(fx.ran(), 1);
 }
 
 /// A list that can't be read allows nothing.

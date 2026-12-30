@@ -18,7 +18,7 @@ The logo, the box, and under its placeholder the mode and the AI. Sending starts
 
 ### 2. The menu
 
-`<Esc>` in the box puts the menu in its place. Each line has its letter and, on the right, a real count: agents open, what waits for you, worktrees, chats, money spent.
+`<Esc>` in the box puts the menu in its place. Each line has its letter and, on the right, a real count: agents open, what waits for you, worktrees, chats, [commands](commands.md) you allow, money spent.
 
 ![The menu of the start screen](https://raw.githubusercontent.com/Rue0612/ruvi-media/8980a0f755eff6431bed7e95a4a989840bc80f34/ruvi-harness/screens-other-2/start-menu.png)
 
@@ -36,7 +36,7 @@ The same screen, before the project's chat exists ([0110](../decisions/0110-one-
 | Build or Plan; next AI; saved chats | `<Tab>`, `<C-a>`, `<C-o>` | `switch_mode`, `switch_agent`, `open_chats` |
 | Menu, and back to the box | `<Esc>`, `i` | Ruvi |
 | New agent, map, pending | `n`, `m`, `p` | `new_agent`, `map`, `pending` |
-| Worktrees, chats, AI models, limits | `w`, `c`, `a`, `l` | `worktrees`, `chats`, `models`, `limits` |
+| Worktrees, chats, commands, AI models, limits | `w`, `c`, `r`, `a`, `l` | `worktrees`, `chats`, `commands`, `models`, `limits` |
 | Notifications, with `teams` on | `o` | `notifications` |
 | Move and open a line; close | `j` `k` `<CR>`; `q` | Ruvi |
 
