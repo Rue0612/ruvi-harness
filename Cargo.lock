@@ -822,8 +822,8 @@ dependencies = [
 
 [[package]]
 name = "ruvi-plugin-sdk"
-version = "0.3.3"
-source = "git+https://github.com/Rue0612/ruvi?rev=1d254d6cdbd68ba8dcdf9a82ff5025ea52766aa1#1d254d6cdbd68ba8dcdf9a82ff5025ea52766aa1"
+version = "0.4.0"
+source = "git+https://github.com/Rue0612/ruvi?rev=cf2895122d7b59363f00e204527cce855993be4a#cf2895122d7b59363f00e204527cce855993be4a"
 dependencies = [
  "rustix",
  "serde",

@@ -12,7 +12,7 @@
 
 AI agents for [Ruvi](https://github.com/Rue0612/ruvi), blazingly secure and blazingly fast, with support for swarms and proper cartography of your projects. Each AI works in its own sandbox and Git worktree.
 
-> **Early stage:** expect rough edges. This page describes `main`, which needs Ruvi 0.4.0 or later. What each version brings is in its [release](https://github.com/Rue0612/ruvi-harness/releases).
+> **Early stage:** expect rough edges. This page describes `main`, which needs the `main` of Ruvi. What each version brings is in its [release](https://github.com/Rue0612/ruvi-harness/releases).
 
 ![Demo GIF: the daemon starts, an agent gets its own worktree, a write outside it is blocked, and the task is read back through collective](./docs/demo.gif)
 
@@ -309,10 +309,14 @@ You can give every agent more tools. Each is a `[plugin.ruvi-harness.config.tool
 | Key | Default | Meaning |
 |---|---|---|
 | `url`, `version` | required | The tool's repository, and which releases |
-| `allow` | `[]` | What it may have: `"terminal"` opens terminals inside its sandbox, and `"run-project"` runs what the agent built, as `cargo test` does |
+| `allow` | `[]` | What it may have: `"terminal"` opens terminals inside its sandbox, `"run-project"` runs what the agent built, as `cargo test` does, and `"picture"` draws pictures of what it shows, in a sandbox without the project |
 | `idle_secs` | `300` | Seconds without use after which it is closed |
 
-A tool runs in a sandbox like the agents' commands: the agent's worktree, no network, no key or login. If a version needs more than you allow, or the tool isn't installed, no agent starts and the message says what to do. In Plan no tool runs. To write one, see [`docs/tools.md`](./docs/tools.md).
+A tool runs in a sandbox like the agents' commands: the agent's worktree, no network, no key or login. If a version needs more than you allow, or the tool isn't installed, no agent starts and the message says what to do. In Plan no tool runs.
+
+Pictures look like your own terminal only if the harness may read its settings and your fonts. Add `"terminal-look"` to the `allow` of `[plugin.ruvi-harness.service]`: it opens `~/.config/alacritty`, `~/.config/fontconfig`, `~/.local/share/fonts` and `~/.fonts`, to read. A tool may need programs that you install, and says which ([decision 0120](./docs/decisions/0120-a-tool-draws-in-a-sandbox-of-its-own.md)).
+
+To write a tool, see [`docs/tools.md`](./docs/tools.md).
 
 ### Spend caps
 

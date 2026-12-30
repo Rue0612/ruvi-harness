@@ -6,16 +6,20 @@
 //! with the turn, with the agent, or when it is not used for a while.
 
 pub mod mcp;
+pub mod picture;
 pub mod session;
 
 use std::collections::BTreeMap;
 use std::fmt::Debug;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use ruvi_harness_sandbox::{DEFAULT_CONSOLE_TIMEOUT, ExecutionMode, LongRun, RunStop, ZoneTool};
+use ruvi_harness_sandbox::{
+    DEFAULT_CONSOLE_TIMEOUT, ExecutionMode, LongRun, RunStop, ZoneTool, look_dirs,
+};
 use serde_json::Value;
 
 use self::mcp::ToolAnswer;
+use self::picture::Picture;
 use self::session::Session;
 use crate::agent_shell_cargo::TurnMode;
 use crate::agent_shell_cargo_zone::ZoneCCargo;
@@ -29,6 +33,12 @@ pub trait ToolRunner: Send + Sync + Debug {
     /// # Errors
     /// A line for the agent when it could not start.
     fn open(&self, tool: &InstalledTool, stop: RunStop) -> Result<LongRun, String>;
+
+    /// Lets `tool` draw `input`.
+    ///
+    /// # Errors
+    /// Why there is no picture.
+    fn draw(&self, tool: &InstalledTool, input: &str, stop: &RunStop) -> Result<Picture, String>;
 }
 
 /// One agent's added tools.
@@ -84,12 +94,13 @@ impl ToolPlugins {
         if mode != ExecutionMode::Build {
             return Err(format!("{name} does not run in Plan mode"));
         }
-        let session = self.session(tool, turn_ends)?;
-        session
+        let session = self.session(tool, turn_ends.clone())?;
+        let answer = session
             .call(name, arguments, DEFAULT_CONSOLE_TIMEOUT, tool.idle)
             .map_err(|why| {
                 format!("{name} gave no answer: {why}. What it had open is gone; the next call starts it again")
-            })
+            })?;
+        Ok(self.with_picture(tool, answer, &turn_ends))
     }
 
     /// The open program of `tool`, started if there is none.
@@ -128,6 +139,16 @@ impl ToolRunner for ZoneCTools {
             terminals: tool.has(ToolRight::Terminal),
         };
         cargo.zone.open(&setup, &program, stop)
+    }
+
+    fn draw(&self, tool: &InstalledTool, input: &str, stop: &RunStop) -> Result<Picture, String> {
+        let ZoneCCargo { zone, home, .. } = &self.0;
+        let home = home.as_deref();
+        let run = zone.draw(&tool.program, home, input, stop)?;
+        Ok(Picture {
+            png: picture::png_of(&run)?,
+            has_look: home.is_some_and(|home| !look_dirs(home).is_empty()),
+        })
     }
 }
 
