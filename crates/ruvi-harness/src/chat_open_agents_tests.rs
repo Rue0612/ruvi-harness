@@ -4,6 +4,7 @@
 use std::path::PathBuf;
 
 use ruvi_harnessd::chats::messages::Block;
+use ruvi_plugin_sdk::protocol::ChatBlockKind;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
@@ -143,7 +144,8 @@ async fn a_line_follows_its_agent_and_its_end_comes_after_the_answer() {
     );
     assert!(heard.has_changed().unwrap(), "the chat is looked at again");
     rig.chats.show_opened();
-    assert_eq!(rig.next().await, appended(3, "task", &done));
+    let ended = line("done", "finished · 2 files", "open the review");
+    assert_eq!(rig.next().await, appended(3, "task", &ended));
     assert_eq!(rig.next().await, pending(&[3]));
 
     // Once only, until the user is done with the review.
@@ -170,7 +172,8 @@ async fn an_open_chat_has_the_review_itself() {
     rig.chats.show_opened();
     let done = line("done", "review ready", "open the review");
     assert_eq!(rig.next().await, appended(1, "subtask", &done));
-    assert_eq!(rig.next().await, appended(2, "task", &done));
+    let ended = line("done", "finished · 1 file", "open the review");
+    assert_eq!(rig.next().await, appended(2, "task", &ended));
     rig.is_quiet().await;
 }
 
@@ -202,4 +205,30 @@ async fn a_saved_line_knows_its_agent() {
     // The line about its end is there.
     rig.chats.show_opened();
     rig.is_quiet().await;
+}
+
+#[tokio::test]
+async fn the_review_is_found_once_the_chat_opened_it() {
+    let rig = Rig::new();
+    let target = rig.chats.lock()[&INPUT].target.clone();
+    let feed = Feed::new(rig.host.clone(), TAB, rig.chats.news.clone());
+    let outbox = {
+        let mut chats = rig.chats.lock();
+        let chat = chats.get_mut(&INPUT).unwrap();
+        chat.feed = feed.clone();
+        chat.outbox.clone()
+    };
+    outbox.hold();
+    let find = tokio::spawn({
+        let (chats, target) = (rig.chats.clone(), target.clone());
+        async move { chats.review_of(&target).await }
+    });
+    tokio::task::yield_now().await;
+    feed.wait(ChatBlockKind::Review, "r", Some(Opens::Review(7)));
+    assert_eq!(find.await.unwrap(), Some(7));
+
+    // A chat that opens none is not waited for.
+    feed.settle(1);
+    outbox.next(TurnEnd::Finished, &rig.host, INPUT, &feed);
+    assert_eq!(rig.chats.review_of(&target).await, None);
 }

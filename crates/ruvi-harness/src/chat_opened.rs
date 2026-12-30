@@ -125,6 +125,18 @@ impl OpenedHere {
         self.find(id).is_some_and(|agent| agent.has_review())
     }
 
+    /// What the line about the end of `id` says: as the other one, and how
+    /// many files wait for the review.
+    pub fn end(&self, id: &str) -> ChatTask {
+        let mut task = self.task(id);
+        if let Some(agent) = self.find(id).filter(OpenedAgent::has_review) {
+            let many = agent.files;
+            let files = if many == 1 { "file" } else { "files" };
+            task.note = format!("finished · {many} {files}");
+        }
+        task
+    }
+
     /// What the line of `id` says.
     pub fn task(&self, id: &str) -> ChatTask {
         if let Some(agent) = self.find(id) {

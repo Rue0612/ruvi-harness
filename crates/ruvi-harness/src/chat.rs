@@ -304,13 +304,7 @@ impl Chats {
             Opens::Agent(agent) => self.open_opened(&host, chat, agent),
             Opens::Reasons => drop(tokio::spawn(async move { tell(&host, REASONS_HINT).await })),
             Opens::Review(review) => {
-                tokio::spawn(async move {
-                    let focus = json!({ "review": review });
-                    let shown = host.request::<_, Value>(methods::REVIEW_FOCUS, &focus);
-                    if shown.await.is_err() {
-                        tell(&host, REVIEW_OVER).await;
-                    }
-                });
+                tokio::spawn(async move { focus_review(&host, review).await });
             }
             Opens::File(words) => drop(tokio::spawn(async move {
                 open_file(&host, &worktree, &words).await;
@@ -341,6 +335,15 @@ impl Chats {
                 }
             });
         }
+    }
+}
+
+/// Goes to `review`, or says that it is over.
+async fn focus_review(host: &Host, review: u64) {
+    let focus = json!({ "review": review });
+    let shown = host.request::<_, Value>(methods::REVIEW_FOCUS, &focus);
+    if shown.await.is_err() {
+        tell(host, REVIEW_OVER).await;
     }
 }
 

@@ -6,6 +6,17 @@ use super::{Feed, Opens};
 use crate::chat_marks::Mark;
 
 impl Feed {
+    /// The review that waits for the user, by Ruvi's id.
+    #[must_use]
+    pub fn waiting_review(&self) -> Option<u64> {
+        let state = self.lock();
+        let mut waiting = state.waiting.iter().rev();
+        waiting.find_map(|id| match state.opens.get(id) {
+            Some(Opens::Review(review)) => Some(*review),
+            _ => None,
+        })
+    }
+
     /// The line of the last review, when the chat never showed how it ended.
     #[must_use]
     pub fn unfinished_review(&self) -> Option<u64> {

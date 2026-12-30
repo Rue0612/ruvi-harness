@@ -5,7 +5,7 @@ use std::collections::HashSet;
 
 use ruvi_plugin_sdk::tokio::host::Host;
 
-use super::{Chat, Chats, Start, Target};
+use super::{Chat, Chats, Start, Target, focus_review};
 use crate::outcome::Agent;
 
 impl Chats {
@@ -25,8 +25,32 @@ impl Chats {
             keys: chat.keys.clone(),
             ..Start::default()
         };
-        let open = crate::plugin::open_chat(host.clone(), self.clone(), target, start);
-        tokio::spawn(open);
+        let has_review = self.opened.of(&target.project_root).has_review(&target.id);
+        let (host, chats) = (host.clone(), self.clone());
+        tokio::spawn(async move {
+            let open = crate::plugin::open_chat(host.clone(), chats.clone(), target.clone(), start);
+            open.await;
+            if has_review && let Some(review) = chats.review_of(&target).await {
+                focus_review(&host, review).await;
+            }
+        });
+    }
+
+    /// The review that waits in the open chat of `target`, once the chat did
+    /// all that it does when it opens.
+    async fn review_of(&self, target: &Target) -> Option<u64> {
+        let mut heard = self.news.listen();
+        loop {
+            {
+                let chats = self.lock();
+                let chat = chats.values().find(|chat| chat.target == *target)?;
+                let review = chat.feed.waiting_review();
+                if review.is_some() || !chat.outbox.is_running() {
+                    return review;
+                }
+            }
+            heard.changed().await.ok()?;
+        }
     }
 
     /// Says in the chats of projects how the agents they opened are doing.

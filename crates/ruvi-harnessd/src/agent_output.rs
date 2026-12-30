@@ -19,7 +19,9 @@ use crate::backend::permission::{
 use crate::backend::{AgentEvent, TurnHooks};
 use crate::hidden_chars::show_hidden;
 use crate::peer::{AGENT_OUTPUT, PeerAsk};
+use crate::project_chat::PROJECT_CHAT;
 use crate::project_chat::opened::OPENED_OUTPUT;
+use crate::project_chat::tools::TOOL_OPEN_AGENT;
 
 /// Most output text in one `agent/output` notification, in bytes.
 pub const CHUNK_LIMIT_BYTES: usize = 4 * 1024;
@@ -178,6 +180,8 @@ impl TurnHooks for TurnRelay<'_, '_> {
         self.ctx.activity.saw(event);
         match event {
             AgentEvent::TextDelta { text } => self.stream(OutputKind::Text, text),
+            // The line of the agent it opens says more.
+            AgentEvent::ToolCall { tool, .. } if opens_agent(&self.ctx.info.id, tool) => {}
             AgentEvent::ToolCall { tool, summary } => {
                 self.stream(OutputKind::Tool, &tool_line(tool, summary));
             }
@@ -187,6 +191,12 @@ impl TurnHooks for TurnRelay<'_, '_> {
             | AgentEvent::Completed { .. } => {}
         }
     }
+}
+
+/// Whether `tool` of the agent `id` opens an agent, which only the project's
+/// chat can. A driver may put the server's name before the tool's.
+fn opens_agent(id: &str, tool: &str) -> bool {
+    id == PROJECT_CHAT && tool.rsplit("__").next() == Some(TOOL_OPEN_AGENT)
 }
 
 /// `tool: summary`, or the tool alone when the summary adds nothing.

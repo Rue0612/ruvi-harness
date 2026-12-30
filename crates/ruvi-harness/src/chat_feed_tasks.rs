@@ -30,11 +30,12 @@ impl Feed {
 
     /// What the line of a block of `kind` that `opens` an agent's chat says.
     pub(super) fn task(&self, kind: ChatBlockKind, opens: Option<&Opens>) -> Option<ChatTask> {
-        if !matches!(kind, ChatBlockKind::Task | ChatBlockKind::Subtask) {
-            return None;
-        }
         let agent = opens.and_then(Opens::names).unwrap_or_default();
-        Some(self.agents.task(agent))
+        match kind {
+            ChatBlockKind::Subtask => Some(self.agents.task(agent)),
+            ChatBlockKind::Task => Some(self.agents.end(agent)),
+            _ => None,
+        }
     }
 
     /// The agent whose line `block` is.
@@ -59,9 +60,9 @@ impl Feed {
                 continue;
             };
             lines.insert(agent.clone(), (*id, *kind));
-            let task = self.agents.task(agent);
-            if state.tasks.get(id) != Some(&task) {
-                changed.push((*id, text.clone(), task));
+            let task = self.task(*kind, Some(opens));
+            if state.tasks.get(id) != task.as_ref() {
+                changed.extend(task.map(|task| (*id, text.clone(), task)));
             }
         }
         for (block, text, task) in changed {
