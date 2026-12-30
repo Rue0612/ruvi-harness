@@ -1,18 +1,32 @@
-//! `memory/notes` and `memory/forget`: the user reads the notes that a
-//! project keeps for every agent, and deletes those that should go
-//! (`docs/memory-design.md` §5, decision `0103`).
+//! `memory/notes`, `memory/change` and `memory/forget`: the user reads the
+//! notes that a project keeps for every agent, changes them, and deletes
+//! those that should go (`docs/memory-design.md` §5, decision `0103`).
+//!
+//! A changed note passes the same checks as one of an agent, in the project's
+//! files as they are saved now.
 
 use std::path::PathBuf;
+use std::sync::{Arc, OnceLock};
 
 use collective::memory::provenance::Provenance;
 use collective::memory::store::{MemoryError, StoredNote};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::agent_memory_answer::NoteText;
+use crate::agent_memory_answer::{NOT_WRITTEN, NoteText, SAME_TITLE};
+use crate::agent_memory_propose::NOT_NOTED;
+use crate::agent_memory_search::{AgentNotes, NotesTask, TextSource};
 use crate::agent_stats::now_ms;
+use crate::agent_surgical::MAX_READ_BYTES;
+use crate::agent_surgical_map::{MapFiles, MapQuery, MapSource};
+use crate::git_reader::ObjectId;
 use crate::project_memory::ProjectMemory;
 use crate::supervisor::{RpcResult, Supervisor, parse_params};
+use crate::worktrees::{SavedText, WorktreeStore};
+
+const GONE: &str = "it is no longer kept";
+const STOPPED: &str = "its agent did something it must not, so it can only be deleted";
+const OWN: &str = "the harness wrote it from a test run, so it can only be deleted";
 
 /// A note that is kept, as the user reads it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -58,6 +72,99 @@ struct ForgetParams {
     ids: Vec<String>,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ChangeParams {
+    repo_path: PathBuf,
+    /// The note as the user left it.
+    note: NoteText,
+}
+
+/// The files of a project as they are on disk now, without what Git ignores.
+#[derive(Clone, Debug)]
+struct SavedFiles {
+    supervisor: Supervisor,
+    root: PathBuf,
+    /// The commit that has them, once something asks.
+    commit: Arc<OnceLock<String>>,
+}
+
+impl SavedFiles {
+    fn at(&self) -> Result<(WorktreeStore, &str), String> {
+        let store = WorktreeStore::open(&self.root, self.supervisor.collective.data_dir())
+            .map_err(|err| err.to_string())?;
+        if let Some(commit) = self.commit.get() {
+            return Ok((store, commit));
+        }
+        let saved = self.supervisor.saved_start(&store);
+        let saved = saved.map_err(|err| err.to_string())?;
+        Ok((store, self.commit.get_or_init(|| saved)))
+    }
+
+    fn text(&self, path: &str) -> Result<String, String> {
+        let (store, commit) = self.at()?;
+        let text = store.text_at(commit, path, MAX_READ_BYTES.into());
+        match text.map_err(|err| err.to_string())? {
+            SavedText::Text(text) => Ok(text),
+            SavedText::None => Err(format!("there is no file `{path}`")),
+            SavedText::NotShown => Err(format!("`{path}` is a link or too large")),
+        }
+    }
+}
+
+impl MapSource for SavedFiles {
+    fn files(&self, query: MapQuery<'_>) -> Result<MapFiles, String> {
+        let (store, commit) = self.at()?;
+        let commit = ObjectId::parse(commit).map_err(|err| err.to_string())?;
+        let symbols = self.supervisor.symbols_at(&store.objects(), commit)?;
+        let files = symbols.files.values();
+        let files = files.filter(|file| query.matches(file.path())).cloned();
+        Ok(MapFiles {
+            files: files.collect(),
+            unindexed: symbols.skipped.len(),
+        })
+    }
+}
+
+impl TextSource for SavedFiles {
+    fn texts(&self, paths: &[&str]) -> Vec<Result<(String, String), String>> {
+        let read = |path: &&str| Ok(((*path).to_owned(), self.text(path)?));
+        paths.iter().map(read).collect()
+    }
+}
+
+/// Puts `note` in the place of the one it was, after the checks of `notes`,
+/// and returns its new id.
+fn change(notes: &AgentNotes, note: &NoteText) -> Result<String, String> {
+    let find = |id: &str| notes.memory.with(|memory| Ok(memory.note(id).cloned()));
+    let old = find(&note.id).flatten().ok_or(GONE)?;
+    if old.status.quarantined {
+        return Err(STOPPED.to_owned());
+    }
+    if !matches!(old.frontmatter.provenance, Provenance::Agent { .. }) {
+        return Err(OWN.to_owned());
+    }
+    if NoteText::of(&old) == *note {
+        return Ok(note.id.clone());
+    }
+    let edited = notes.edited(&old, note)?;
+    let changed = notes.memory.with(|memory| {
+        let same = |other: &StoredNote| {
+            let front = &other.frontmatter;
+            other.status.promoted && front.id != note.id && front.title == edited.title
+        };
+        if memory.notes().any(same) {
+            return Ok(Err(SAME_TITLE.to_owned()));
+        }
+        match memory.change(now_ms(), &note.id, edited) {
+            Err(MemoryError::Note(why)) => Ok(Err(why.to_string())),
+            Err(MemoryError::Unknown(_)) => Ok(Err(GONE.to_owned())),
+            changed => changed.map(Ok),
+        }
+    });
+    changed.unwrap_or_else(|| Err(NOT_WRITTEN.to_owned()))
+}
+
 fn kept(memory: &ProjectMemory) -> Vec<KeptNote> {
     let kept = memory.with(|memory| {
         let kept = memory.kept().into_iter();
@@ -89,6 +196,35 @@ impl Supervisor {
         Ok(json!({ "notes": notes }))
     }
 
+    /// Changes a note: `id` is its new one, or `refused` says why not.
+    pub(crate) fn handle_memory_change(&self, params: Value) -> RpcResult {
+        let ChangeParams { repo_path, note } = parse_params(params)?;
+        let root = self.chat_root(&repo_path)?;
+        let Some(memory) = self.memories.of(&root, &self.config.memory) else {
+            return Ok(json!({ "refused": GONE }));
+        };
+        let files = SavedFiles {
+            supervisor: self.clone(),
+            root,
+            commit: Arc::default(),
+        };
+        let texts = Box::new(files.clone());
+        let notes = AgentNotes::new(memory, Box::new(files), texts, String::new());
+        // No agent's task: what no agent may write down has no list here, and
+        // a secret is known by its form.
+        let _ = notes.task.set(NotesTask {
+            id: String::new(),
+            secrets: Arc::default(),
+        });
+        Ok(match change(&notes, &note) {
+            Ok(id) => json!({ "id": id }),
+            Err(why) => {
+                let why = why.strip_prefix(NOT_NOTED).unwrap_or(&why);
+                json!({ "refused": why })
+            }
+        })
+    }
+
     /// Deletes notes for good.
     pub(crate) fn handle_memory_forget(&self, params: Value) -> RpcResult {
         let of: ForgetParams = parse_params(params)?;
@@ -100,39 +236,5 @@ impl Supervisor {
 }
 
 #[cfg(test)]
-mod tests {
-    use ruvi_harness_sandbox::ExecutionMode;
-
-    use super::*;
-    use crate::agent_memory_search::tests::{TASK, files, fixture, task};
-
-    #[test]
-    fn a_kept_note_is_read_and_deleted_and_a_waiting_one_is_neither() {
-        let fx = fixture(Vec::new(), Ok(files(&["src/picker.rs"])));
-        let _ = fx.notes.before(Some(task()), "Go".to_owned());
-        for title in ["Search is called `picker` here", "How a version goes out"] {
-            let note = json!({ "title": title, "text": "Look.", "at": ["docs/steps.md"] });
-            fx.notes.propose(ExecutionMode::Build, &note).unwrap();
-        }
-        let memory = &fx.notes.memory;
-        assert_eq!(kept(memory), []);
-        let ids: Vec<String> = memory
-            .with(|memory| {
-                let waiting = memory.waiting(TASK).into_iter();
-                let ids: Vec<_> = waiting.map(|note| note.frontmatter.id.clone()).collect();
-                memory.keep(1, TASK, &ids[0], None)?;
-                Ok(ids)
-            })
-            .unwrap();
-        let notes = kept(memory);
-        assert_eq!(notes.len(), 1);
-        assert_eq!(notes[0].note.at, ["docs/steps.md"]);
-        assert!(notes[0].agent.is_some() && !notes[0].quarantined);
-        assert_eq!(json!(notes[0])["title"], notes[0].note.title);
-
-        assert_eq!(forget(memory, ids.clone()), ids[..1]);
-        assert_eq!(kept(memory), []);
-        // Another window may have deleted it first.
-        assert_eq!(forget(memory, ids.clone()), ids[..1]);
-    }
-}
+#[path = "agent_memory_kept_tests.rs"]
+mod tests;

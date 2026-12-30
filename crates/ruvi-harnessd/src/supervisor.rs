@@ -343,6 +343,7 @@ impl Supervisor {
             "plan/answer" => self.handle_plan_answer(params),
             "memory/waiting" => self.handle_memory_waiting(params),
             "memory/notes" => self.handle_memory_notes(params),
+            "memory/change" => self.handle_memory_change(params),
             "memory/forget" => self.handle_memory_forget(params),
             "memory/answer" => self.handle_memory_answer(params),
             "limit/list" => self.handle_limit_list(params),
