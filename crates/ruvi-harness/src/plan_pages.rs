@@ -31,10 +31,10 @@ pub struct Plan {
     pub tasks: Vec<PlanTask>,
     /// Most tasks that can run at the same time.
     pub at_once: usize,
-    /// Of the text, while it is a draft.
+    /// Of the text.
     #[serde(default)]
     pub hash: Option<String>,
-    /// As it was written, while it is a draft.
+    /// The whole plan, for an editor.
     #[serde(default)]
     pub text: Option<String>,
     /// Of the first page, while it is a draft.

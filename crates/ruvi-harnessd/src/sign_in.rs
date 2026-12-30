@@ -311,6 +311,7 @@ impl SignIn {
         let tools: Vec<&Path> = tools.iter().map(PathBuf::as_path).collect();
         let path_var = self.config.search_path();
         let spec = ZoneASpec {
+            read_only_worktree: false,
             worktree: &zone.work,
             git: zone.git(),
             tmp_dir: &zone.tmp,

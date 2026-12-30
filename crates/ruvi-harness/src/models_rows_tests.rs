@@ -68,19 +68,10 @@ fn every_role_shows_its_choice_or_the_default() {
     let lines = texts(&screen);
     assert!(lines[0].starts_with("Default") && lines[0].ends_with("claude · sonnet"));
     assert!(lines[1].starts_with("Chats") && lines[1].ends_with("default"));
-    assert!(lines[2].starts_with("Team agents") && lines[2].ends_with("claude · opus"));
-    let rows: Vec<&Row> = screen.rows[..3].iter().collect();
+    assert!(lines[3].starts_with("Team agents") && lines[3].ends_with("claude · opus"));
+    let rows: Vec<&Row> = screen.rows[..4].iter().collect();
     assert_eq!(rows, HOME_ROLES.map(Row::Role).iter().collect::<Vec<_>>());
     assert_eq!(screen.lines.len(), screen.rows.len());
-}
-
-#[test]
-fn orchestrator_role_and_footer_note_are_omitted() {
-    assert_eq!(HOME_ROLES, [Role::Default, Role::Chats, Role::Team]);
-    assert_eq!(CHAT_ROLES, [Role::ThisChat, Role::Team, Role::Default]);
-    let screen = roles(&choices(), None, false);
-    let joined = texts(&screen).join("\n").to_lowercase();
-    assert!(!joined.contains("orchestrator"), "{joined}");
 }
 
 #[test]

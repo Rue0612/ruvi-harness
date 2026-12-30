@@ -4,7 +4,8 @@
 use std::collections::HashMap;
 
 use ruvi_plugin_sdk::protocol::{
-    ChatBlockKind, ChatBlockRef, ConfirmChoice, TabRef, UiConfirmParams, UiConfirmResult, methods,
+    ChatBlockKind, ChatBlockRef, ConfirmChoice, ConfirmKind, TabRef, UiConfirmParams,
+    UiConfirmResult, methods,
 };
 use ruvi_plugin_sdk::tokio::host::Host;
 use serde_json::Value;
@@ -56,6 +57,7 @@ fn card(one: &SignIn, when: Reached, at: ChatBlockRef) -> UiConfirmParams {
         title: title(one),
         message: asks(when).to_owned(),
         choices: vec![choice(AGAIN, "Sign in again"), choice(LATER, "Not now")],
+        kind: ConfirmKind::Plain,
         cancel_id: None,
         default_id: Some(AGAIN.to_owned()),
         // The approve key is for an agent's asks; this one opens the browser.

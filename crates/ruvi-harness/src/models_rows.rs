@@ -70,6 +70,7 @@ pub struct AgentModels {
 pub struct Choices {
     pub default: Option<Choice>,
     pub chats: Option<Choice>,
+    pub orchestrator: Option<Choice>,
     pub team: Option<Choice>,
     pub agents: Vec<AgentModels>,
 }
@@ -82,6 +83,7 @@ impl Choices {
             Role::ThisChat => None,
             Role::Default => self.default.as_ref(),
             Role::Chats => self.chats.as_ref(),
+            Role::Orchestrator => self.orchestrator.as_ref(),
             Role::Team => self.team.as_ref(),
         }
     }
@@ -111,13 +113,19 @@ pub enum Role {
     ThisChat,
     Default,
     Chats,
+    Orchestrator,
     Team,
 }
 
 /// The roles of the home's list.
-pub const HOME_ROLES: [Role; 3] = [Role::Default, Role::Chats, Role::Team];
+pub const HOME_ROLES: [Role; 4] = [Role::Default, Role::Chats, Role::Orchestrator, Role::Team];
 /// The roles on top of a chat's window.
-pub const CHAT_ROLES: [Role; 3] = [Role::ThisChat, Role::Team, Role::Default];
+pub const CHAT_ROLES: [Role; 4] = [
+    Role::ThisChat,
+    Role::Orchestrator,
+    Role::Team,
+    Role::Default,
+];
 
 impl Role {
     #[must_use]
@@ -126,6 +134,7 @@ impl Role {
             Self::ThisChat => "This chat",
             Self::Default => "Default",
             Self::Chats => "Chats",
+            Self::Orchestrator => "Orchestrator",
             Self::Team => "Team agents",
         }
     }
@@ -135,6 +144,7 @@ impl Role {
             Self::ThisChat => "the agent you are talking to",
             Self::Default => "used by all the others",
             Self::Chats => "the agents you talk to",
+            Self::Orchestrator => "answers in the project's chat",
             Self::Team => "each does one task of a plan",
         }
     }
@@ -152,6 +162,11 @@ impl Role {
                 "Agents that already work keep their model.",
             ],
             Self::Chats | Self::Team => &["Agents that start from now on use it."],
+            Self::Orchestrator => &[
+                "It answers in the project's chat, from your next message.",
+                "Another agent gets the last messages,",
+                "so they go to that company too.",
+            ],
         }
     }
 }

@@ -15,6 +15,7 @@ use ruvi_harness_sandbox::ExecutionMode;
 use ruvi_harnessd::agent_shell_cargo::TurnMode;
 use ruvi_harnessd::agent_zone_c::ConsoleRun;
 use ruvi_harnessd::allowed::command::ExactCommand;
+use ruvi_harnessd::allowed::requests::{AccessRequests, Who};
 use ruvi_harnessd::allowed::store::AllowedCommands;
 use ruvi_harnessd::allowed::tool::{
     AllowedAnswer, AllowedCommandTool, AllowedIn, CommandRunner, ZoneCAllowed,
@@ -25,6 +26,13 @@ use zone_c::{Leases, zone};
 
 /// What the agent does between the check of the files and the run.
 type Meanwhile = fn(&Path);
+
+/// Hears of the commands that stopped. The user isn't there.
+struct Nobody;
+
+impl ruvi_harnessd::allowed::request_tool::AskAccess for Nobody {
+    fn ask(&self, _: collective::team::Call) {}
+}
 
 #[derive(Debug)]
 struct Hostile {
@@ -88,8 +96,13 @@ impl Fixture {
         mode.set(ExecutionMode::Build);
         let project = AllowedIn {
             store,
-            root,
+            requests: AccessRequests::default(),
+            who: Who {
+                root,
+                agent: "claude-1".to_owned(),
+            },
             worktree,
+            asks: Arc::new(Nobody),
         };
         let tool = AllowedCommandTool::new(project, Box::new(runner), mode);
         let answer = tool.execute(&json!({ "command": command }))?;

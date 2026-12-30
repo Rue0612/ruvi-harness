@@ -69,11 +69,11 @@ async fn the_home_window_picks_a_model_for_a_role() {
     let (view, opened) = open(dir.path(), &mut ruvi, None).await;
     assert!(text(&opened, 0).starts_with("Default"));
     assert_eq!(cursor(&opened), Some(0));
-    // Lines: the three roles.
-    assert_eq!(opened["selectable"], json!([0, 1, 2]));
+    // Lines: the four roles.
+    assert_eq!(opened["selectable"], json!([0, 1, 2, 3]));
 
-    // Team agents is the third line (Default, Chats, Team agents).
-    assert_eq!(view.key(&ruvi.host, &press(CHOOSE, 2)), None);
+    // Team agents is the fourth line (Default, Chats, Orchestrator, Team agents).
+    assert_eq!(view.key(&ruvi.host, &press(CHOOSE, 3)), None);
     let listed = ruvi.take(host_methods::UI_UPDATE, &Value::Null).await;
     assert_eq!(text(&listed, 0), "Model of: Team agents");
     // Team has no own choice, so initial cursor lands on "Use the default".
@@ -102,7 +102,7 @@ async fn the_home_window_picks_a_model_for_a_role() {
     assert_eq!(*asked.lock().unwrap(), ["model/list", "model/set"]);
     // Backspace drops a role's own choice.
     assert_eq!(
-        view.key(&ruvi.host, &press(BACK, 2)),
+        view.key(&ruvi.host, &press(BACK, 3)),
         Some(Asked::Set(Role::Team, None))
     );
 }
@@ -125,6 +125,11 @@ async fn the_chat_window_changes_the_chat_or_a_role() {
     assert!(text(&opened, 0).starts_with("[This chat]"));
     // Active choice "sonnet" is at line 4 (tabs, blank, claude, opus, sonnet).
     assert_eq!(cursor(&opened), Some(4));
+
+    assert_eq!(view.key(&ruvi.host, &press(NEXT, 0)), None);
+    let orch_tab = ruvi.take(host_methods::UI_UPDATE, &Value::Null).await;
+    assert!(text(&orch_tab, 0).contains("[Orchestrator]"));
+    assert_eq!(cursor(&orch_tab), Some(2));
 
     assert_eq!(view.key(&ruvi.host, &press(NEXT, 0)), None);
     let next = ruvi.take(host_methods::UI_UPDATE, &Value::Null).await;
