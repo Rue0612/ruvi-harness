@@ -200,15 +200,12 @@ fn list(chats: &[Saved], source: &Source, cols: Option<u16>) -> View {
         width: Some(WIDTH),
         height: Some(HEIGHT),
         list: true,
-        cursor: None,
-        selectable: None,
-        field: None,
-        copy: None,
         lines: lines(chats, now(), cols),
         keys: vec![
             view_key(OPEN_KEY, OPEN, "continue"),
             view_key(&source.delete_key, DELETE, "delete"),
         ],
+        ..View::default()
     }
 }
 

@@ -80,11 +80,9 @@ impl Open {
             width: Some(WIDTH),
             height: Some(HEIGHT),
             list: true,
-            cursor: None,
             selectable: Some(selectable),
-            field: None,
-            copy: None,
             keys,
+            ..View::default()
         }
     }
 }

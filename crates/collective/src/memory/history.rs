@@ -110,6 +110,13 @@ impl Memory {
         surprise_bits(&past, Outcome::Fail)
     }
 
+    /// Whether the last run of the command `key` passed.
+    #[must_use]
+    pub fn last_run_passed(&self, key: &str) -> bool {
+        let last = self.history.runs.get(key).and_then(VecDeque::back);
+        last.is_some_and(|run| run.pass)
+    }
+
     /// How strong `note` is now. It loses strength only on days with
     /// activity, so a vacation costs nothing, and gains some each time an
     /// agent reads it.

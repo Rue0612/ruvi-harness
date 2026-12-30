@@ -52,12 +52,9 @@ impl FloatState for Open {
             width: Some(WIDTH),
             height: Some(HEIGHT),
             list: true,
-            cursor: None,
-            selectable: None,
-            field: None,
-            copy: None,
             lines: self.lines.clone(),
             keys: vec![view_key(OPEN_KEY, OPEN, "open")],
+            ..View::default()
         }
     }
 }

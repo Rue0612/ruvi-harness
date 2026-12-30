@@ -153,15 +153,13 @@ impl Open {
             width: Some(WIDTH),
             height: Some(HEIGHT),
             list: true,
-            cursor: None,
             // The rows; the notes under them take no cursor.
             selectable: Some((0..ROWS.len()).collect()),
-            field: None,
-            copy: None,
             keys: vec![
                 view_key(CHOOSE_KEY, CHANGE, "change"),
                 view_key(CHANGE_KEY, CHANGE, "change"),
             ],
+            ..View::default()
         }
     }
 
