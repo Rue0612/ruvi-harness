@@ -1,12 +1,10 @@
 //! Accept one review and the others are tested again, against a fake daemon
 //! that answers each `review/proofs` when the test says so.
 
-use std::io::{BufRead, BufReader, Write};
-use std::path::Path;
 use std::time::Duration;
 
 use ruvi_harnessd::review::text_sha256;
-use ruvi_harnessd::socket::{DEFAULT_SOCKET_NAME, DaemonSocket};
+use ruvi_harnessd::socket::DEFAULT_SOCKET_NAME;
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
 use super::*;
@@ -15,84 +13,17 @@ use crate::review::{Work, assemble_review};
 use crate::review_accepted::Accepted;
 use crate::review_heads::Reviews;
 
+#[path = "review_again_tests_daemon.rs"]
+mod fake;
 #[path = "review_rejoin_tests.rs"]
 mod rejoin;
+#[path = "review_again_stop_tests.rs"]
+mod stops;
+
+use fake::{Asked, Call, daemon};
 
 /// Long enough for a run that should not start to start.
 const QUIET: Duration = Duration::from_millis(100);
-
-/// A `review/proofs` the daemon got, and how to answer it.
-struct Asked {
-    head: String,
-    answer: std::sync::mpsc::Sender<Value>,
-}
-
-/// One call the fake daemon got.
-enum Call {
-    Proofs(Asked),
-    /// `review/words`.
-    Words(Asked),
-    /// `chat/reviewed`.
-    Saved,
-}
-
-fn daemon(dir: &Path) -> UnboundedReceiver<Call> {
-    let listener = DaemonSocket::bind(dir.join(DEFAULT_SOCKET_NAME)).unwrap();
-    let (tx, rx) = unbounded_channel();
-    std::thread::spawn(move || {
-        while let Ok(stream) = listener.accept() {
-            let tx = tx.clone();
-            std::thread::spawn(move || {
-                let mut writer = stream.try_clone().unwrap();
-                let mut line = String::new();
-                BufReader::new(stream).read_line(&mut line).unwrap();
-                let request: Value = serde_json::from_str(&line).unwrap();
-                let head = request["params"]["head"].as_str().unwrap().to_owned();
-                if request["method"] == "review/join" {
-                    if request["params"]["files"][0]["current"] == UNJOINABLE {
-                        // Dies before it answers.
-                        return;
-                    }
-                    if request["params"]["files"][0]["current"] == CLASHES {
-                        let clash = json!({
-                            "path": "a.rs", "outcome": "held", "detail": "same lines",
-                        });
-                        let result = json!({ "results": [clash] });
-                        let id = &request["id"];
-                        let reply = json!({ "jsonrpc": "2.0", "id": id, "result": result });
-                        let _ = writeln!(writer, "{reply}");
-                        return;
-                    }
-                    // Both changed the file: `MOVED` with the agent's line.
-                    assert_eq!(request["params"]["files"][0]["current"], MOVED);
-                    let joined = json!({
-                        "path": "a.rs", "outcome": "joined", "text": JOINED,
-                        "bothSides": [{ "qualname": "b", "kind": "fn" }],
-                    });
-                    let result = json!({ "results": [joined] });
-                    let reply = json!({ "jsonrpc": "2.0", "id": request["id"], "result": result });
-                    let _ = writeln!(writer, "{reply}");
-                    return;
-                }
-                let result = if request["method"] == "review/proofs" {
-                    let (answer, wait) = std::sync::mpsc::channel();
-                    let _ = tx.send(Call::Proofs(Asked { head, answer }));
-                    wait.recv().unwrap_or_default()
-                } else if request["method"] == "review/words" {
-                    let (answer, wait) = std::sync::mpsc::channel();
-                    let _ = tx.send(Call::Words(Asked { head, answer }));
-                    wait.recv().unwrap_or_default()
-                } else {
-                    let _ = tx.send(Call::Saved);
-                    json!({})
-                };
-                let reply = json!({ "jsonrpc": "2.0", "id": request["id"], "result": result });
-                let _ = writeln!(writer, "{reply}");
-            });
-        }
-    });
-    rx
-}
 
 /// What the user's file holds, and what the agents make of it.
 const OLD: &str = "a\nb\n";
@@ -209,7 +140,7 @@ impl Fixture {
                     return asked;
                 }
                 Call::Words(_) => panic!("asked the agent"),
-                Call::Saved => {}
+                Call::Stop(_) | Call::Saved => {}
             }
         }
     }
