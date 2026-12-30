@@ -9,6 +9,7 @@
 //! none is counted as unresolved. `contains` edges follow from qualname
 //! nesting.
 
+use std::collections::hash_map::Entry;
 use std::collections::{BTreeSet, HashMap};
 
 use serde::{Deserialize, Serialize};
@@ -17,6 +18,7 @@ use super::ambient::Ambient;
 use super::index::{ExpandedImports, ImportScopes, NameIndex};
 use super::lookup::Lookup;
 use super::names::{CrateNames, FilePlace, path_key_into, qualname_segments};
+use super::reexports::Reexports;
 use super::refs::{FileRefs, RefKind, SymbolRef};
 use super::symbol::{FileSymbols, QUALNAME_SEPARATOR, SymbolRecord};
 
@@ -40,7 +42,8 @@ pub struct NodeId {
 pub enum EdgeKind {
     /// The source calls the target.
     Calls,
-    /// The source names the target as a type or trait bound.
+    /// The source names the target without calling it: a type, a trait bound
+    /// or a constant.
     ReferencesType,
     /// The source (an `impl`) implements the target trait.
     Implements,
@@ -142,6 +145,9 @@ impl SymbolGraph {
             })
             .collect();
         let names = NameIndex::new(files.iter().map(|(file, _)| file));
+        let numbered = files.iter().enumerate();
+        let reexports =
+            Reexports::new(numbered.map(|(index, (file, refs))| (node_part(index), file, *refs)));
         let mut graph = Self::default();
         for (index, (file, refs)) in files.iter().enumerate() {
             let file_id = node_part(index);
@@ -157,6 +163,7 @@ impl SymbolGraph {
                 let scope = import_scopes.view_for(&source.qualname, &expanded_imports);
                 let lookup = Lookup {
                     names: &names,
+                    reexports: &reexports,
                     file: file_id,
                     graph_file: file,
                     scope,
@@ -165,7 +172,7 @@ impl SymbolGraph {
                 graph.add_reference(&lookup, reference, &mut scratch);
             }
         }
-        drop(names);
+        drop((names, reexports));
         graph.files = files.into_iter().map(|(file, _)| file).collect();
         graph
     }
@@ -255,6 +262,18 @@ impl SymbolGraph {
         self.edges.push(edge);
     }
 
+    /// Adds `edge` once: `Disk::new()` and `Disk::open()` name one `Disk`.
+    /// A sure name of it settles an unsure one.
+    fn link(&mut self, edge: Edge, scratch: &mut RefScratch<'_>) {
+        match scratch.linked.entry((edge.from, edge.to, edge.kind)) {
+            Entry::Occupied(known) => self.edges[*known.get()].ambiguous &= edge.ambiguous,
+            Entry::Vacant(free) => {
+                free.insert(self.edges.len());
+                self.push(edge);
+            }
+        }
+    }
+
     fn index_and_add_contains(&mut self, file: u32, graph_file: &GraphFile) {
         let mut by_qualname: HashMap<String, Vec<NodeId>> = HashMap::new();
         for (index, symbol) in graph_file.symbols.iter().enumerate() {
@@ -307,27 +326,45 @@ impl SymbolGraph {
             self.ambient.entry(from).or_default().insert(found);
         }
         let ambiguous = lookup.is_guess(reference, &targets);
-        match (targets.is_empty(), ambiguous) {
+        let owner = lookup.owner(&scratch.key, &mut scratch.expanded);
+        let unsure_owner = lookup.is_guess(reference, &owner);
+        let (nothing, unsure) = if targets.is_empty() {
+            (owner.is_empty(), unsure_owner)
+        } else {
+            (false, ambiguous)
+        };
+        match (nothing, unsure) {
             (true, _) => self.coverage.unresolved += 1,
             (_, true) => self.coverage.ambiguous += 1,
             (_, false) => self.coverage.resolved += 1,
         }
-        for to in targets {
-            self.push(Edge {
-                from,
-                to,
-                kind: reference.kind.into(),
-                ambiguous,
-            });
+        let named = targets
+            .into_iter()
+            .map(|to| (to, reference.kind.into(), ambiguous));
+        let through = owner
+            .into_iter()
+            .map(|to| (to, EdgeKind::ReferencesType, unsure_owner));
+        for (to, kind, ambiguous) in named.chain(through) {
+            self.link(
+                Edge {
+                    from,
+                    to,
+                    kind,
+                    ambiguous,
+                },
+                scratch,
+            );
         }
     }
 }
 
-/// Reusable borrowed-segment buffers shared across references of one file.
+/// Reusable buffers shared across references of one file.
 #[derive(Default)]
 struct RefScratch<'a> {
     key: Vec<&'a str>,
     expanded: Vec<&'a str>,
+    /// The file's edges so far, by what they link.
+    linked: HashMap<(NodeId, NodeId, EdgeKind), usize>,
 }
 
 /// The qualname that directly encloses `qualname`, if any.

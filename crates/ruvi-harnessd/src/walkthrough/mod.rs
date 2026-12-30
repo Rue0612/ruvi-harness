@@ -231,7 +231,7 @@ pub fn build_flow(input: &WalkthroughInput<'_>) -> Value {
     let blast = input.base.blast_radius(&changed_nodes, DEFAULT_BLAST_DEPTH);
     let facts = layout::Facts {
         blast: blast.affected.len(),
-        uncertain: blast.uncertain,
+        uncertain: blast.uncertain.len(),
         coverage: input.head.coverage(),
         held: input.held,
         runs: runs::summary(input.files),
@@ -430,9 +430,9 @@ fn changed_facts(
     };
     let blast = input.base.blast_radius(&[old], DEFAULT_BLAST_DEPTH);
     // Direct callers are said above, so only what is behind them is new.
-    if blast.affected.len() > users.len() || blast.uncertain > 0 {
+    if blast.affected.len() > users.len() || !blast.uncertain.is_empty() {
         let reach = counted(blast.affected.len(), "symbol");
-        let sure = match blast.uncertain {
+        let sure = match blast.uncertain.len() {
             0 => String::new(),
             unsure => format!(", {unsure} not for sure"),
         };

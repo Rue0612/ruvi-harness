@@ -72,7 +72,7 @@ impl AgentCapsuleTools {
         result
     }
 
-    /// The answer of `chat_read`, `list_files` or `search_text`: the whole
+    /// The answer of `chat_read`, `find_uses`, `list_files` or `search_text`: the whole
     /// text, or its first page with a handle to the rest.
     pub(super) fn paged_result(&self, result: Result<String, String>) -> Value {
         let text = match result {

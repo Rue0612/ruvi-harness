@@ -11,6 +11,7 @@ use ruvi_harness_sandbox::{DEFAULT_CONSOLE_TIMEOUT, RunStop, Sandboxes};
 use crate::agent_accepted::{AcceptedCode, WithAcceptedCode};
 use crate::agent_file_create::FileCreates;
 use crate::agent_file_search::FileSearch;
+use crate::agent_find_uses::FindUses;
 use crate::agent_help::WithHelp;
 use crate::agent_mcp_service::{AgentCapsuleTools, AgentToolService};
 use crate::agent_shell_cargo::{ShellCargo, TurnMode};
@@ -185,12 +186,8 @@ impl Supervisor {
             Arc::clone(turn_mode),
         );
         let cargo = Arc::new(cargo.with_test_record(tests));
-        let map = WorktreeMap::new(
-            self.clone(),
-            worktree.path.clone(),
-            Arc::clone(&git),
-            Arc::clone(&reads),
-        );
+        let path = worktree.path.clone();
+        let map = WorktreeMap::new(self.clone(), path, Arc::clone(&git), Arc::clone(&reads));
         let verify_tools = VerifyTools {
             git: Arc::clone(&git),
             cargo: Arc::clone(&cargo),
@@ -206,6 +203,7 @@ impl Supervisor {
             .with_shell_git(git)
             .with_allowed(allowed)
             .with_verify(Arc::new(verifier))
+            .with_find_uses(FindUses::new(Box::new(map.clone())))
             .with_surgical_map(Arc::new(SurgicalMap::new(Box::new(map))))
             .with_surgical_reads(reads)
             .with_surgical_edits(Arc::new(edits))

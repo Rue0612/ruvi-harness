@@ -14,6 +14,7 @@ use crate::agent_chat_read::{self, MarkedMessages, TOOL_CHAT_READ};
 use crate::agent_diagnostics::{self, EditorDiagnostics, TOOL_LSP_DIAGNOSTICS};
 use crate::agent_file_create::{self, FileCreates, TOOL_CREATE_FILE};
 use crate::agent_file_search::{self, FileSearch, TOOL_LIST_FILES, TOOL_SEARCH_TEXT};
+use crate::agent_find_uses::{self, FindUses, TOOL_FIND_USES};
 use crate::agent_help::TOOL_RUVI_HELP;
 use crate::agent_output_read::{self, TOOL_OUTPUT_READ, tool_error, tool_text};
 use crate::agent_shell_cargo::{self, ShellCargo, TOOL_SHELL_CARGO};
@@ -52,6 +53,7 @@ pub const AGENT_TOOLS: &[&str] = &[
     TOOL_EDIT_SLICE,
     TOOL_EDIT_SYMBOL,
     TOOL_REPO_MAP,
+    TOOL_FIND_USES,
     TOOL_LIST_FILES,
     TOOL_SEARCH_TEXT,
     TOOL_CREATE_FILE,
@@ -109,6 +111,7 @@ pub struct AgentCapsuleTools {
     reads: Option<Arc<SurgicalReads>>,
     edits: Option<Arc<SurgicalEdits>>,
     map: Option<Arc<SurgicalMap>>,
+    uses: Option<FindUses>,
     search: Option<FileSearch>,
     creates: Option<FileCreates>,
     teams: Option<TeamProposals>,
@@ -133,6 +136,7 @@ impl AgentCapsuleTools {
             reads: None,
             edits: None,
             map: None,
+            uses: None,
             search: None,
             creates: None,
             teams: None,
@@ -211,6 +215,13 @@ impl AgentCapsuleTools {
     #[must_use]
     pub fn with_surgical_map(mut self, map: Arc<SurgicalMap>) -> Self {
         self.map = Some(map);
+        self
+    }
+
+    /// Also serves `find_uses` through `uses`.
+    #[must_use]
+    pub fn with_find_uses(mut self, uses: FindUses) -> Self {
+        self.uses = Some(uses);
         self
     }
 
@@ -349,6 +360,10 @@ impl AgentCapsuleTools {
                         .map_or_else(|line| tool_error(&line), |text| tool_text(&text))
                 },
             )),
+            TOOL_FIND_USES => Some(self.uses.as_ref().map_or_else(
+                || tool_error("find_uses is not available to this agent"),
+                |uses| self.paged_result(uses.answer(arguments)),
+            )),
             name @ (TOOL_LIST_FILES | TOOL_SEARCH_TEXT) => Some(self.search.as_ref().map_or_else(
                 || tool_error(&format!("{name} is not available to this agent")),
                 |search| {
@@ -418,6 +433,9 @@ impl AgentToolService for AgentCapsuleTools {
                     }
                     if self.map.is_some() {
                         tools.push(agent_surgical_map::definition());
+                    }
+                    if self.uses.is_some() {
+                        tools.push(agent_find_uses::definition());
                     }
                     if self.edits.is_some() {
                         tools.push(agent_surgical_edit::slice_definition());
