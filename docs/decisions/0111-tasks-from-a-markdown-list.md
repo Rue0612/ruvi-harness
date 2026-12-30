@@ -2,7 +2,7 @@
 
 Accepted, 2026-12-29.
 
-**Decision:** `roadmap/import` offers the tasks of the project's `TASKS.md` for its plan ([0107](./0107-the-plan-of-a-project.md)). It writes nothing: you read the new text, and `roadmap/write` puts it in the plan.
+**Decision:** `roadmap/import` offers the tasks of the project's `TASKS.md` for its plan ([0107](./0107-the-plan-of-a-project.md)). It writes nothing: after your yes, `roadmap/write` puts the new text in the plan.
 - **What is a task:** an item with a checkbox, or an item or row of a table that begins with a number such as `T8.1`.
 - **What is taken from it:** the first part of its text as the name, its number, the heading it is under as the stage, the numbers after "needs", and whether it is done (a ticked box, or a heading "Done"). There is no owner, since the list doesn't say it.
 - **What is already in the plan stays as it is.** The same number is the same task, and so is the same name when one of them has no number. A second import only offers what is new.

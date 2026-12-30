@@ -121,3 +121,26 @@ fn a_note_that_is_not_promoted_fades_sooner() {
     }
     assert_eq!(memory.forget_faded(20 * DAY_MS).unwrap(), [short]);
 }
+
+#[test]
+fn a_note_that_is_read_lasts_longer() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut memory = open(tmp.path());
+    let (read, unread) = (
+        note(&mut memory, derived(), None),
+        note(&mut memory, derived(), None),
+    );
+    for day in 1..=20 {
+        run(&mut memory, day, true, &[]);
+        if day % 5 == 0 {
+            memory.serve(day * DAY_MS, &read, "t").unwrap();
+        }
+    }
+    let of = |memory: &Memory, id: &str| memory.strength(memory.note(id).unwrap());
+    let before = of(&memory, &read);
+    assert!(before > of(&memory, &unread));
+    drop(memory);
+    let mut memory = open(tmp.path());
+    assert!((of(&memory, &read) - before).abs() < 1e-9);
+    assert_eq!(memory.forget_faded(20 * DAY_MS).unwrap(), [unread]);
+}

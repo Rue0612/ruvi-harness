@@ -60,6 +60,7 @@ fn it_has_no_tool_that_changes_or_runs_anything() {
             "list_files",
             "search_text",
             "ruvi_help",
+            "memory_search",
             own[0],
             own[1],
         ]
