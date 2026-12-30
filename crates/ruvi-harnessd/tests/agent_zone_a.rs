@@ -12,6 +12,8 @@ use serde_json::{Value, json};
 
 #[path = "agent_zone_a/accepted.rs"]
 mod accepted;
+#[path = "agent_zone_a/access.rs"]
+mod access;
 #[path = "agent_zone_a/asks.rs"]
 mod asks;
 #[path = "agent_zone_a/chat.rs"]
@@ -178,6 +180,7 @@ fn main() {
     forms::agents_change_a_contract_between_them();
     forms::a_new_name_waits_for_the_user();
     team_asks::a_call_waits_for_the_user();
+    access::a_team_goes_on_with_the_command_the_user_wrote();
     team_queue::two_goals_need_one_file_and_neither_is_lost();
     team_queue::two_tasks_of_a_plan_change_one_file_in_turn();
     team_clash::works_that_fail_together_are_told_and_can_be_fixed();
@@ -189,7 +192,7 @@ fn main() {
         leave::a_restart_now_cuts_what_hangs();
         leave::a_team_goes_on_by_itself_only_after_a_retire();
     }
-    println!("agent_zone_a: all 48 checks passed");
+    println!("agent_zone_a: all 49 checks passed");
 }
 
 struct Fixture {
@@ -343,12 +346,10 @@ fn start_prompt_cancel_and_stop(fx: &Fixture) {
     assert!(text.contains(" home=ok"), "{text}");
     assert!(text.contains("proxy=http://127.0.0.1:"), "{text}");
     assert!(text.contains("host_file=denied"), "{text}");
-    // `propose_team` is off by default, and an agent isn't told about
-    // `allowed_command` while the user has allowed none in the project.
-    let hidden = ["propose_team", "allowed_command"];
+    // `propose_team` is off by default.
     let tools = ruvi_harnessd::agent_mcp_service::AGENT_TOOLS
         .iter()
-        .filter(|tool| !hidden.contains(tool))
+        .filter(|tool| **tool != "propose_team")
         .count();
     assert!(
         text.contains(&format!("mcp_tools={tools}")),

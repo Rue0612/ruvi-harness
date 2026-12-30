@@ -20,6 +20,7 @@ use crate::agent_team_forms::WithTeamForms;
 use crate::agent_turn_asks::TurnAsks;
 use crate::agents::{AGENTS_DIR, AgentInfo, Claim, LaunchInputs, launch};
 use crate::agents_launch::LaunchError;
+use crate::allowed::request_tool::WithRequests;
 use crate::backend::BackendCapabilities;
 use crate::chats::{Chat, ChatKey, Hold, WorksFor, now};
 use crate::config_backends::BackendConfig;
@@ -97,6 +98,8 @@ impl Supervisor {
             .create_at(backend, &start)
             .map_err(err_code(WORKTREE_ERROR))
             .and_then(|worktree| {
+                // An id can come again: what another agent had is not for it.
+                let _ = self.requests.forget(store.repo_root(), &worktree.id);
                 let key = ChatKey::new(store.repo_root(), &worktree.id);
                 let started = key
                     .and_then(move |key| alone.hold(&key))
@@ -261,16 +264,19 @@ impl Supervisor {
         Ok(agent_rules::tell(&self.config.rules, &project))
     }
 
-    /// An agent's own `tools`, with what it shares with others: accepted
-    /// code, the talk of its team and Ruvi's help.
+    /// An agent's own `tools`, with what it shares with others: its requests
+    /// for access, accepted code, the talk of its team and Ruvi's help.
     fn shared_tools(
         &self,
         tools: Arc<dyn AgentToolService>,
         accepted: &Arc<AcceptedCode>,
         talk: AgentTalk,
+        mode: &Arc<TurnMode>,
         stats: &Arc<AgentStats>,
     ) -> Arc<dyn AgentToolService> {
-        let tools = Arc::new(WithAcceptedCode::new(tools, Arc::clone(accepted)));
+        let asks = Box::new(talk.clone());
+        let tools = WithRequests::new(tools, asks, Arc::clone(mode), Arc::clone(stats));
+        let tools = Arc::new(WithAcceptedCode::new(Arc::new(tools), Arc::clone(accepted)));
         let tools = Arc::new(WithTeamForms::new(tools, Box::new(talk), Arc::clone(stats)));
         Arc::new(WithHelp::new(tools, self.help.clone(), Arc::clone(stats)))
     }
@@ -319,7 +325,8 @@ impl Supervisor {
             .with_diagnostics(Arc::clone(&diagnostics))
             .with_marked(Arc::clone(&marked));
         let talk = self.agent_talk(store, worktree);
-        let tools = self.shared_tools(Arc::new(tools), &accepted, talk, &stats);
+        let tools = Arc::new(tools);
+        let tools = self.shared_tools(tools, &accepted, talk, &turn_mode, &stats);
         let number = start.resume.map_or(0, |chat| chat.memory);
         let memory = self.chats.memory_dir(start.hold.key(), number);
         let told_first = self.told_at_start(&start)?;

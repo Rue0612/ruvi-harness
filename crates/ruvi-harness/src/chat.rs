@@ -30,6 +30,7 @@ use ruvi_plugin_sdk::protocol::{
 use ruvi_plugin_sdk::tokio::host::{Host, HostError};
 use serde_json::{Value, json};
 
+use crate::access_view::AccessView;
 use crate::chat_feed::{Feed, Opens};
 use crate::chat_history::Saver;
 use crate::chat_output::{self, ChatOut, TurnEnd};
@@ -110,6 +111,8 @@ pub struct Chats {
     help: HelpAccess,
     /// Where the user chooses another AI when a plan ran out.
     models: ModelsView,
+    /// Where the user writes a command for an agent.
+    pub access: AccessView,
 }
 
 impl Chats {
@@ -442,6 +445,8 @@ pub async fn open(
     Ok(input)
 }
 
+#[path = "chat_access.rs"]
+mod access;
 #[path = "chat_ai.rs"]
 mod ai;
 pub(crate) use ai::runs as running_ai;

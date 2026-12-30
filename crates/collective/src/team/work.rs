@@ -116,6 +116,9 @@ pub struct Work {
     /// What its agent asked the user for.
     #[serde(default)]
     pub(super) asks: Vec<Ask>,
+    /// How many requests for access of its agents reached the user.
+    #[serde(default)]
+    pub(super) access_asked: usize,
 }
 
 impl Default for Work {
@@ -130,6 +133,7 @@ impl Default for Work {
             code: None,
             mail: Mail::default(),
             asks: Vec::new(),
+            access_asked: 0,
         }
     }
 }

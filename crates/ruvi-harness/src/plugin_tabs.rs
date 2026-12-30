@@ -91,6 +91,7 @@ impl Plugin {
     /// Takes a `ui/closed`, of whichever list or window it was.
     pub(super) fn view_closed(&self, params: Value) {
         self.map.plans.closed(&params);
+        self.chats.access.closed(&params);
         self.saved.closed(&params);
         self.home.sign_ins.closed(&params);
         self.windows.models.closed(&params);
@@ -135,7 +136,7 @@ impl Plugin {
 
     /// Takes a `ui/key`, of one of the lists.
     pub(super) fn view_key(&self, params: Value) {
-        if self.teams.key(&self.host, &params) {
+        if self.teams.key(&self.host, &params) || self.chats.access.key(&self.host, &params) {
             return;
         }
         if self.map.plans.key(&self.host, &self.chats, &params) {

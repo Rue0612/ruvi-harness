@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 
 use crate::agent_help::HelpStore;
 use crate::agents::AgentTable;
+use crate::allowed::requests::AccessRequests;
 use crate::allowed::store::AllowedCommands;
 use crate::cartography::CartographyState;
 use crate::chats::Chats;
@@ -30,6 +31,7 @@ use crate::quotas::{QuotaEnforcer, QuotaError, QuotaSnapshot};
 use crate::registry::TaskRepoRegistry;
 use crate::shared::SharedDir;
 use crate::sign_in_start::SigningIn;
+use crate::supervisor_access::ACCESS_METHODS;
 use crate::supervisor_chats::CHAT_METHODS;
 use crate::supervisor_repo_cache::RepoRootCache;
 use crate::supervisor_roadmap::ROADMAP_METHODS;
@@ -109,6 +111,8 @@ pub struct Supervisor {
     pub(crate) goals: Goals,
     /// The commands the user allowed in each project.
     pub(crate) allowed: AllowedCommands,
+    /// What agents asked access for, and what they may run once.
+    pub(crate) requests: AccessRequests,
     /// The spending limits the user chose.
     pub(crate) limits: Limits,
     /// What the user wants to be told of.
@@ -174,6 +178,7 @@ impl Supervisor {
             config_file: None,
             goals: Goals::new(Arc::clone(agents.changes()), team_files, areas),
             allowed: AllowedCommands::new(collective.data_dir()),
+            requests: AccessRequests::default(),
             chats: Chats::new(collective.data_dir()),
             memories: ProjectMemories::new(collective.data_dir()),
             models: Models::new(&shared),
@@ -338,6 +343,7 @@ impl Supervisor {
             _ if method.starts_with(CHAT_METHODS) => self.dispatch_chat(method, params),
             _ if method.starts_with(TURN_METHODS) => self.dispatch_turn(method, params, peer),
             _ if method.starts_with(TEAM_METHODS) => self.dispatch_team(method, params),
+            _ if method.starts_with(ACCESS_METHODS) => self.dispatch_access(method, params),
             _ if method.starts_with(ROADMAP_METHODS) => self.dispatch_roadmap(method, params),
             "backend/list" => Ok(self.handle_backend_list()),
             _ => Err((METHOD_NOT_FOUND, format!("unknown method `{method}`"))),

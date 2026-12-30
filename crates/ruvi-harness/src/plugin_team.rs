@@ -26,7 +26,7 @@ use crate::chat::{Chats, Start, Target};
 use crate::confirm::choose;
 use crate::outcome::Agent;
 use crate::plan_text::{PLANS_DIR, PlanTexts};
-use crate::team_list::{OnTeam, Task, TaskState, Teams};
+use crate::team_list::{Access, OnTeam, Task, TaskState, Teams};
 use crate::team_map_cards::{ACCEPT, DECIDE, GO_ON, PAUSE, READ, READ_ALL, RETRY, STOP};
 use crate::team_map_drafts::{ASK, EDIT, PLAN, REFUSE, START, UNDO};
 use crate::team_waits::TeamWaits;
@@ -290,6 +290,9 @@ impl Plugin {
             }
             return;
         }
+        if let Some(access) = self.waits.find_access(&id) {
+            return self.answer_access(access, map);
+        }
         let Some(waits) = self.waits.find(&id) else {
             return self.tell_user(Level::Info, NOT_WAITING);
         };
@@ -316,6 +319,33 @@ impl Plugin {
             action: action.to_owned(),
             text: String::new(),
         }));
+    }
+
+    /// Opens the chat of the agent on its request for `access`, or shows the
+    /// `map` it is on.
+    fn answer_access(&self, access: Access, map: bool) {
+        let agent = (access.repo_root, access.id);
+        if map {
+            match self.waits.about(&agent) {
+                Some(about) => self.show_card(about),
+                None => self.open_map(),
+            }
+            return;
+        }
+        let Some(session) = self.session.as_ref() else {
+            return;
+        };
+        let target = Target {
+            id: agent.1,
+            project_root: agent.0,
+            socket: session.socket(),
+        };
+        let start = self.chat_start();
+        let in_chats = (self.chats.clone(), self.waits.clone());
+        let host = self.host.clone();
+        tokio::spawn(async move {
+            open_asking(host, in_chats, target, start, &access.request).await;
+        });
     }
 
     /// Takes a `chat/map`: shows the map, on the card of the chat's agent
