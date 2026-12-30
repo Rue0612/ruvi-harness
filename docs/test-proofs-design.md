@@ -34,7 +34,7 @@ Every new or changed `fn` with `tests` in its name path, or in a file under `tes
 | Stopped by the time limit | | **Unfinished** |
 
 - It runs in its own worktrees and build directories, never the agent's. An agent could plant a test binary there.
-- The copy of your files is erased when the run ends. The next review builds in the same directories, so builds are incremental. They're deleted with the agent's worktree.
+- The copy of your files is erased when the run ends. So is what it built ([decision 0072](./decisions/0072-the-harness-builds-small.md)).
 - If a file can't be joined with yours, nothing runs, and one risk node lists the files and why.
 - Tests run in Zone C: offline, with no API key or login, the values of `.env` and `.envrc` hidden, and a time limit. Their output is untrusted.
 
@@ -60,3 +60,11 @@ In the review's map, all tagged `proofs`. They run by themselves when a review o
 - **Risks:** No proof, Failing, Not provable, Unfinished and a gate that didn't pass. The group's count leaves risky tests out.
 
 **Rejected for now:** new `proofs` and `gates` fields in `review/propose`. They need a Ruvi decision.
+
+## 7. When it runs again, and when it stops
+
+([decision 0121](./decisions/0121-a-review-is-tested-only-for-someone.md))
+
+- **Again:** each time your files or the accepted code change, the open reviews are joined and tested again. An out of date result is never shown.
+- **Stop:** the plugin names each run and stops it with `review/proofs_stop`, which kills its commands. With `unless`, the daemon first joins the review with the files as they are now, in a copy of its own (`look`), and stops the run only if the trees differ. A stop that comes before its run counts too.
+- **The same files:** when everything passed, the daemon keeps the answer in memory, for that agent's directory, the review's two commits and the two joined trees. Only its own runs put anything there. A stopped, failed or unfinished run is not kept.
