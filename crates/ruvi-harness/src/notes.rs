@@ -4,14 +4,11 @@
 //! of Ruvi that shows a list (Ruvi decision 0118).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::io;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use ruvi_harness_sandbox::plain_file::read_small_text;
 use ruvi_harnessd::agent_memory_answer::NoteText;
-use ruvi_plugin_sdk::protocol::{ChatBlockKind, Position, methods};
+use ruvi_plugin_sdk::protocol::ChatBlockKind;
 use ruvi_plugin_sdk::tokio::host::Host;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -21,13 +18,10 @@ use crate::chat::Target;
 use crate::chat_feed::{Feed, Opens};
 use crate::chat_output::{self, clean};
 use crate::daemon::DaemonClient;
-use crate::notes_text::{from_text, headings, to_text};
+use crate::notes_review::{NoteFiles, focus, left_out, take};
+use crate::notes_text::from_text;
 use crate::outcome::Agent;
-use crate::plan_text::{place, write};
-use crate::review_wire::{Opened, end_of};
 
-/// The folder of the open notes, in the plugin's data directory.
-const NOTES_DIR: &str = "notes";
 /// What the review's tab is called, with the agent.
 const TITLE: &str = "Notes";
 /// What one text of the review is called.
@@ -36,9 +30,6 @@ const NOTE: &str = "note";
 const TO_LOOK_AT: &str = "to look at";
 /// What the user owes an agent whose notes wait.
 const LOOK: &str = "look at its notes";
-/// Far more than the notes of a task may have.
-const MAX_TEXT_BYTES: usize = 1024 * 1024;
-
 /// What `memory/waiting` answers.
 #[derive(Debug, Deserialize)]
 struct Waiting {
@@ -86,9 +77,7 @@ struct Line {
 pub(crate) struct Notes {
     lines: Arc<Mutex<HashMap<Agent, Line>>>,
     /// Where the open ones are.
-    dir: Arc<OnceLock<PathBuf>>,
-    /// Names each file apart.
-    files: Arc<AtomicU64>,
+    pub(crate) files: NoteFiles,
     /// One at a time, so that two keys don't open two reviews.
     opening: Arc<tokio::sync::Mutex<()>>,
 }
@@ -114,11 +103,6 @@ fn agent_of(target: &Target) -> Agent {
 }
 
 impl Notes {
-    /// Keeps the open notes under the plugin's `data_dir`.
-    pub(crate) fn keep_in(&self, data_dir: &Path) {
-        let _ = self.dir.set(data_dir.join(NOTES_DIR));
-    }
-
     fn lock(&self) -> MutexGuard<'_, HashMap<Agent, Line>> {
         // A panic while holding the lock leaves the lines usable.
         self.lines.lock().unwrap_or_else(PoisonError::into_inner)
@@ -202,9 +186,8 @@ impl Notes {
             }
             shown
         };
-        let file = self.new_file(notes.len()).map_err(|err| err.to_string())?;
-        let review = propose(host, target, &file, &shown).await;
-        let review = review.inspect_err(|_| forget(&file))?;
+        let title = format!("{TITLE} {}", target.id);
+        let (review, file) = self.files.propose(host, (&title, NOTE), &shown).await?;
         let open = Open {
             review,
             file,
@@ -215,15 +198,6 @@ impl Notes {
             line.open = Some(open);
         }
         focus(host, review).await
-    }
-
-    /// A new file with the headings of `notes` notes.
-    fn new_file(&self, notes: usize) -> io::Result<PathBuf> {
-        let dir = self.dir.get().ok_or(io::ErrorKind::NotFound)?;
-        let number = self.files.fetch_add(1, Ordering::Relaxed);
-        let file = place(dir)?.join(format!("notes-{}-{number}.txt", std::process::id()));
-        write(&file, &headings(notes))?;
-        Ok(file)
     }
 
     /// Takes a `review/resolved`. Returns whether it was about notes.
@@ -248,9 +222,7 @@ impl Notes {
 
     /// Sends the user's answers and says in the chat what came of them.
     async fn answer(&self, target: &Target, feed: &Feed, open: &Open, left_out: &BTreeSet<usize>) {
-        let text = read_small_text(&open.file, MAX_TEXT_BYTES);
-        forget(&open.file);
-        let text = match text {
+        let text = match take(&open.file) {
             Ok(text) => text,
             Err(err) => return note(feed, &format!("Your answer was not read: {err}")),
         };
@@ -289,17 +261,6 @@ impl Notes {
             line.written.extend(notes);
         }
     }
-}
-
-/// The places in the list, from 0, of the notes that the user left out: Ruvi
-/// names each by the line after its heading, from 1.
-fn left_out(params: &Value) -> BTreeSet<usize> {
-    let files = params["applied"].as_array().into_iter().flatten();
-    let reasons = files.filter_map(|file| file["rejectionReasons"].as_array());
-    let lines = reasons.flatten().filter_map(|r| r["baseLine"].as_u64());
-    lines
-        .filter_map(|line| usize::try_from(line).ok()?.checked_sub(2))
-        .collect()
 }
 
 /// The line `text` in `feed`, which waits for the user. One that the saved
@@ -342,44 +303,6 @@ fn told(answered: &Answered, kept: &[NoteText]) -> String {
         ));
     }
     told.join("\n")
-}
-
-/// Opens `notes` in a review, as the text under the headings in `file`.
-async fn propose(
-    host: &Host,
-    target: &Target,
-    file: &Path,
-    notes: &[NoteText],
-) -> Result<u64, String> {
-    let params = json!({
-        "title": format!("{TITLE} {}", target.id),
-        "layout": "inline",
-        "list": NOTE,
-        "changes": [{
-            "path": file,
-            "edits": [{
-                "start": Position { line: 0, col: 0 },
-                "end": end_of(&headings(notes.len())),
-                "text": to_text(notes),
-            }],
-        }],
-    });
-    let opened = host.request::<_, Opened>(methods::REVIEW_PROPOSE, &params);
-    let opened = opened.await.map_err(|err| err.message)?;
-    Ok(opened.review)
-}
-
-async fn focus(host: &Host, review: u64) -> Result<(), String> {
-    let params = json!({ "review": review });
-    let shown = host.request::<_, Value>(methods::REVIEW_FOCUS, &params);
-    shown.await.map(|_| ()).map_err(|err| err.message)
-}
-
-/// Deletes `file`: the notes are in the memory only.
-fn forget(file: &Path) {
-    if let Err(err) = std::fs::remove_file(file) {
-        eprintln!("ruvi-harness: {}: {err}", file.display());
-    }
 }
 
 #[cfg(test)]

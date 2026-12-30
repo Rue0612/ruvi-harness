@@ -1,6 +1,7 @@
 //! The blocks of one chat as Ruvi gets them.
 
 use super::*;
+use crate::chat_marks::Mark;
 
 const TAB: u64 = 1;
 

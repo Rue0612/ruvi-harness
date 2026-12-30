@@ -1,6 +1,10 @@
+use std::path::Path;
 use std::time::Duration;
 
+use ruvi_plugin_sdk::protocol::methods;
+
 use super::*;
+use crate::notes_text::headings;
 use crate::test_daemon::{Ruvi, fake, fake_calls};
 
 /// What a daemon in `dir` is asked, once it says that `notes` wait and
@@ -31,7 +35,7 @@ fn target(dir: &Path, id: &str) -> Target {
 
 fn notes_in(dir: &Path) -> Notes {
     let notes = Notes::default();
-    notes.keep_in(dir);
+    notes.files.keep_in(dir);
     notes
 }
 

@@ -109,6 +109,7 @@ fn known() -> Vec<(&'static str, Result<Value, &'static str>)> {
         ("worktree/list", Ok(worktrees)),
         ("chat/list", Ok(json!({ "chats": [{}, {}, {}, {}] }))),
         ("access/list", Ok(json!({ "commands": [{}] }))),
+        ("memory/notes", Ok(json!({ "notes": [{}, {}] }))),
         ("agent/list", Ok(json!({ "agents": [{}, {}, {}] }))),
         ("sign_in/list", Ok(sign_ins())),
         ("notice/list", Ok(json!({ "done": false }))),
@@ -207,18 +208,21 @@ async fn it_offers_the_last_agent_and_real_counts() {
     let keys = menu.as_array().unwrap().iter().map(|line| &line["key"]);
     assert_eq!(
         keys.collect::<Vec<_>>(),
-        ["n", "m", "p", "w", "c", "r", "a", "l", "o"]
+        ["n", "m", "p", "w", "c", "r", "t", "a", "l", "o"]
     );
     assert_eq!(
         (&menu[1]["note"], &menu[3]["note"], &menu[4]["note"]),
         (&json!("3 open"), &json!("2"), &json!("4"))
     );
-    assert_eq!(menu[6]["note"], "claude · sonnet");
-    assert_eq!(menu[7]["note"], "$3.10 of $25.00");
-    assert_eq!(menu[5]["note"], "1");
-    assert_eq!(menu[8]["note"], "3 of 4 on");
-    let update = rig.shows(|u| !u["menu"][9].is_null()).await;
-    let line = &update["menu"][9];
+    assert_eq!(menu[7]["note"], "claude · sonnet");
+    assert_eq!(menu[8]["note"], "$3.10 of $25.00");
+    assert_eq!(
+        (&menu[5]["note"], &menu[6]["note"]),
+        (&json!("1"), &json!("2"))
+    );
+    assert_eq!(menu[9]["note"], "3 of 4 on");
+    let update = rig.shows(|u| !u["menu"][10].is_null()).await;
+    let line = &update["menu"][10];
     assert_eq!(
         (&line["key"], &line["note"]),
         (&json!("s"), &json!("claude · me"))

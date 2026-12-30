@@ -21,7 +21,8 @@ use crate::supervisor_agent::AgentIdParams;
 
 const CLOSED: &str = "its agent is closed, so your change can't be checked. The note still waits";
 const NOT_WAITING: &str = "it no longer waits";
-const NOT_WRITTEN: &str = "the memory can't be written now";
+pub(crate) const SAME_TITLE: &str = "a note with this title exists";
+pub(crate) const NOT_WRITTEN: &str = "the memory can't be written now";
 
 /// A note as the user reads it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -37,7 +38,7 @@ pub struct NoteText {
 }
 
 impl NoteText {
-    fn of(note: &StoredNote) -> Self {
+    pub(crate) fn of(note: &StoredNote) -> Self {
         let front = &note.frontmatter;
         Self {
             id: front.id.clone(),
@@ -61,6 +62,31 @@ struct Answer {
     keep: Vec<NoteText>,
     /// The ids of those they left out.
     leave: Vec<String>,
+}
+
+impl AgentNotes {
+    /// Checks what the user made of `old`, as if an agent had written it.
+    pub(crate) fn edited(&self, old: &StoredNote, note: &NoteText) -> Result<EditedNote, String> {
+        let task = self.task.get().ok_or(CLOSED)?;
+        self.refuse_secrets(task, &json!(note))?;
+        let body = plain(note.title.trim(), &note.text)?;
+        let before = NoteText::of(old);
+        if let Some(command) = note.command()
+            && before.command() != Some(command)
+        {
+            self.passed(command)?;
+        }
+        let anchors = if note.at == before.at && note.title == before.title {
+            old.frontmatter.anchors.clone()
+        } else {
+            self.new_places(&note.title, &note.at, note.command().is_some())?
+        };
+        Ok(EditedNote {
+            title: note.title.trim().to_owned(),
+            body,
+            anchors,
+        })
+    }
 }
 
 /// The notes of one task, for the user.
@@ -88,7 +114,7 @@ impl Waiting<'_> {
         let edited = if NoteText::of(old) == *note {
             None
         } else {
-            Some(self.edited(old, note)?)
+            Some(self.notes.ok_or(CLOSED)?.edited(old, note)?)
         };
         let mut refused = None;
         let kept = self.memory.with(|memory| {
@@ -98,7 +124,7 @@ impl Waiting<'_> {
                 known && front.id != note.id && front.title == note.title.trim()
             };
             if edited.is_some() && memory.notes().any(same) {
-                refused = Some("a note with this title exists".to_owned());
+                refused = Some(SAME_TITLE.to_owned());
                 return Ok(());
             }
             match memory.keep(now_ms(), self.task, &note.id, edited) {
@@ -119,30 +145,6 @@ impl Waiting<'_> {
             (None, Some(())) => Ok(()),
             (None, None) => Err(NOT_WRITTEN.to_owned()),
         }
-    }
-
-    /// Checks what the user made of `old`, as if an agent had written it.
-    fn edited(&self, old: &StoredNote, note: &NoteText) -> Result<EditedNote, String> {
-        let notes = self.notes.ok_or(CLOSED)?;
-        let task = notes.task.get().ok_or(CLOSED)?;
-        notes.refuse_secrets(task, &json!(note))?;
-        let body = plain(note.title.trim(), &note.text)?;
-        let before = NoteText::of(old);
-        if let Some(command) = note.command()
-            && before.command() != Some(command)
-        {
-            notes.passed(command)?;
-        }
-        let anchors = if note.at == before.at && note.title == before.title {
-            old.frontmatter.anchors.clone()
-        } else {
-            notes.new_places(&note.title, &note.at, note.command().is_some())?
-        };
-        Ok(EditedNote {
-            title: note.title.trim().to_owned(),
-            body,
-            anchors,
-        })
     }
 
     fn answer(&self, answer: &Answer) -> Value {
