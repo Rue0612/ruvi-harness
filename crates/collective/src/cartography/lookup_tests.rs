@@ -80,5 +80,5 @@ fn a_guess_never_makes_a_certain_chain() {
         node(&graph, STORE, "Store::len"),
     );
     assert_eq!(graph.called_from(&[caller]).get(&len), Some(&false));
-    assert_eq!(graph.blast_radius(&[len], 1).uncertain, 1);
+    assert_eq!(graph.blast_radius(&[len], 1).uncertain.len(), 1);
 }
