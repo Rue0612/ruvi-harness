@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::backend::permission::cut_chars;
-use crate::code_places::{ProgramPlaces, SavedPlaces};
+use crate::code_places::{ProgramPlaces, SavedPlaces, is_places};
 use crate::code_titles::{Titles, by_part};
 use crate::git_reader::{BlobRead, GitReader, ObjectId, TreeFile};
 use crate::hidden_chars::show_hidden;
@@ -117,6 +117,13 @@ impl Supervisor {
         let saved = self.last_seen(&store).save(&req.commit, SystemTime::now());
         saved.map_err(err_code(INTERNAL_ERROR))?;
         Ok(json!({}))
+    }
+
+    /// Deletes the commits seen last that are too old, also when nobody opens
+    /// the map again.
+    pub fn tidy_code_maps(&self) {
+        let dir = self.collective.data_dir().join(CODE_MAP_DIR);
+        forget_old(&dir, self.config.code_map_days, SystemTime::now());
     }
 
     pub(crate) fn code_store(&self, repo_path: &Path) -> Result<WorktreeStore, (i64, String)> {
@@ -218,6 +225,20 @@ impl LastSeen {
     /// What can't be removed now is looked at again next time.
     fn forget(&self) {
         let _ = std::fs::remove_file(self.dir.path().join(&self.name));
+    }
+}
+
+/// Deletes every commit in `dir` that was seen more than `days` ago. The
+/// places of the parts are other files, and stay.
+fn forget_old(dir: &Path, days: u32, now: SystemTime) {
+    let Ok(files) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let names = files.filter_map(|file| file.ok()?.file_name().into_string().ok());
+    for name in names.filter(|name| name.ends_with(FILE_SUFFIX) && !is_places(name)) {
+        let dir = SharedDir::new(dir);
+        // Reading one that is too old deletes it.
+        let _ = LastSeen { dir, name, days }.load(now);
     }
 }
 

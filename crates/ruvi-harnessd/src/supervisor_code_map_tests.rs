@@ -30,6 +30,19 @@ fn only_the_last_commit_is_kept_and_it_expires() {
     assert!(!tmp.path().join("p.json").exists());
 }
 
+/// Nobody has to open the map again for that.
+#[test]
+fn an_old_commit_goes_by_itself_and_the_places_stay() {
+    let tmp = tempfile::tempdir().unwrap();
+    let there = |name: &str| tmp.path().join(name).exists();
+    last_seen(tmp.path(), DAYS).save(COMMIT, at(1)).unwrap();
+    std::fs::write(tmp.path().join("p.places.json"), "{}").unwrap();
+    forget_old(tmp.path(), DAYS, at(1 + u64::from(DAYS)));
+    assert!(there("p.json"));
+    forget_old(tmp.path(), DAYS, at(2 + u64::from(DAYS)));
+    assert!(!there("p.json") && there("p.places.json"));
+}
+
 /// `code_map_days = 0`: nothing is written, and what was there goes.
 #[test]
 fn zero_days_keep_nothing() {

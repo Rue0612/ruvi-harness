@@ -66,6 +66,7 @@ pub fn serve(options: Options) -> Result<(), String> {
         loop {
             tidying.tidy_chats();
             tidying.tidy_teams();
+            tidying.tidy_code_maps();
             thread::sleep(TIDY_EVERY);
         }
     });

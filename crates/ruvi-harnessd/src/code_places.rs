@@ -19,6 +19,11 @@ use crate::shared::SharedDir;
 /// How the file of a project ends.
 const SUFFIX: &str = ".places.json";
 
+/// Whether the file `name` has the places of a project.
+pub(crate) fn is_places(name: &str) -> bool {
+    name.ends_with(SUFFIX)
+}
+
 /// Where the parts of one program are.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Kept {

@@ -11,7 +11,7 @@ Proposed, 2026-12-30. The look and the folders are accepted (Rue).
 - **`o` makes others.** By what works together, from the code. By what each part does, or as the user says, by an agent. The folders are a suggestion on the map until `y`, and `u` goes back.
 - **The agent can't change what is true.** It gives names, and which part goes where. An answer that leaves a part out, has one twice or makes one up is refused, and it gets one more try. It runs only when the user asks, in the sandbox of the project's chat, which only reads. It has no chat, is on no list, and everything of it is deleted after the answer.
 - **Folders and places are kept,** in one file for each project in the harness's data: names of parts, with a folder, a column and a row. A new part joins the folder it is most linked to. The file says nothing about when the user looked.
-- **One commit per project is saved,** the one the user saw last, when the map closes. The next look replaces it, and it goes after `code_map_days` (30). `0` writes nothing, and nothing is marked as changed.
+- **One commit per project is saved,** the one the user saw last, when the map closes. With it goes the time, to know when it is too old. The next look replaces both. They are deleted after `code_map_days` (30), also when the map isn't opened again, by the project's daemon: it looks when it starts and every hour. `0` writes nothing, and nothing is marked as changed.
 
 **Why:** a map of everything is looked at once and forgotten. What changed is a reason to open it again. And a part is easier to find under a name the user would give it than under the one the files have.
 
@@ -24,4 +24,4 @@ Proposed, 2026-12-30. The look and the folders are accepted (Rue).
 - Rows by what a part does, such as "changes files": 34 of 53 were right.
 - Saving when the user looked, or every commit seen: a history of the user, which the map doesn't need.
 
-**Limits:** only Rust, and only what is committed. A program with one or two files at the top of `src/` shows as one or two parts. An agent's folders are only as good as the agent: the check can't tell a poor grouping from a good one.
+**Limits:** only Rust, and only what is committed. When a project is never opened again, no daemon runs for it, so its saved commit stays, as its chats do. A program with one or two files at the top of `src/` shows as one or two parts. An agent's folders are only as good as the agent: the check can't tell a poor grouping from a good one.
