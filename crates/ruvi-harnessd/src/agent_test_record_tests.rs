@@ -5,11 +5,14 @@ use std::process::Command;
 use std::sync::Mutex;
 
 use collective::memory::events::{EventKind, replay};
+use collective::memory::store::Memory;
 use ruvi_harness_sandbox::ExecutionMode;
 use serde_json::json;
 
 use super::*;
 use crate::agent_shell_cargo::{ShellCargo, TurnMode};
+use crate::agent_test_note::AgentWork;
+use crate::agent_test_note::tests::work;
 use crate::config_memory::MemoryConfig;
 use crate::project_memory::ProjectMemories;
 
@@ -57,7 +60,19 @@ fn ran(code: i32, stdout: &str) -> ConsoleRun {
     }
 }
 
+/// A small change in one accepted file.
+#[derive(Debug)]
+struct Change;
+
+impl WorkSource for Change {
+    fn work(&self) -> Result<AgentWork, String> {
+        let code: &[(&str, &[&str])] = &[("src/spend.rs", &["add"]), ("tests/life.rs", &["a"])];
+        Ok(work(code, &["src/spend.rs"]))
+    }
+}
+
 struct Fixture {
+    memory: Arc<ProjectMemory>,
     tmp: tempfile::TempDir,
     cargo: ShellCargo,
     answer: Arc<Mutex<ConsoleRun>>,
@@ -87,9 +102,15 @@ impl Fixture {
         let git = Head(Arc::clone(&head));
         let git = ShellGit::new(Box::new(git), root.clone(), mode.clone());
         let hasher: Arc<dyn CommandConsole> = Arc::new(Head(Arc::clone(&head)));
-        let record = TestRecord::new(memory, &Arc::new(git), &hasher);
+        let record = TestRecord::new(
+            Arc::clone(&memory),
+            &Arc::new(git),
+            &hasher,
+            Box::new(Change),
+        );
         let cargo = ShellCargo::new(Box::new(console), root, mode).with_test_record(Some(record));
         Self {
+            memory,
             tmp,
             cargo,
             answer,
@@ -110,10 +131,12 @@ impl Fixture {
     fn seen(&self) -> Vec<(String, bool, String)> {
         let events = replay(&memory_dir(self.tmp.path())).unwrap();
         let seen = events.into_iter().map(|event| match event.kind {
-            EventKind::Observation { key, pass, tree } => (key, pass, tree),
-            other => panic!("{other:?}"),
+            EventKind::Observation {
+                key, pass, tree, ..
+            } => Some((key, pass, tree)),
+            _ => None,
         });
-        seen.collect()
+        seen.flatten().collect()
     }
 }
 
@@ -179,4 +202,29 @@ fn the_log_never_holds_what_was_typed() {
         let text = std::fs::read_to_string(file.unwrap().path()).unwrap();
         assert!(!text.contains("a_private_name"), "{text}");
     }
+}
+
+#[test]
+fn a_test_that_breaks_after_passing_becomes_one_promoted_note() {
+    let fx = Fixture::new();
+    fx.answers(ran(101, FAILED));
+    fx.cargo(&["test"]);
+    let notes = |fx: &Fixture| {
+        let read = |memory: &mut Memory| Ok(memory.notes().cloned().collect::<Vec<StoredNote>>());
+        fx.memory.with(read).unwrap()
+    };
+    assert_eq!(notes(&fx), [], "a first failure is no surprise");
+    fx.answers(ran(0, PASSED));
+    for _ in 0..20 {
+        fx.cargo(&["test"]);
+    }
+    fx.answers(ran(101, FAILED));
+    for _ in 0..3 {
+        fx.cargo(&["test"]);
+    }
+    let notes = notes(&fx);
+    assert_eq!(notes.len(), 1);
+    let title = "`a` in `tests/life.rs` failed with a change in `src/spend.rs`";
+    assert_eq!(notes[0].frontmatter.title, title);
+    assert!(notes[0].status.promoted);
 }
