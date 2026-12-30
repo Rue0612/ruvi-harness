@@ -374,3 +374,24 @@ fn a_missing_crate_is_reported_and_not_cached() {
     let second = fx.verifier.run().compact;
     assert!(second.starts_with("verify: passed\n"), "{second}");
 }
+
+/// The empty files that the sandbox covers are not the agent's changes; one
+/// that somebody may write is.
+#[test]
+fn what_the_sandbox_covers_is_no_change() {
+    let fx = Fixture::new();
+    for name in [".mcp.json", ".envrc"] {
+        fs::write(fx.dir.path().join(name), "").unwrap();
+    }
+    let covered = fx.dir.path().join(".mcp.json");
+    let mut perms = fs::metadata(&covered).unwrap().permissions();
+    perms.set_readonly(true);
+    fs::set_permissions(&covered, perms).unwrap();
+    let status = format!("# branch.oid {OID}\0? .envrc\0? .mcp.json\0? Cargo.toml\0");
+    fx.answer("status", run(0, &status));
+    let answer = fx.verifier.run().compact;
+    assert!(
+        answer.contains("changes: passed, 2 changed paths"),
+        "{answer}"
+    );
+}

@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
+use std::path::Path;
 
 use collective::cartography::wire::{MAX_BLOB_BYTES, SkipReason as HelperSkip, SourcePosition};
 use collective::compact::cargo::compact_cargo_json;
@@ -10,6 +11,7 @@ use collective::compact::stopped::error_lines;
 use collective::verify::fingerprint::{Content, Fingerprint, parse_sha256sum};
 use collective::verify::status::{STATUS_ARGS, WorktreeStatus, parse_status};
 use collective::verify::{ChangesOutcome, Step, StepResult, StepRunner, StepStatus};
+use ruvi_harness_sandbox::{PROTECTED_WORKTREE_FILES, is_mount_placeholder};
 
 use crate::agent_shell_cargo::{MISSING_CRATE, stopped_without_crate};
 use crate::agent_shell_git::ShellGit;
@@ -62,7 +64,13 @@ impl Snapshot {
     pub fn of(git: &ShellGit, hasher: &dyn CommandConsole) -> Self {
         let args: Vec<String> = STATUS_ARGS.iter().map(|&arg| arg.to_owned()).collect();
         let status = match git.run(&args) {
-            Ok(run) if run.exit_code == Some(EXIT_OK) => Ok(parse_status(&run.stdout)),
+            Ok(run) if run.exit_code == Some(EXIT_OK) => {
+                let mut listed = parse_status(&run.stdout);
+                listed.changes.retain(|change| {
+                    !is_sandboxs(&git.worktree().join(&change.path), &change.path)
+                });
+                Ok(listed)
+            }
             Ok(run) => Err(git_failure(&run)),
             Err(line) => Err(line),
         };
@@ -75,6 +83,12 @@ impl Snapshot {
             fingerprint,
         }
     }
+}
+
+/// Whether the file at `place`, `path` in the worktree, is only there for the
+/// sandbox, which covers what the agent may not write.
+fn is_sandboxs(place: &Path, path: &str) -> bool {
+    PROTECTED_WORKTREE_FILES.contains(&path) && is_mount_placeholder(place)
 }
 
 /// Hashes every present change in Zone C and combines the digests.
