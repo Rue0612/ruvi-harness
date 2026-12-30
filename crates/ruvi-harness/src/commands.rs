@@ -54,7 +54,7 @@ const AGENTS_NEED_DAEMON: &str = "agents run only through ruvi-harnessd";
 const TABS_NEED_RUVI: &str = "the home, the map and chats open only inside Ruvi";
 
 /// `chat` took an agent id once.
-const CHAT_TAKES_NO_ID: &str = "chat takes no id: it lists the chats, and <CR> opens one";
+const CHAT_TAKES_NO_ID: &str = "chat takes no id: it lists the chats, and Enter opens one";
 
 /// One `:harness` subcommand.
 #[derive(Clone, Debug, PartialEq, Eq)]

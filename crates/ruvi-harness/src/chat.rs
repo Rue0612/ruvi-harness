@@ -50,7 +50,7 @@ const TAB_TITLE_PREFIX: &str = "Chat";
 /// Drawn before the text in the input box.
 const INPUT_PROMPT: &str = "> ";
 /// Shown, dimmed, while the input box is empty.
-const INPUT_PLACEHOLDER: &str = "Message the agent; <CR> sends, <C-j> adds a line";
+const INPUT_PLACEHOLDER: &str = "Message the agent; Enter sends, Ctrl-j adds a line";
 /// Told when the user opens reasons that were not sent yet.
 const REASONS_HINT: &str = "these reasons go to the agent with your next message";
 /// Told when the user opens a review that is over.
