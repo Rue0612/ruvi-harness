@@ -12,7 +12,7 @@
 
 AI agents for [Ruvi](https://github.com/Rue0612/ruvi), blazingly secure and blazingly fast, with support for swarms and proper cartography of your projects. Each AI works in its own sandbox and Git worktree.
 
-> **Early stage:** expect rough edges. This page describes `main`. The last release, v0.1.4, doesn't have the chat, the review map or the driver install yet, so the config below needs the next one.
+> **Early stage:** expect rough edges. This page describes `main`, which needs Ruvi 0.4.0 or later. What each version brings is in its [release](https://github.com/Rue0612/ruvi-harness/releases).
 
 ![Demo GIF: the daemon starts, an agent gets its own worktree, a write outside it is blocked, and the task is read back through collective](./docs/demo.gif)
 
@@ -57,7 +57,7 @@ You need Linux 5.13+ with Landlock, bubblewrap 0.12 or newer, and a Git with the
 ```toml
 [plugin.ruvi-harness]
 url     = "https://github.com/Rue0612/ruvi-harness"
-version = "0.1"
+version = "0.2"
 allow   = ["ui", "review", "editor-read", "project-read", "listen-local", "open-links", "help-read"]
 
 [plugin.ruvi-harness.service] # the daemon, which runs the agents
