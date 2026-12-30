@@ -40,6 +40,8 @@ mod agent_images;
 pub mod agent_mcp;
 pub mod agent_mcp_service;
 #[cfg(unix)]
+pub mod agent_memory_answer;
+pub mod agent_memory_propose;
 pub mod agent_memory_search;
 pub mod agent_output;
 pub mod agent_output_read;

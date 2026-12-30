@@ -45,7 +45,7 @@ impl Supervisor {
         let tools = Arc::new(WithAcceptedCode::new(Arc::new(tools), Arc::clone(accepted)));
         let tools = Arc::new(WithTeamForms::new(tools, Box::new(talk), Arc::clone(stats)));
         let tools = WithHelp::new(tools, self.help.clone(), Arc::clone(stats));
-        let tools = with_notes(Arc::new(tools), notes, stats, start.is_new_talk());
+        let tools = with_notes(Arc::new(tools), notes, (mode, stats), start.is_new_talk());
         if start.reads.is_none() {
             return tools;
         }
@@ -59,7 +59,7 @@ impl Supervisor {
 fn with_notes(
     tools: Arc<dyn AgentToolService>,
     notes: Option<&Arc<AgentNotes>>,
-    stats: &Arc<AgentStats>,
+    (mode, stats): (&Arc<TurnMode>, &Arc<AgentStats>),
     is_new_talk: bool,
 ) -> Arc<dyn AgentToolService> {
     let Some(notes) = notes else {
@@ -68,5 +68,10 @@ fn with_notes(
     if is_new_talk {
         notes.begin();
     }
-    Arc::new(WithNotes::new(tools, Arc::clone(notes), Arc::clone(stats)))
+    Arc::new(WithNotes::new(
+        tools,
+        Arc::clone(notes),
+        Arc::clone(mode),
+        Arc::clone(stats),
+    ))
 }
