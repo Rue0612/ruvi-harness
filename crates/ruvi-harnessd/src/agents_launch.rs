@@ -37,6 +37,7 @@ use crate::backend::{
 };
 use crate::chats::Chat;
 use crate::config_backends::{BackendConfig, expand_home};
+use crate::config_tools::InstalledTool;
 use crate::limits::Saved;
 use crate::shim;
 use crate::sign_in::{Renewal, SignIn, SignInError};
@@ -84,6 +85,8 @@ pub struct LaunchInputs<'a> {
     pub lease_id: u64,
     /// MCP tools served to this agent on its own socket.
     pub mcp_service: Arc<dyn AgentToolService>,
+    /// The MCP servers it is told of.
+    pub mcp_servers: Vec<McpServerSpec>,
     /// The current turn's execution mode, shared with those tools.
     pub turn_mode: Arc<TurnMode>,
     /// Where those tools ask the user of the current turn.
@@ -254,12 +257,9 @@ pub fn launch(input: &LaunchInputs<'_>) -> Result<(AgentSlot, BackendCapabilitie
         task_id: worktree.id.clone(),
         cwd: worktree.path.clone(),
         model: input.model.clone(),
-        resume_session_id: input
-            .resume
-            .filter(|chat| chat.has_session())
-            .map(|chat| chat.session_id.clone()),
+        resume_session_id: input.resume.and_then(Chat::session),
         capsule_context: input.told_first.clone(),
-        mcp_servers: harness_mcp_servers(input.own_program),
+        mcp_servers: input.mcp_servers.clone(),
     })?;
     let cancel = backend.cancel_handle(&session.session_id)?;
     *kill_target.lock().unwrap_or_else(PoisonError::into_inner) = Some(cancel.clone());
@@ -273,6 +273,7 @@ pub fn launch(input: &LaunchInputs<'_>) -> Result<(AgentSlot, BackendCapabilitie
         git: input.git.clone(),
         backend: Arc::new(Mutex::new(backend)),
         cancel,
+        mcp_servers: input.mcp_servers.clone(),
         lease_id: input.lease_id,
         permission_timeout: Duration::from_secs(config.permission_timeout_secs),
         turn_mode: Arc::clone(&input.turn_mode),
@@ -387,7 +388,11 @@ fn start_servers(
 /// The daemon-generated MCP server list for an agent: the in-zone bridge to
 /// its own socket. Fails closed: without a usable bridge the agent starts
 /// with no MCP server at all, never with another one, and the log says why.
-pub(crate) fn harness_mcp_servers(own_program: &Path) -> Vec<McpServerSpec> {
+/// `added` are the tools there that the user added.
+pub(crate) fn harness_mcp_servers(
+    own_program: &Path,
+    added: &[InstalledTool],
+) -> Vec<McpServerSpec> {
     McpServerSpec::harness_bridge(own_program).map_or_else(
         || {
             eprintln!(
@@ -396,7 +401,12 @@ pub(crate) fn harness_mcp_servers(own_program: &Path) -> Vec<McpServerSpec> {
             );
             Vec::new()
         },
-        |server| vec![server],
+        |mut server| {
+            // The harness decides about each call to them, as for its own.
+            let names = added.iter().map(|tool| tool.name.clone());
+            server.non_edit_tools.extend(names);
+            vec![server]
+        },
     )
 }
 

@@ -37,7 +37,8 @@ pub const PRIMITIVE_TYPES: &[&str] = &[
 pub enum RefKind {
     /// A call: `path(…)`, or `.name(…)` with the method name as the path.
     Calls,
-    /// A type named in a signature, field, body, pattern or struct literal.
+    /// A type, constant or other path named in a signature, field, body,
+    /// pattern or struct literal without being called.
     ReferencesType,
     /// The trait of an `impl Trait for Type` block.
     Implements,
