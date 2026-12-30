@@ -14,7 +14,7 @@ const MAX_TRIES: usize = 3;
 
 /// Joins the work of `opened` with the user's files as they are now, and
 /// updates the review in Ruvi and in its chat. Returns it as it is now, or
-/// `None` when that changes nothing or nothing can be joined.
+/// `None` when that changes nothing.
 ///
 /// # Errors
 /// When a file can't be read or joined, or Ruvi refuses the update. The
@@ -33,14 +33,16 @@ pub(crate) async fn rejoin(
         if files.proposed == opened.files.proposed {
             return Ok(None);
         }
-        if files.proposed.is_empty() {
-            // Ruvi can't show a review of nothing; its map says why.
-            return Ok(None);
-        }
+        let changes = if files.proposed.is_empty() {
+            // Ruvi can't show a review of no file, nor close one.
+            nothing_in(opened)
+        } else {
+            files.proposed.clone()
+        };
         let update = json!({
             "review": opened.review,
             "description": opened.work.summary(&files).unwrap_or_default(),
-            "changes": files.proposed,
+            "changes": changes,
         });
         match host
             .request::<_, Value>(methods::REVIEW_UPDATE, &update)
@@ -58,6 +60,16 @@ pub(crate) async fn rejoin(
             Err(err) => return Err(err.message),
         }
     }
+}
+
+/// Changes that propose nothing for each file of `opened`: its description
+/// says why, and the user can end it.
+fn nothing_in(opened: &OpenedReview) -> Vec<Value> {
+    let root = &opened.work.target.project_root;
+    let paths = opened.files.proposed_paths.iter();
+    paths
+        .map(|path| json!({ "path": root.join(path), "edits": [] }))
+        .collect()
 }
 
 /// Points `raw_nodes`, as the daemon sent them, into `joined`, and returns
