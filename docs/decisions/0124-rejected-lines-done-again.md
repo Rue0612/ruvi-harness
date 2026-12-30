@@ -1,4 +1,4 @@
-# 0120. Lines you rejected come back when the agent does them again
+# 0124. Lines you rejected come back when the agent does them again
 
 Accepted, 2026-12-30. Extends [0029](./0029-proofs-on-your-files.md).
 

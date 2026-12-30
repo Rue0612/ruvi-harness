@@ -208,7 +208,7 @@ impl Joiner {
     /// [`Self::join`] does. `base` may hold a change that the user rejected
     /// or did not answer yet: `current` does not have it, so nothing that
     /// touches it joins. Then a version from before it is the base (decision
-    /// 0120), the newest one that joins. The versions are those of the
+    /// 0124), the newest one that joins. The versions are those of the
     /// agent's commits after `start`, up to `tip`, which has `other`.
     pub(crate) fn join_work(
         &mut self,
