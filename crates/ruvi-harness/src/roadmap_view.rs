@@ -8,7 +8,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use ruvi_harnessd::backend::permission::cut_chars;
-use ruvi_plugin_sdk::protocol::{ConfirmChoice, Level, UiConfirmParams, UiConfirmResult, methods};
+use ruvi_plugin_sdk::protocol::{
+    ConfirmChoice, ConfirmKind, Level, UiConfirmParams, UiConfirmResult, methods,
+};
 use ruvi_plugin_sdk::tokio::host::{Host, HostError};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -242,6 +244,7 @@ fn question(offer: &Offer) -> UiConfirmParams {
         title: format!("Add {} to the plan?", count(offer.added, "task")),
         message: lines.join("\n"),
         choices: vec![choice(CANCEL, "Cancel"), choice(ADD, "Add")],
+        kind: ConfirmKind::Plain,
         cancel_id: Some(CANCEL.to_owned()),
         default_id: None,
         approve_id: Some(ADD.to_owned()),
