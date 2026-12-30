@@ -77,6 +77,7 @@ impl Open {
             cursor: selectable.first().copied(),
             selectable: Some(selectable),
             field: None,
+            copy: None,
             keys,
         }
     }

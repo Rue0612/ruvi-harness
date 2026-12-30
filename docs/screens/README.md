@@ -11,14 +11,18 @@ A page doesn't repeat what [`docs/decisions/`](../decisions/README.md) and the [
 | Start screen | [start.md](start.md) |
 | Chat with an agent, and the saved chats | [chat.md](chat.md) |
 | Map of the agents | [agents-map.md](agents-map.md) |
+| Plan of the project, as map and board | [plan.md](plan.md) |
 | AI models | [models.md](models.md) |
 | Spending limits | [limits.md](limits.md) |
 | Notifications | [notifications.md](notifications.md) |
+| A stuck task | [stuck-task.md](stuck-task.md) |
 | Worktrees | [worktrees.md](worktrees.md) |
 | Questions | [questions.md](questions.md) |
 | Pending list | [pending.md](pending.md) |
+| An agent asks for a command | [access.md](access.md) |
+| Commands that agents may run | [commands.md](commands.md) |
 
-Sign-in, the map of teams and the pages of a plan have no page yet.
+Sign-in, the map of teams and the pages of a team's plan have no page yet.
 
 ## Differences between screens
 

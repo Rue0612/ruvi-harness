@@ -207,6 +207,7 @@ async fn what_waits_is_shown_once_in_a_saved_chat() {
             kind,
             text,
             names: None,
+            at: None,
         }
     };
     let (outcomes, (_old_tab, old)) = (Outcomes::default(), Tab::open());

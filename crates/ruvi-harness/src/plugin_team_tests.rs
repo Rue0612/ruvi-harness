@@ -41,7 +41,6 @@ impl Rig {
             dir.path(),
             &[
                 ("team/stop", json!({})),
-                ("team/retry", json!({})),
                 ("team/accept", json!({})),
                 ("plan/answer", json!({})),
                 ("agent/list", json!({ "agents": [], "goals": [goal] })),
@@ -81,21 +80,6 @@ async fn a_goal_stops_only_after_a_yes() {
     rig.wait_for("team/stop").await;
     let stops = rig.asked.lock().unwrap();
     assert_eq!(stops.iter().filter(|m| *m == "team/stop").count(), 1);
-}
-
-#[tokio::test]
-async fn a_stuck_task_says_what_happened_and_asks() {
-    let mut rig = Rig::new().await;
-    rig.plugin.team_action(about("stuck"), wish(DECIDE));
-    let again = json!({ "choice": RETRY });
-    let asked = rig.ruvi.take("ui/confirm", &again).await;
-    let message = asked["message"].as_str().unwrap();
-    assert!(
-        message.contains("c-1: its test failed the same way"),
-        "{message}"
-    );
-    assert!(message.contains("Test: lua_works"), "{message}");
-    rig.wait_for("team/retry").await;
 }
 
 /// The question about a plan that ran out names no agent, and says yes to

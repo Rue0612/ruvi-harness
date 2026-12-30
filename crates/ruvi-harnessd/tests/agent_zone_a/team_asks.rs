@@ -57,12 +57,13 @@ pub fn work(prompt: &str, ask: &mut dyn FnMut() -> String) {
     }
 }
 
-fn plan() -> String {
+/// A plan with the one task `task`, which writes `ask`.
+pub fn plan(task: &str) -> String {
     format!(
         r#"
 goal = "Ask first"
 [[task]]
-id = "{TASK}"
+id = "{task}"
 goal = "Make it answer 1"
 size = "small"
 owns = ["src/lib.rs"]
@@ -79,8 +80,9 @@ fn it_answers() {{
     )
 }
 
-fn project() -> Fixture {
-    let fx = Fixture::at("crate", "asks-data");
+/// A crate for [`plan`], with a data directory called `data`.
+pub fn project(data: &str) -> Fixture {
+    let fx = Fixture::at("crate", data);
     std::fs::create_dir(fx.repo.join("src")).unwrap();
     std::fs::write(fx.repo.join("Cargo.toml"), MANIFEST).unwrap();
     std::fs::write(fx.repo.join("src/lib.rs"), "\n").unwrap();
@@ -113,10 +115,10 @@ fn answer(sup: &Supervisor, task: &Value, allow: bool) -> Result<Value, String> 
 }
 
 pub fn a_call_waits_for_the_user() {
-    let fx = project();
+    let fx = project("asks-data");
     let exe = std::env::current_exe().unwrap();
     let sup = fx.supervisor(&exe);
-    let start = json!({ "repoPath": fx.repo, "backend": BACKEND, "plan": plan() });
+    let start = json!({ "repoPath": fx.repo, "backend": BACKEND, "plan": plan(TASK) });
     call(&sup, "team/start", &start).unwrap();
     let asked = waiting(&sup);
     let agent = &asked["agent"];

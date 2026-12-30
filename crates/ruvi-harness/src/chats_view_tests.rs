@@ -107,6 +107,7 @@ fn delete_dialog_is_fail_closed_and_bounded() {
     };
     let (dialog, choice) = delete_dialog(&idle, false);
     assert_eq!(choice, DELETE_CHOICE);
+    assert_eq!(dialog.kind, ConfirmKind::Danger);
     assert_eq!(dialog.cancel_id.as_deref(), Some(CANCEL_CHOICE));
     assert_eq!(dialog.default_id.as_deref(), Some(CANCEL_CHOICE));
     assert_eq!(dialog.choices.len(), 2);

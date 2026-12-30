@@ -30,12 +30,11 @@ use crate::agent_stop::cancel_turn;
 use crate::agent_surgical::{SurgicalReads, ZoneCReader};
 use crate::agent_surgical_edit::{SurgicalEdits, ZoneCWriter};
 use crate::agent_surgical_map::SurgicalMap;
-use crate::agent_test_record::TestRecord;
 use crate::agent_turn_asks::TurnAsks;
 use crate::agent_verify::{HASH_PROGRAM, Verifier, VerifyTools, ZoneCProgram};
 use crate::agent_zone_c::{CommandConsole, CommandLeases, ZoneCCommand};
 use crate::agents::AgentSlot;
-use crate::allowed::tool::{AllowedCommandTool, AllowedIn, ZoneCAllowed};
+use crate::allowed::requests::Who;
 use crate::backend::{AgentBackend, PromptRequest, TurnReport};
 use crate::cartography::{IndexerSandbox, find_indexer};
 use crate::git::Git;
@@ -49,6 +48,7 @@ use crate::supervisor::{
 };
 use crate::supervisor_accepted::Delivery;
 use crate::supervisor_images::copies_of;
+use crate::supervisor_project_chat::is_project_chat;
 use crate::supervisor_surgical_map::WorktreeMap;
 use crate::worktrees::{AgentGit, AgentWorktree, WorktreeStore};
 
@@ -183,16 +183,8 @@ impl Supervisor {
             timeout: DEFAULT_CONSOLE_TIMEOUT,
             incremental: false,
         };
-        let allowed_in = AllowedIn {
-            store: self.allowed.clone(),
-            root: repo_root.to_path_buf(),
-            worktree: worktree.path.clone(),
-        };
-        let runner = ZoneCAllowed {
-            zone: Arc::clone(&zone),
-            home: cargo.home.clone(),
-        };
-        let allowed = AllowedCommandTool::new(allowed_in, Box::new(runner), Arc::clone(turn_mode));
+        let who = Who::new(repo_root, &worktree.id);
+        let allowed = self.allowed_tool(who, &zone, cargo.home.clone(), turn_mode);
         let hasher: Arc<dyn CommandConsole> = Arc::new(ZoneCProgram {
             zone: Arc::clone(&zone),
             program: HASH_PROGRAM,
@@ -217,8 +209,7 @@ impl Supervisor {
             worktree.path.clone(),
             Arc::clone(turn_mode),
         ));
-        let memory = self.memories.of(repo_root, &self.config.memory);
-        let tests = memory.map(|memory| TestRecord::new(memory, &git, &hasher));
+        let tests = self.test_record((repo_root, &worktree.id), &git, &hasher);
         let cargo = ShellCargo::new(
             Box::new(cargo),
             worktree.path.clone(),
@@ -257,6 +248,9 @@ impl Supervisor {
         peer: Option<&mut dyn PeerAsk>,
     ) -> RpcResult {
         let req: AgentPromptParams = parse_params(params)?;
+        if is_project_chat(&req.id) {
+            return self.answer_in_project_chat(req, peer);
+        }
         let slot = self.agent_slot(&req.repo_path, &req.id)?;
         if req.keep {
             self.prompt_kept(&slot, req, peer)
@@ -316,8 +310,9 @@ impl Supervisor {
         // Before anything of the turn changes, so a refused image only
         // refuses this message.
         let images = copies_of(slot, &req.images)?;
-        let news = slot.accepted.before_turn();
+        let accepted = slot.accepted.before_turn();
         self.make_ready(slot, &mut **backend)?;
+        let news = accepted.into_iter().chain(self.access_news(slot));
         // Under the lock, so a queued prompt cannot replace them mid-turn.
         slot.editor_diagnostics.replace(req.diagnostics.as_ref());
         slot.marked.replace(req.marked);
@@ -339,10 +334,7 @@ impl Supervisor {
         let mut recorded = Recorded::new(metered, &slot.info.id, turn);
         let prompt = PromptRequest {
             session_id: slot.info.session_id.clone(),
-            prompt: match news {
-                Some(news) => format!("{news}\n{}", req.prompt),
-                None => req.prompt,
-            },
+            prompt: news.chain([req.prompt]).collect::<Vec<_>>().join("\n"),
             mode,
             images,
             extra_usage: paid.agreed(),
@@ -399,6 +391,11 @@ impl Supervisor {
 
     pub(crate) fn handle_agent_cancel(&self, params: Value) -> RpcResult {
         let req: AgentIdParams = parse_params(params)?;
+        if is_project_chat(&req.id) {
+            let cancelled = self.project_chats.cancel(&self.chat_key(&req)?);
+            cancelled.map_err(err_code(AGENT_ERROR))?;
+            return Ok(json!({ "cancelled": req.id }));
+        }
         let slot = self.agent_slot(&req.repo_path, &req.id)?;
         cancel_turn(&slot.cancel).map_err(err_code(AGENT_ERROR))?;
         Ok(json!({ "cancelled": req.id }))
@@ -442,6 +439,7 @@ impl Supervisor {
             "goals": self.list_goals(),
             "areas": self.goals.list_areas(),
             "plans": self.list_plans(),
+            "access": self.list_access(),
             "seen": seen,
         })
     }

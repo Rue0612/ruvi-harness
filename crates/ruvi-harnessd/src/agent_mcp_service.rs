@@ -25,6 +25,7 @@ use crate::agent_surgical_edit::{self, SurgicalEdits, TOOL_EDIT_SLICE, TOOL_EDIT
 use crate::agent_surgical_map::{self, SurgicalMap, TOOL_REPO_MAP};
 use crate::agent_team::{self, TOOL_PROPOSE_TEAM, TeamProposals};
 use crate::agent_verify::{self, TOOL_VERIFY, Verifier};
+use crate::allowed::request_tool::TOOL_REQUEST_ACCESS;
 use crate::allowed::tool::{
     self as allowed_tool, AllowedAnswer, AllowedCommandTool, TOOL_ALLOWED_COMMAND,
 };
@@ -42,6 +43,7 @@ pub const AGENT_TOOLS: &[&str] = &[
     TOOL_SHELL_CARGO,
     TOOL_SHELL_GIT,
     TOOL_ALLOWED_COMMAND,
+    TOOL_REQUEST_ACCESS,
     TOOL_VERIFY,
     TOOL_LSP_DIAGNOSTICS,
     TOOL_CHAT_READ,
@@ -160,8 +162,9 @@ impl AgentCapsuleTools {
         self
     }
 
-    /// Also serves `allowed_command` through `tool`, once the user allowed a
-    /// command.
+    /// Also serves `allowed_command` through `tool`. It is on the list even
+    /// before the user allowed one, so the list never changes (decision
+    /// 0104).
     #[must_use]
     pub fn with_allowed(mut self, tool: AllowedCommandTool) -> Self {
         self.allowed = Some(tool);
@@ -378,11 +381,7 @@ impl AgentToolService for AgentCapsuleTools {
                     if self.shell_git.is_some() {
                         tools.push(agent_shell_git::definition());
                     }
-                    if self
-                        .allowed
-                        .as_ref()
-                        .is_some_and(AllowedCommandTool::is_offered)
-                    {
+                    if self.allowed.is_some() {
                         tools.push(allowed_tool::definition());
                     }
                     if self.verify.is_some() {
