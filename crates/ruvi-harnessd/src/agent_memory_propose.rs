@@ -33,6 +33,8 @@ const CARGO: &str = "cargo";
 pub(crate) const COMMAND_START: &str = "Command: ";
 /// Between a file and a symbol in it.
 const SYMBOL_JOIN: char = ' ';
+/// Starts what an agent hears of a note that is refused.
+pub(crate) const NOT_NOTED: &str = "not noted: ";
 const NOTED: &str = "Noted. The user decides whether other tasks get it. Go on with your work.";
 const PLAN_REFUSAL: &str = "no notes are written in Plan mode";
 const NOT_READY: &str = "the memory can't be written now; go on without it";
@@ -246,7 +248,7 @@ pub(crate) fn place_of(anchor: &Anchor) -> String {
 
 /// The one symbol `name` of the file at `path`.
 fn symbol_anchor(map: &[FileSymbols], path: &str, name: &str) -> Result<Anchor, String> {
-    let unknown = || format!("no single symbol `{name}` in `{path}`; see repo_map");
+    let unknown = || format!("no single symbol `{name}` in `{path}`");
     let file = map.iter().find(|file| file.path() == path);
     let file = file.ok_or_else(unknown)?;
     let mut found = file.symbols().iter().filter(|known| known.qualname == name);

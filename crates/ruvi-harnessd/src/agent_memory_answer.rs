@@ -12,7 +12,7 @@ use collective::memory::store::{MemoryError, StoredNote};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::agent_memory_propose::{COMMAND_START, MAX_WAITING, place_of, plain};
+use crate::agent_memory_propose::{COMMAND_START, MAX_WAITING, NOT_NOTED, place_of, plain};
 use crate::agent_memory_search::AgentNotes;
 use crate::agent_stats::now_ms;
 use crate::project_memory::ProjectMemory;
@@ -151,7 +151,10 @@ impl Waiting<'_> {
         for note in &answer.keep {
             match self.keep(note) {
                 Ok(()) => kept.push(&note.id),
-                Err(why) => refused.push(json!({ "id": note.id, "why": why })),
+                Err(why) => {
+                    let why = why.strip_prefix(NOT_NOTED).unwrap_or(&why);
+                    refused.push(json!({ "id": note.id, "why": why }));
+                }
             }
         }
         let gone = answer.leave.iter().filter(|id| {
