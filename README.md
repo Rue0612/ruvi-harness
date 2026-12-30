@@ -12,7 +12,7 @@
 
 AI agents for [Ruvi](https://github.com/Rue0612/ruvi), blazingly secure and blazingly fast, with support for swarms and proper cartography of your projects. Each AI works in its own sandbox and Git worktree.
 
-> **Early stage:** expect rough edges. This page describes `main`. The last release, v0.1.4, doesn't have the chat, the review map or the driver install yet, so the config below needs the next one.
+> **Early stage:** expect rough edges. This page describes `main`, which needs Ruvi 0.4.0 or later. What each version brings is in its [release](https://github.com/Rue0612/ruvi-harness/releases).
 
 ![Demo GIF: the daemon starts, an agent gets its own worktree, a write outside it is blocked, and the task is read back through collective](./docs/demo.gif)
 
@@ -57,7 +57,7 @@ You need Linux 5.13+ with Landlock, bubblewrap 0.12 or newer, and a Git with the
 ```toml
 [plugin.ruvi-harness]
 url     = "https://github.com/Rue0612/ruvi-harness"
-version = "0.1"
+version = "0.2"
 allow   = ["ui", "review", "editor-read", "project-read", "listen-local", "open-links", "help-read"]
 
 [plugin.ruvi-harness.service] # the daemon, which runs the agents
@@ -155,7 +155,7 @@ Everything is in `[plugin.ruvi-harness.config]`. The daemon reads your config fi
 | `access_each_task` | `3` | Requests for a command that reach you for one task of a team, or for one message in a chat |
 | `saved_chats_days` | `30` | Days a chat is kept after its last message, an idle team after its last change, and an agent's explanations after you last saw them. `0` deletes a chat when its agent ends, and never writes a team or an explanation to disk, so they are gone when the daemon ends. In the project's chat each message counts its own days, and with `0` they stay in memory for up to a day. An answer that goes on after Ruvi closes is then kept in memory only |
 | `explain_reviews` | `true` | The agent explains each review once, when it opens, and the chat says how much that cost. `false` spends nothing: the map keeps what the harness checked ([decision 0068](./docs/decisions/0068-the-agent-explains-its-review.md)) |
-| `memory` | `{ on = true, off_in = [] }` | What agents find out about a project is kept for the next ones, on your computer only. `off_in` lists the projects without it, as whole paths or from `~/`, and a folder counts for every project inside it. `on = false` turns it off everywhere. For now the harness records which test runs passed, as hashes, and notes which change a test that used to pass failed with. A new conversation starts with the titles of the notes that fit your message, and every agent can search them with its `memory_search` tool. They go to the agent's AI provider like the rest of the conversation ([decision 0103](./docs/decisions/0103-memory-is-on-by-default.md)) |
+| `memory` | `{ on = true, off_in = [] }` | What agents find out about a project is kept for the next ones, on your computer only. `off_in` lists the projects without it, as whole paths or from `~/`, and a folder counts for every project inside it. `on = false` turns it off everywhere. For now the harness records which test runs passed, as hashes, and notes which change a test that used to pass failed with. A new conversation starts with the titles of the notes that fit your message, and every agent can search them with its `memory_search` tool. An agent can also write a note with `memory_propose`: a place, or a test command that it saw pass. Only its own task sees it until you say yes. The chat then says `2 notes to look at`: `<CR>` opens them as text, where you change, keep or leave out each one. Notes go to the agent's AI provider like the rest of the conversation ([decision 0103](./docs/decisions/0103-memory-is-on-by-default.md)) |
 | `teams` | `false` | Lets agents propose a team, in Plan or in Build. The harness checks the plan and keeps it as a draft until you answer ([decision 0038](./docs/decisions/0038-a-plan-waits-as-a-draft.md)). Off until a whole team was tried. With it on, what the teams wait for is in Ruvi's pending list as soon as a window opens ([decision 0053](./docs/decisions/0053-the-plugin-starts-with-ruvi.md)) |
 | `notify_after_tries` | `[1, 2, 3, 4]` | After how many failed tests of a task you can choose to be told, in `Notifications` ([decision 0097](./docs/decisions/0097-you-choose-what-you-are-told-of.md)) |
 | `rules` | `""` | Your own rules for every agent, in all projects, up to 32 KiB (see [Rules for agents](#rules-for-agents)) |

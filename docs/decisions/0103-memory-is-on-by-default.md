@@ -11,6 +11,8 @@ Accepted, 2026-12-29. Changes §3 and §8 of the [memory design](../memory-desig
 - **A place that the code map already finds is no note.** The daemon checks it, never a model: it searches the map's file and symbol names for the words of the title, without the name of the place itself. When the place is among the first results, the note is refused. What stays is what names don't tell, such as "search is called `picker` here". The map holds symbols of Rust only, so in other files the check sees just file names. It also can't answer who calls what, since many links aren't resolved.
 - **The daemon writes a note by itself** when a test that used to pass fails with a change (§5). It goes to other tasks without your yes, because no model wrote it and it names only code that you accepted. An agent can still fake a failure, by making a test fail on purpose. The worst it gets is a wrong note that names two real places, never a text of its own.
 - **An agent hears only titles, and only those that fit.** They come before the first message of a conversation, up to 2 KiB, and only when that message names their file or symbol, or half of the words of such a name. The harness compares words, with no model, so a message that says the same thing in other words gets no titles, and the agent has to search. A list of every title would cost tokens in each conversation, mostly for nothing.
+- **You read an agent's notes as text.** After a turn, one line in its chat says how many wait, and `<CR>` opens them in a review that shows a list ([Ruvi 0118](https://github.com/Rue0612/ruvi/blob/main/docs/decisions/0118-a-review-can-be-a-list-of-texts.md)). You change, keep or leave out each one. One with no answer goes on waiting, and one you leave out is deleted.
+- **What you change is checked as if an agent had written it:** no secrets, a command that was seen passing, places that exist. A note that fails says why and goes on waiting, with your text. It still counts as from an agent, confirmed by you, since a model wrote the rest.
 - **What an agent reads is marked as data,** with where it comes from and how many lines it has, and only when the code it is about is still the same in the agent's files.
 - **Limits of a note:** 2 KiB of text and 1 to 8 anchors.
 
@@ -26,4 +28,5 @@ Accepted, 2026-12-29. Changes §3 and §8 of the [memory design](../memory-desig
 
 **Rejected:**
 - Off until measured: nobody turns on what they don't know about, and nothing would be measured in real use.
+- A card with a yes for all notes at once: nobody reads them, and a wrong word can't be put right.
 - A new note that writes its file first: a crash would leave a file that nothing explains.

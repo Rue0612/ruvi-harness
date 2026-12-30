@@ -78,7 +78,7 @@ impl Supervisor {
         }
     }
 
-    fn chat_root(&self, repo_path: &std::path::Path) -> Result<PathBuf, RpcError> {
+    pub(crate) fn chat_root(&self, repo_path: &std::path::Path) -> Result<PathBuf, RpcError> {
         self.repo_root_of(repo_path)
     }
 

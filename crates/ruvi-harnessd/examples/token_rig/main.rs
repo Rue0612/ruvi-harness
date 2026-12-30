@@ -129,6 +129,7 @@ fn complete(answer: &mut Value, team: bool) -> Result<(), String> {
     };
     list.push(ruvi_harnessd::agent_help::definition());
     list.push(ruvi_harnessd::agent_memory_search::definition());
+    list.push(ruvi_harnessd::agent_memory_propose::definition());
     list.push(ruvi_harnessd::agent_team::definition());
     list.push(ruvi_harnessd::allowed::tool::definition());
     list.push(ruvi_harnessd::allowed::request_tool::definition());
