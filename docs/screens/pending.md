@@ -6,7 +6,7 @@ Pictures: Ruvi at `1175f11`, default theme, 100×28 cells, with a scripted test 
 
 ## What it is for
 
-To get to what needs you without looking through tabs: permissions, questions, open reviews, reject reasons not sent and failed turns. It opens with `p` in a chat or in the start screen's menu, `<leader>hp` anywhere, or a click on `N pending`.
+To get to what needs you without looking through tabs: permissions, questions, open reviews, work to review from before Ruvi closed ([0125](../decisions/0125-reviews-wait-after-ruvi-closes.md)), reject reasons not sent and failed turns. It opens with `p` in a chat or in the start screen's menu, `<leader>hp` anywhere, or a click on `N pending`.
 
 ## States
 

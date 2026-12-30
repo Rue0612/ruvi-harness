@@ -118,7 +118,7 @@ A question, a permission, an open review, unsent reasons, notes and a failed tur
 
 ### 7. Saved chats
 
-`:Harness chat`, or `<leader>hc`, lists the project's chats in a window titled `Chats`, the last used first: the agent, `running` or how long ago, and the first message. `<CR>` goes on with one, also when its agent ended. `d` deletes it, after a question that starts on `Cancel` and that no single letter can confirm ([0024](../decisions/0024-saved-chats.md)).
+`:Harness chat`, or `<leader>hc`, lists the project's chats in a window titled `Chats`, the last used first: the agent, `running` or how long ago, `to review` when its work waits for you ([0125](../decisions/0125-reviews-wait-after-ruvi-closes.md)), and the first message. `<CR>` goes on with one, also when its agent ended. `d` deletes it, after a question that starts on `Cancel` and that no single letter can confirm ([0024](../decisions/0024-saved-chats.md)).
 
 ![The saved chats](https://raw.githubusercontent.com/Rue0612/ruvi-media/4c6092dc2ea5ec1a51532b71aac4ce3f436de5bb/ruvi-harness/screens-chat/08-saved.png)
 
