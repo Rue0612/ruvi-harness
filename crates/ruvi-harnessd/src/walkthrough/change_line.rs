@@ -3,7 +3,7 @@
 
 use serde_json::{Value, json};
 
-use super::{Item, Runs, SameCode, Status};
+use super::{Item, Runs, SameCode, Status, runs_by_path};
 
 /// `{count} {noun}`, with an `s` unless there is one.
 pub(super) fn counted(count: usize, noun: &str) -> String {
@@ -33,7 +33,7 @@ impl Status {
 }
 
 /// What `item` changes, such as `+ new fn`. Ruvi itself marks what it `asks`
-/// about in a file that runs on its own.
+/// about in a file whose path says that it runs on its own.
 pub(super) fn change_card(item: &Item, asks: bool) -> Value {
     let what = item.key.as_ref().map_or("file", |key| key.kind.as_str());
     let text = match item.status {
@@ -54,8 +54,8 @@ pub(super) fn change_card(item: &Item, asks: bool) -> Value {
     // agent says in it.
     // Only the title of a folder's box ends like this.
     let folder = item.title.ends_with('/');
-    let ruvi_marks = |runs: Runs| asks && !folder && runs.on_its_own();
-    if item.runs.is_some_and(|runs| !ruvi_marks(runs)) {
+    let ruvi_marks = asks && !folder && runs_by_path(&item.path).is_some_and(Runs::on_its_own);
+    if item.runs.is_some() && !ruvi_marks {
         line.push(span(" · can run", "risk"));
     }
     if item.hidden {
