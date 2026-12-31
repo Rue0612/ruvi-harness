@@ -14,18 +14,26 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::agent_shell_cargo::TurnMode;
-use crate::agent_team::{PlanDrafts, TeamProposals};
+use crate::agent_team::{PlanDrafts, TeamProposals, Waiting};
 use crate::agent_turn_asks::TurnAsks;
 use crate::hidden_chars::{show_hidden, show_hidden_lines};
 use crate::supervisor::{
     INVALID_PARAMS, RpcError, RpcResult, Supervisor, WORKTREE_ERROR, err_code, parse_params,
 };
-use crate::team_goals::{DraftError, NewDraft};
+use crate::supervisor_project_chat::is_project_chat;
+use crate::team_goals::{DraftError, Goal, NewDraft};
 use crate::worktrees::WorktreeStore;
+
+/// Said of a plan that has no text for an editor, which no plan that was read
+/// is.
+const NO_TEXT: &str = "that plan can't be written as text";
 
 #[derive(Deserialize)]
 struct PlanParams {
     goal: String,
+    /// With the text proposed for this task, which is stuck.
+    #[serde(default)]
+    fix: Option<String>,
 }
 
 /// An answer to a draft. It is for the text of `hash` only.
@@ -56,10 +64,17 @@ struct AgentDrafts {
 }
 
 impl PlanDrafts for AgentDrafts {
-    fn keep(&self, text: &str, plan: &Plan, replaces: Option<&str>) -> Result<String, String> {
+    fn keep(&self, text: &str, plan: &Plan, replaces: Option<&str>) -> Result<Waiting, String> {
         let supervisor = &self.supervisor;
+        let own = (self.repo_root.as_path(), self.agent.as_str());
+        let message = supervisor.planning_message(own, replaces)?;
         let store = WorktreeStore::open(&self.repo_root, supervisor.collective.data_dir())
             .map_err(|err| err.to_string())?;
+        if let Some(goal) = replaces.filter(|id| supervisor.runs_plan_of(own, id)) {
+            let task = supervisor.keep_fix(&store, goal, text)?;
+            message.inspect(|message| message.names_plan(goal, &show_hidden(&plan.goal)));
+            return Ok(Waiting::Fix(task));
+        }
         let new_tests = supervisor.check_new_tests(&store, plan);
         new_tests.map_err(|(_, why)| why)?;
         let stubs = supervisor.check_stubs(&store, plan);
@@ -71,11 +86,17 @@ impl PlanDrafts for AgentDrafts {
             text: text.to_owned(),
         };
         let kept = supervisor.goals.propose(&new, replaces);
-        kept.map_err(|err| err.to_string())
+        let id = kept.map_err(|err| err.to_string())?;
+        message.inspect(|message| message.names_plan(&id, &show_hidden(&plan.goal)));
+        Ok(Waiting::Draft(id))
     }
 
     fn text(&self, id: &str) -> Result<String, String> {
         let own = (self.repo_root.as_path(), self.agent.as_str());
+        if self.supervisor.runs_plan_of(own, id) {
+            let text = self.supervisor.goals.look(id, Goal::text).flatten();
+            return text.map(|(text, _)| text).ok_or_else(|| NO_TEXT.to_owned());
+        }
         let text = self.supervisor.goals.text_for(own, id);
         text.map_err(|err| err.to_string())
     }
@@ -97,14 +118,22 @@ impl Supervisor {
                 backend: backend.to_owned(),
                 agent: agent.to_owned(),
             };
-            TeamProposals::new(Arc::clone(mode), Arc::clone(asks), Box::new(drafts))
+            let tool = TeamProposals::new(Arc::clone(mode), Arc::clone(asks), Box::new(drafts));
+            if is_project_chat(agent) {
+                tool.of_project_chat()
+            } else {
+                tool
+            }
         })
     }
 
     /// The plan of a goal or of a draft, for its pages.
     pub(crate) fn handle_team_plan(&self, params: Value) -> RpcResult {
         let req: PlanParams = parse_params(params)?;
-        let plan = self.goals.plan(&req.goal);
+        let plan = match &req.fix {
+            Some(task) => self.goals.plan_with_fix(&req.goal, task),
+            None => self.goals.plan(&req.goal),
+        };
         plan.ok_or_else(|| refused(&DraftError::Unknown(show_hidden(&req.goal))))
     }
 

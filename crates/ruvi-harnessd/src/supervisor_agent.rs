@@ -139,7 +139,9 @@ impl Supervisor {
         let message = self.with_notes(slot, req.prompt);
         let turn = slot.next_turn();
         slot.stats.set_turn(turn);
-        let relay = TurnRelay::new(ctx, turn, peer, req.confirm);
+        let mut relay = TurnRelay::new(ctx, turn, peer, req.confirm);
+        let woke = req.message.as_ref().and_then(|msg| msg.woke.as_deref());
+        relay.woke(woke);
         let relay = Mutex::new(relay);
         let metered = Metered::new(&relay, |amount| {
             // A tripped global cap is reported once the turn ends.
@@ -255,6 +257,7 @@ impl Supervisor {
             "access": self.list_access(),
             "opened": self.project_chats.agents.list(&self.agents),
             "planChanges": self.plan_changes.load(Ordering::Relaxed),
+            "woken": self.list_woken(),
             "seen": seen,
         })
     }

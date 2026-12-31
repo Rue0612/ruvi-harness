@@ -169,9 +169,10 @@ fn a_crash_keeps_the_answers_already_written() {
 #[test]
 fn golden_corpus_hashes_are_stable() {
     // Verifies the exact `ast1` hashes, kinds, qualnames and lines of a
-    // corpus file, pinning `syn` 3.0.10's rendering; that a rustfmt-style
-    // reformat with docs and comments added keeps every hash; and that one
-    // changed token changes only the symbols containing it.
+    // corpus file, pinning the tokens of the `syn` that `ast1` was made
+    // with; that a rustfmt-style reformat with docs and comments added keeps
+    // every hash; and that one changed token changes only the symbols
+    // containing it.
     let source = fs::read(corpus("store.rs")).unwrap();
     let reformatted = fs::read(corpus("store_reformatted.rs")).unwrap();
     let edited = String::from_utf8(source.clone())

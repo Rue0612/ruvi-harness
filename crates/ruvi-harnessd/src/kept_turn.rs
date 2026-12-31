@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 
 use crate::agent_output::CHUNK_LIMIT_BYTES;
 use crate::peer::{AGENT_ANSWERED, AGENT_ASKED, AGENT_OUTPUT, PeerAsk, TURN_ENDED, TURN_STARTED};
+use crate::project_chat::opened::{OPENED_OUTPUT, WOKE_OUTPUT};
 
 /// The `kind` of the output that is the agent's text.
 const TEXT: &str = "text";
@@ -195,10 +196,12 @@ impl KeptTurn {
         self.lock().end.is_some()
     }
 
-    /// Whether the agent said or did anything.
+    /// Whether the agent said or did anything. What the harness says around
+    /// it does not count.
     pub(crate) fn has_output(&self) -> bool {
         let state = self.lock();
-        let output = |step: &Step| matches!(step, Step::Output { .. });
+        let of_harness = |kind: &str| [OPENED_OUTPUT, WOKE_OUTPUT].contains(&kind);
+        let output = |step: &Step| matches!(step, Step::Output { kind, .. } if !of_harness(kind));
         state.steps.iter().any(output)
     }
 
