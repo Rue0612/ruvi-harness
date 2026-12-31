@@ -36,7 +36,7 @@ pub const CHAT_COMMAND_NAME: &str = "HarnessChat";
 /// Title prefix of the tab that `open` shows an agent's worktree in.
 const TAB_TITLE_PREFIX: &str = "Agent";
 /// The subcommands, in the order the usage message lists them.
-const SUBCOMMANDS: &str = "map, plan, teams, sign-in, notifications, new, list, open, checkpoint, remove, discard, start, prompt, chat, cancel, stop, running, usage, restart";
+const SUBCOMMANDS: &str = "map, plan, teams, sign-in, notifications, notes, commands, new, list, open, checkpoint, remove, discard, start, prompt, chat, cancel, stop, running, usage, restart";
 
 /// Asks you whether an agent may run a tool: gets the daemon's
 /// `agent/confirm` params, returns `true` to allow it once (harness ADR
@@ -71,6 +71,10 @@ pub enum Subcommand {
     SignIn(Option<String>),
     /// Choose what team events notify you (harness decision `0097`).
     Notifications,
+    /// Open the notes kept for agents (harness decision `0103`).
+    Notes,
+    /// Open the commands agents may run (harness decision `0112`).
+    Commands,
     /// Create a worktree for this agent name.
     New(String),
     /// Show every agent worktree.
@@ -117,6 +121,8 @@ impl Subcommand {
                 | Self::Teams
                 | Self::SignIn(_)
                 | Self::Notifications
+                | Self::Notes
+                | Self::Commands
                 | Self::Prompt(..)
                 | Self::Chat
                 | Self::Cancel(_)
@@ -178,6 +184,8 @@ pub fn parse(args: &str) -> Result<Subcommand, String> {
         "sign-in" if rest.is_empty() => Ok(Subcommand::SignIn(None)),
         "sign-in" => one("an agent name").map(|agent| Subcommand::SignIn(Some(agent))),
         "notifications" if rest.is_empty() => Ok(Subcommand::Notifications),
+        "notes" if rest.is_empty() => Ok(Subcommand::Notes),
+        "commands" if rest.is_empty() => Ok(Subcommand::Commands),
         "new" => one("an agent name").map(Subcommand::New),
         "list" if rest.is_empty() => Ok(Subcommand::List),
         "open" => one("an agent id").map(Subcommand::Open),
@@ -333,6 +341,8 @@ fn run_via_client(
         | S::Teams
         | S::SignIn(_)
         | S::Notifications
+        | S::Notes
+        | S::Commands
         | S::Chat
         | S::Restart => Outcome::warn(TABS_NEED_RUVI.to_owned()),
         S::Cancel(id) | S::Stop(id) => end(client, sub, project_root, id)?,
@@ -467,6 +477,8 @@ fn run_in(
         | S::Teams
         | S::SignIn(_)
         | S::Notifications
+        | S::Notes
+        | S::Commands
         | S::Chat
         | S::Restart => Outcome::warn(TABS_NEED_RUVI.to_owned()),
         S::Start(_) | S::Prompt(..) | S::Cancel(_) | S::Stop(_) | S::Running | S::Usage => {
