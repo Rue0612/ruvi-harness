@@ -7,8 +7,8 @@
 //! configured agent in its own worktree, inside the Zone A
 //! sandbox; `:harness prompt {id} {text}`, `:harness cancel {id}`,
 //! `:harness stop {id}` and `:harness running` drive it, `:harness chat`
-//! lists the chats, `:harness map` shows the agents, and
-//! `:harness plan` the project's plan. In plugin mode, commands
+//! lists the chats, and `:harness project` shows the project's agents, teams
+//! and plan. In plugin mode, commands
 //! forward over `daemon.sock` to [`ruvi_harnessd`]; [`run`] remains available
 //! for direct in-process callers and tests, without agents.
 
@@ -30,8 +30,8 @@ pub const COMMAND_NAME: &str = "Harness";
 pub const NEW_COMMAND_NAME: &str = "HarnessNew";
 /// The command that lists the worktrees in a window, which a key can run.
 pub const WORKTREES_COMMAND_NAME: &str = "HarnessWorktrees";
-/// The command that opens the map of agents, which a key can run.
-pub const MAP_COMMAND_NAME: &str = "HarnessMap";
+/// The command that opens the project's tab, which a key can run.
+pub const PROJECT_COMMAND_NAME: &str = "HarnessProject";
 /// The command that opens the code map, which a key can run.
 pub const CODE_MAP_COMMAND_NAME: &str = "HarnessCodeMap";
 /// The command that lists the chats, which a key can run.
@@ -196,9 +196,8 @@ fn run_via_client(
             prompt_outcome(id, &send_prompt(client, project_root, prompt, confirm)?)
         }
         S::Home
-        | S::Map
+        | S::Project
         | S::CodeMap
-        | S::Plan
         | S::Teams
         | S::SignIn(_)
         | S::Notifications
@@ -331,9 +330,8 @@ fn run_in(
             }
         }
         S::Home
+        | S::Project
         | S::CodeMap
-        | S::Plan
-        | S::Map
         | S::Teams
         | S::SignIn(_)
         | S::Notifications

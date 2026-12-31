@@ -211,6 +211,7 @@ impl Supervisor {
                     keep: false,
                     cancelled: Some(Arc::clone(&answer.cancelled)),
                     message: None,
+                    goal: None,
                     diagnostics: None,
                     marked: Vec::new(),
                     images: Vec::new(),

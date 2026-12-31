@@ -321,6 +321,8 @@ pub(crate) struct Message {
     pub(crate) prompt: String,
     pub(crate) marked: Vec<crate::agent_chat_read::MarkedMessage>,
     pub(crate) images: Vec<PathBuf>,
+    /// What the chat's AI hears of the goal that the message is about.
+    pub(crate) subject: Option<String>,
     /// The user doesn't want the answer any more. Seen before a turn starts.
     pub(crate) cancelled: Arc<AtomicBool>,
     /// `None` once the answer ended.
@@ -333,9 +335,15 @@ impl Message {
             prompt: req.prompt.clone(),
             marked: req.marked.clone(),
             images: req.images.clone(),
+            subject: None,
             cancelled: Arc::default(),
             opened: Mutex::new(Some(Vec::new())),
         }
+    }
+
+    /// The message is about a goal, which `subject` tells.
+    pub(crate) fn about(self, subject: Option<String>) -> Self {
+        Self { subject, ..self }
     }
 
     pub(crate) fn is_cancelled(&self) -> bool {

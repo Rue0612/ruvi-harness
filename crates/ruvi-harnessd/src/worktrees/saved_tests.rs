@@ -156,3 +156,26 @@ fn a_file_is_read_from_the_version_alone() {
     fs::write(path.join("inside"), "x").unwrap();
     assert_eq!(read(&saved(&fx), 99), SavedText::None);
 }
+
+#[test]
+fn only_what_a_commit_has_is_found() {
+    let fx = fixture();
+    fs::create_dir(fx.repo.join("dir")).unwrap();
+    fs::write(fx.repo.join("dir/a b.txt"), "x\n").unwrap();
+    let start = saved(&fx);
+    let has = |path: &str| store(&fx).has_at(&start, path).unwrap_or(false);
+    for path in ["dir", "dir/", "dir/a b.txt"] {
+        assert!(has(path), "{path}");
+    }
+    for path in [
+        "",
+        "di",
+        "dir/*",
+        "dir/a b.txt/",
+        "dir/a",
+        ":(top)dir",
+        ":/dir",
+    ] {
+        assert!(!has(path), "{path}");
+    }
+}

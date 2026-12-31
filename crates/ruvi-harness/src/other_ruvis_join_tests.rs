@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use super::*;
 use crate::agents_map_cards::{Cards, OPEN, cards};
 use crate::other_ruvis_said::Agent;
+use crate::roadmap_cards::Plan;
 use crate::team_places::Places;
 
 fn there(agents: &[(&str, State)], pending: &[Waits]) -> There {
@@ -50,12 +51,22 @@ fn running(goals: &Value) -> Running {
 fn map(running: &Running) -> Cards {
     let (keys, needs) = (KeysConfig::default(), HashMap::new());
     let own = Some(Path::new("/p/own"));
-    cards(running, &needs, own, &keys, &mut Places::default())
+    cards(
+        running,
+        &Plan::default(),
+        &needs,
+        own,
+        &keys,
+        &mut Places::default(),
+    )
 }
 
 fn card<'a>(map: &'a Cards, title: &str) -> &'a Value {
     let mut nodes = map.nodes.iter();
-    nodes.find(|node| node["title"] == title).unwrap()
+    // An agent has the name of what it does, and says its own.
+    let is_it =
+        |node: &&Value| node["title"] == title || node["card"]["lines"][0][0]["text"] == title;
+    nodes.find(is_it).unwrap()
 }
 
 fn actions(card: &Value) -> Vec<&str> {
@@ -74,7 +85,11 @@ fn an_agent_of_another_ruvi_has_a_card_without_the_keys() {
         let there = there(&[("d-1", State::Waiting)], &[]);
         join(&mut running, others("/p/far", there));
         let map = map(&running);
-        assert!(map.nodes.iter().all(|node| node["title"] != "fake"));
+        assert!(
+            map.nodes
+                .iter()
+                .all(|node| node["card"]["lines"][0][0]["text"] != "fake")
+        );
         let far = card(&map, "d-1");
         assert_eq!(actions(far), [OPEN]);
         assert_eq!(far["card"]["lines"][1][0]["text"], "Needs you: Bash: ls");
@@ -96,7 +111,7 @@ fn an_idle_project_of_another_ruvi_has_a_card() {
     let map = map(&running);
     let text = &card(&map, "far")["card"]["lines"][0][0]["text"];
     assert_eq!(text, "no agents yet");
-    assert_eq!(map.summary[0]["text"], "2 projects");
+    assert_eq!(map.summary[0]["text"], "own");
 }
 
 #[test]

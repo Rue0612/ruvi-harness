@@ -2,7 +2,7 @@
 //! typed.
 
 /// The subcommands, in the order the usage message lists them.
-const SUBCOMMANDS: &str = "map, code-map, plan, teams, sign-in, notifications, new, list, open, checkpoint, remove, discard, start, prompt, chat, cancel, stop, running, usage, restart";
+const SUBCOMMANDS: &str = "project, code-map, teams, sign-in, notifications, new, list, open, checkpoint, remove, discard, start, prompt, chat, cancel, stop, running, usage, restart";
 
 /// `chat` took an agent id once.
 const CHAT_TAKES_NO_ID: &str = "chat takes no id: it lists the chats, and Enter opens one";
@@ -12,10 +12,9 @@ const CHAT_TAKES_NO_ID: &str = "chat takes no id: it lists the chats, and Enter 
 pub enum Subcommand {
     /// Open the project's chat (harness decision `0110`).
     Home,
-    /// Open the map of the running agents (harness decision `0023`).
-    Map,
-    /// Open the plan of the project (harness decision `0113`).
-    Plan,
+    /// Open the project's tab: teams, board and timeline (harness decision
+    /// `0128`).
+    Project,
     /// Open the map of the project's code (harness decision `0115`).
     CodeMap,
     /// Open the project's teams (harness decision `0044`).
@@ -65,8 +64,7 @@ impl Subcommand {
         !matches!(
             self,
             Self::Home
-                | Self::Map
-                | Self::Plan
+                | Self::Project
                 | Self::CodeMap
                 | Self::Teams
                 | Self::SignIn(_)
@@ -97,8 +95,7 @@ pub fn parse(args: &str) -> Result<Subcommand, String> {
     // keep theirs.
     match sub.to_ascii_lowercase().as_str() {
         "" => Ok(Subcommand::Home),
-        "map" if rest.is_empty() => Ok(Subcommand::Map),
-        "plan" if rest.is_empty() => Ok(Subcommand::Plan),
+        "project" if rest.is_empty() => Ok(Subcommand::Project),
         "code-map" if rest.is_empty() => Ok(Subcommand::CodeMap),
         "teams" if rest.is_empty() => Ok(Subcommand::Teams),
         "sign-in" if rest.is_empty() => Ok(Subcommand::SignIn(None)),
