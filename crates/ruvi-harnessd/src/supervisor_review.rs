@@ -10,11 +10,12 @@ use serde_json::json;
 use ruvi_harness_sandbox::{SandboxError, Sandboxes};
 
 use crate::cartography::{
-    DEFAULT_BLOB_TIMEOUT, Indexer, IndexerSandbox, TreeIndex, find_indexer, index_tree,
+    DEFAULT_BLOB_TIMEOUT, IndexerSandbox, TreeIndex, TreeReader, find_indexer, index_tree_with,
 };
 use crate::chats::ChatKey;
 use crate::git_reader::{
-    GitReadError, GitReader, GitReaderSpec, ObjectId, SharedReader, TreeChange, TreeDiff,
+    GitReadError, GitReader, GitReaderSpec, ObjectId, ObjectReader, SharedReader, TreeChange,
+    TreeDiff,
 };
 use crate::review::{ReviewPlan, build_plan};
 use crate::supervisor::{
@@ -82,7 +83,7 @@ impl Supervisor {
             head,
             judged_by,
         } = self.review_ends(&store, &req.id, &range, since)?;
-        let mut reader = self.object_reader(&store)?;
+        let mut reader = self.shared_store_reader(&store);
         let base_tree = reader.tree_of(base).map_err(err_code(REVIEW_ERROR))?;
         let head_tree = reader.tree_of(head).map_err(err_code(REVIEW_ERROR))?;
         let diff = reader
@@ -139,13 +140,6 @@ impl Supervisor {
         ObjectId::parse(base).map_err(err_code(REVIEW_ERROR))
     }
 
-    /// The confined reader of the repository's objects.
-    pub(crate) fn object_reader(&self, store: &WorktreeStore) -> Result<GitReader, RpcError> {
-        self.reader_spec(store.objects())
-            .and_then(GitReader::open)
-            .map_err(err_code(REVIEW_ERROR))
-    }
-
     /// The confined reader of a copy's objects and of those it borrows.
     pub(crate) fn photo_reader(&self, photo: &Photo<'_>) -> Result<GitReader, RpcError> {
         self.reader_spec(photo.objects())
@@ -153,8 +147,23 @@ impl Supervisor {
             .map_err(err_code(REVIEW_ERROR))
     }
 
+    /// The shared confined reader of `store`'s objects and those it borrows,
+    /// owning the objects paths so callers do not borrow `store` across the
+    /// reader's lifetime.
+    pub(crate) fn shared_store_reader<'a>(
+        &'a self,
+        store: &WorktreeStore,
+    ) -> SharedReader<GitReader, impl Fn() -> Result<GitReader, GitReadError> + 'a> {
+        let objects = store.objects();
+        let key = objects[0].clone();
+        self.cartography.readers.reader(&key, move || {
+            GitReader::open(self.reader_spec(objects.clone())?)
+        })
+    }
+
     /// The shared confined reader of `objects`, one directory and those it
-    /// borrows from. It stays open across calls and is opened again after a process failure or timeout.
+    /// borrows from. It stays open across calls and is opened again after a
+    /// process failure or timeout.
     pub(crate) fn shared_object_reader<'a>(
         &'a self,
         objects: &'a [PathBuf],
@@ -191,7 +200,7 @@ impl Supervisor {
     /// lacks.
     pub(crate) fn graphs(
         &self,
-        reader: &mut GitReader,
+        reader: &mut impl TreeReader,
         trees: [ObjectId; 2],
     ) -> Result<[SymbolGraph; 2], String> {
         Ok(self.indexes(reader, trees)?.map(|index| index.graph()))
@@ -200,20 +209,28 @@ impl Supervisor {
     /// The indexes of `trees`, as in [`graphs`](Self::graphs).
     fn indexes(
         &self,
-        reader: &mut GitReader,
+        reader: &mut impl TreeReader,
         trees: [ObjectId; 2],
     ) -> Result<[TreeIndex; 2], String> {
         let sandbox = self.indexer_sandbox()?;
         let launch = || sandbox.command();
-        let mut indexer = Indexer {
-            reader,
-            cache: &self.cartography.blobs,
-            launch: &launch,
-            timeout: DEFAULT_BLOB_TIMEOUT,
-        };
         let [base, head] = trees;
-        let base = index_tree(&mut indexer, base).map_err(|e| e.to_string())?;
-        let head = index_tree(&mut indexer, head).map_err(|e| e.to_string())?;
+        let base = index_tree_with(
+            reader,
+            &self.cartography.blobs,
+            &launch,
+            DEFAULT_BLOB_TIMEOUT,
+            base,
+        )
+        .map_err(|e| e.to_string())?;
+        let head = index_tree_with(
+            reader,
+            &self.cartography.blobs,
+            &launch,
+            DEFAULT_BLOB_TIMEOUT,
+            head,
+        )
+        .map_err(|e| e.to_string())?;
         Ok([base, head])
     }
 
@@ -221,7 +238,7 @@ impl Supervisor {
     /// `docs/walkthrough-design.md` §3), indexed by the confined helper.
     fn walkthrough(
         &self,
-        reader: &mut GitReader,
+        reader: &mut impl TreeReader,
         (base, head): (ObjectId, ObjectId),
         mut files: Vec<ChangedFile>,
         plan: &ReviewPlan,
