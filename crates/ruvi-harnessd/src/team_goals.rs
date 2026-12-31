@@ -12,15 +12,15 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use collective::plan::JudgingTest;
+use collective::team::Team;
 use collective::team::areas::{AreaError, Areas, WantedArea, take_place};
-use collective::team::{GoalState, Team, TeamError};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use ruvi_harness_sandbox::RunStop;
 
 use crate::agent_activity::Changes;
-use crate::chats::{ChatKey, now};
+use crate::chats::ChatKey;
 use crate::team_areas::ProjectAreas;
 use crate::team_files::TeamFiles;
 
@@ -32,14 +32,18 @@ mod decide;
 mod drafts;
 #[path = "team_goals_end.rs"]
 mod end;
+#[path = "team_goals_fix.rs"]
+mod fix;
 #[path = "team_goals_list.rs"]
 mod list;
 
 pub use self::access::TeamRequest;
 use self::clash::Clash;
 pub use self::clash::{ClashWhy, Reviewed, Side};
+pub(crate) use self::drafts::DRAFT;
 use self::drafts::Draft;
 pub use self::drafts::{DraftError, NewDraft};
+pub(crate) use self::fix::StuckTask;
 
 /// How a goal's id starts.
 const ID_PREFIX: &str = "goal-";
@@ -103,6 +107,12 @@ pub struct Goal {
     /// What the agent of a task hears next, until its turn starts.
     #[serde(default)]
     held: BTreeMap<String, String>,
+    /// The id of the plan's task it does (decision `0119`).
+    #[serde(default)]
+    pub plan_task: Option<String>,
+    /// Who planned it, and what it proposes for a stuck task.
+    #[serde(default)]
+    planner: fix::Planner,
 }
 
 impl Goal {
@@ -123,6 +133,8 @@ impl Goal {
             task_areas: BTreeMap::new(),
             tests: RunStop::default(),
             held: BTreeMap::new(),
+            plan_task: None,
+            planner: fix::Planner::default(),
         }
     }
 
@@ -182,19 +194,6 @@ impl Goal {
         self.max_tokens = max_tokens.or(self.max_tokens);
         self.team.go_on();
         self.check_limit();
-    }
-
-    /// The user accepted `task`.
-    ///
-    /// # Errors
-    ///
-    /// When it does not wait for a review.
-    pub fn accept(&mut self, task: &str) -> Result<(), TeamError> {
-        self.team.accept(task)?;
-        if self.team.goal_state() == GoalState::Done {
-            self.done_at = Some(now());
-        }
-        Ok(())
     }
 }
 
@@ -393,9 +392,7 @@ impl Goals {
     /// for others or for the review.
     #[must_use]
     pub fn have_agent(&self, root: &Path, agent: &str) -> bool {
-        let kept = self.lock();
-        let mut goals = kept.goals_of(root);
-        goals.any(|goal| !goal.is_over() && goal.team.has_agent(agent))
+        self.lock().has_task(root, agent)
     }
 
     /// Whether the agent of chat `key` has a task of a goal, so the goal goes

@@ -232,6 +232,25 @@ fn proof_node_replaces_the_test_node() {
     assert_eq!(none["target"]["kind"], "none");
 }
 
+/// Ruvi refuses the whole update for one title that is too long.
+#[test]
+fn a_long_test_name_leaves_room_for_its_badge() {
+    let key = key("src/store_tests.rs", &"long_".repeat(30), SymbolKind::Fn);
+    let test = TestNode {
+        key: &key,
+        lines: Some(LineSpan { start: 3, end: 6 }),
+        status: Some("added"),
+        in_review: true,
+    };
+    let node = proof_node(&test, Proof::RedGreenCompile);
+    let title = node["title"].as_str().unwrap();
+    assert_eq!(
+        title.chars().count(),
+        crate::walkthrough::MAX_NODE_TITLE_CHARS
+    );
+    assert!(title.ends_with("… · Red→Green (build)"), "{title}");
+}
+
 /// The structured record keeps what a summary needs: test, lines, a stable
 /// result id and the badge, with the weak badge distinguishable.
 #[test]

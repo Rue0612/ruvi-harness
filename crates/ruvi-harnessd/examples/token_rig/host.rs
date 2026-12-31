@@ -28,7 +28,7 @@ impl CommandConsole for Program {
             exit_code: out.status.code(),
             stdout: String::from_utf8_lossy(&out.stdout).into(),
             stderr: String::from_utf8_lossy(&out.stderr).into(),
-            timed_out: false,
+            ..ConsoleRun::default()
         })
     }
 }

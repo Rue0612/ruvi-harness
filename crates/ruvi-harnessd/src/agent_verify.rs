@@ -26,6 +26,7 @@ use crate::agent_surgical::FileReader;
 use crate::agent_verify_steps::{LoopRunner, Snapshot};
 use crate::agent_zone_c::{CommandConsole, CommandSetup, ConsoleRun, ShellAnswer, ZoneCCommand};
 use crate::cartography::IndexerSandbox;
+use crate::quotas::LeaseKind;
 
 /// Tool name: run the verification loop.
 pub const TOOL_VERIFY: &str = "verify";
@@ -68,6 +69,7 @@ impl CommandConsole for ZoneCProgram {
             fixed: &[],
             env: &[],
             timeout: DEFAULT_CONSOLE_TIMEOUT,
+            place: LeaseKind::Small,
         };
         self.zone.run(&setup, args)
     }

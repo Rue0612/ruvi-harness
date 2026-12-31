@@ -19,6 +19,9 @@ use crate::backend::permission::{
 use crate::backend::{AgentEvent, TurnHooks};
 use crate::hidden_chars::show_hidden;
 use crate::peer::{AGENT_OUTPUT, PeerAsk};
+use crate::project_chat::PROJECT_CHAT;
+use crate::project_chat::opened::{OPENED_OUTPUT, WOKE_OUTPUT};
+use crate::project_chat::tools::TOOL_OPEN_AGENT;
 
 /// Most output text in one `agent/output` notification, in bytes.
 pub const CHUNK_LIMIT_BYTES: usize = 4 * 1024;
@@ -33,6 +36,10 @@ enum OutputKind {
     Text,
     Tool,
     Status,
+    /// An agent that the turn opened.
+    Opened,
+    /// Why the project's chat answers although the user wrote nothing.
+    Woke,
 }
 
 impl OutputKind {
@@ -41,6 +48,8 @@ impl OutputKind {
             Self::Text => "text",
             Self::Tool => "tool",
             Self::Status => "status",
+            Self::Opened => OPENED_OUTPUT,
+            Self::Woke => WOKE_OUTPUT,
         }
     }
 }
@@ -76,9 +85,11 @@ impl<'a, 'p> TurnRelay<'a, 'p> {
     }
 
     /// Asks the user whether one agent or a team does the work. Choosing
-    /// writes nothing, so a Plan turn asks too.
+    /// writes nothing, so a Plan turn asks too, and so does the project's
+    /// chat, which asks for no permission.
     pub fn choose(&mut self, question: &TeamQuestion) -> Option<TeamChoice> {
-        let peer = self.peer.as_deref_mut().filter(|_| self.confirm)?;
+        let may_ask = self.confirm || self.ctx.info.id == PROJECT_CHAT;
+        let peer = self.peer.as_deref_mut().filter(|_| may_ask)?;
         let _asking = self.ctx.activity.asking(&PermissionRequest {
             tool: TOOL_PROPOSE_TEAM.to_owned(),
             summary: String::new(),
@@ -94,6 +105,24 @@ impl<'a, 'p> TurnRelay<'a, 'p> {
             "timeoutSecs": timeout.as_secs(),
         });
         TeamChoice::read(&peer.ask(AGENT_TEAM, &params, timeout)?)
+    }
+
+    /// Names an agent that the turn opened. Whatever the turn said, its chat
+    /// has to show it.
+    pub fn opened(&mut self, agent: &str) {
+        self.notify(OutputKind::Opened, agent);
+    }
+
+    /// Says `why` the turn runs, when that is no message of the user.
+    pub fn woke(&mut self, why: Option<&str>) {
+        if let Some(why) = why {
+            self.notify(OutputKind::Woke, why);
+        }
+    }
+
+    /// Shows `line`, which the harness wrote, as a notice in the chat.
+    pub fn tell(&mut self, line: &str) {
+        self.stream(OutputKind::Status, line);
     }
 
     /// Sends `text` in chunks, up to what is left of the turn's limit.
@@ -168,6 +197,8 @@ impl TurnHooks for TurnRelay<'_, '_> {
         self.ctx.activity.saw(event);
         match event {
             AgentEvent::TextDelta { text } => self.stream(OutputKind::Text, text),
+            // The line of the agent it opens says more.
+            AgentEvent::ToolCall { tool, .. } if opens_agent(&self.ctx.info.id, tool) => {}
             AgentEvent::ToolCall { tool, summary } => {
                 self.stream(OutputKind::Tool, &tool_line(tool, summary));
             }
@@ -177,6 +208,12 @@ impl TurnHooks for TurnRelay<'_, '_> {
             | AgentEvent::Completed { .. } => {}
         }
     }
+}
+
+/// Whether `tool` of the agent `id` opens an agent, which only the project's
+/// chat can. A driver may put the server's name before the tool's.
+fn opens_agent(id: &str, tool: &str) -> bool {
+    id == PROJECT_CHAT && tool.rsplit("__").next() == Some(TOOL_OPEN_AGENT)
 }
 
 /// `tool: summary`, or the tool alone when the summary adds nothing.

@@ -12,7 +12,7 @@ use ruvi_harness_sandbox::{ExecutionMode, RunStop, Sandboxes};
 use ruvi_harnessd::agent_shell_cargo::TurnMode;
 use ruvi_harnessd::agent_shell_cargo_zone::ZoneCCargo;
 use ruvi_harnessd::agent_shell_git::ZoneCGit;
-use ruvi_harnessd::agent_zone_c::{CommandConsole, CommandLeases, ZoneCCommand};
+use ruvi_harnessd::agent_zone_c::{Caller, CommandConsole, CommandLeases, ZoneCCommand};
 use ruvi_harnessd::allowed::requests::{AccessRequests, Who};
 use ruvi_harnessd::allowed::store::AllowedCommands;
 use ruvi_harnessd::allowed::tool::{AllowedCommandTool, AllowedIn, ZoneCAllowed};
@@ -21,6 +21,8 @@ use ruvi_harnessd::config_backends::BackendConfig;
 use ruvi_harnessd::config_tools::{InstalledTool, ToolRight};
 use ruvi_harnessd::git_reader::{GitReader, GitReaderSpec, ObjectId};
 use ruvi_harnessd::join::{ConfinedMergeFile, IndexerSymbolParser, LineMerger, SymbolParser};
+use ruvi_harnessd::line::Waiter;
+use ruvi_harnessd::quotas::LeaseKind;
 use ruvi_harnessd::shared::SharedDir;
 use ruvi_harnessd::sign_in::SignIn;
 use ruvi_harnessd::sign_in_start::SigningIn;
@@ -129,6 +131,19 @@ fn open_tool(place: &Place, name: &str, rights: &[ToolRight]) {
     assert!(answer.unwrap_err().contains("gave no answer"));
 }
 
+/// What a tool draws in: the look of the user's terminal, and no project.
+pub fn picture(place: &Place) {
+    let program = place.dir("picture/program").join("tool");
+    script(&program, "");
+    let home = place.dir("picture/home");
+    for dir in [".config/alacritty", ".local/share/fonts", ".ssh"] {
+        fs::create_dir_all(home.join(dir)).unwrap();
+    }
+    let zone = console(place, "picture");
+    let drawn = zone.draw(&program, Some(&home), "x", &RunStop::default());
+    drawn.unwrap();
+}
+
 /// Every other command: Git, searches and edits of files get nothing kept and
 /// no home.
 pub fn plain_command(place: &Place) {
@@ -159,6 +174,7 @@ fn console(place: &Place, name: &str) -> ZoneCCommand {
         path_var,
         seq: AtomicU64::new(0),
         stop: RunStop::default(),
+        caller: Caller::Review,
     }
 }
 
@@ -298,7 +314,16 @@ fn install_driver(place: &Place) -> PathBuf {
 struct NoLimit;
 
 impl CommandLeases for NoLimit {
-    fn acquire(&self, _task_id: &str) -> Result<u64, String> {
+    fn wait(
+        &self,
+        kind: LeaseKind,
+        (task_id, _): (&str, bool),
+        _who: &dyn Waiter,
+    ) -> Result<u64, String> {
+        self.acquire(kind, task_id)
+    }
+
+    fn acquire(&self, _kind: LeaseKind, _task_id: &str) -> Result<u64, String> {
         Ok(1)
     }
 

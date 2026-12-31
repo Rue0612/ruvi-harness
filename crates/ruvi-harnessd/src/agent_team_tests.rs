@@ -11,15 +11,21 @@ fn in_a_row() -> String {
     )
 }
 
+/// A plan whose agents work already.
+const RUNS: &str = "goal-9";
+
 /// Drafts that take the id they replace, or are `goal-1`.
 #[derive(Debug)]
 struct Kept(Arc<Mutex<Vec<String>>>);
 
 impl PlanDrafts for Kept {
-    fn keep(&self, text: &str, plan: &Plan, replaces: Option<&str>) -> Result<String, String> {
+    fn keep(&self, text: &str, plan: &Plan, replaces: Option<&str>) -> Result<Waiting, String> {
         assert_eq!(Ok(plan), Plan::from_toml(text).as_ref().map_err(|_| ()));
         self.0.lock().unwrap().push(text.to_owned());
-        Ok(replaces.unwrap_or("goal-1").to_owned())
+        if replaces == Some(RUNS) {
+            return Ok(Waiting::Fix("save-tokens".to_owned()));
+        }
+        Ok(Waiting::Draft(replaces.unwrap_or("goal-1").to_owned()))
     }
 
     fn text(&self, id: &str) -> Result<String, String> {
@@ -45,10 +51,13 @@ fn propose(
     thread::scope(|scope| {
         let user = scope.spawn(|| {
             let mut asked = Vec::new();
-            incoming.answer_with(|question| {
-                asked.push(question.clone());
-                choice
-            });
+            incoming.answer_with(
+                |question| {
+                    asked.push(question.clone());
+                    choice
+                },
+                |_| {},
+            );
             asked
         });
         let answer = tool.propose(&json!({ "plan": plan }));
@@ -114,6 +123,14 @@ fn only_a_plan_that_passed_waits_for_the_user() {
     assert_eq!(*kept.lock().unwrap(), [in_a_row()]);
     let odd = json!({ "plan": in_a_row(), "draft": 3 });
     tool.propose(&odd).unwrap_err();
+}
+
+#[test]
+fn another_text_of_a_stuck_task_waits_too() {
+    let tool = TeamProposals::new(Arc::default(), Arc::default(), nowhere());
+    let next = json!({ "plan": in_a_row(), "draft": RUNS });
+    let told = tool.propose(&next).unwrap();
+    assert_eq!(told, format!("The task `save-tokens` {FIX_WAITS}"));
 }
 
 #[test]

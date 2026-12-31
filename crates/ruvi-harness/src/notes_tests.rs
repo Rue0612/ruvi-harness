@@ -61,7 +61,13 @@ async fn opened(ruvi: &mut Ruvi, notes: &Notes, target: &Target) -> Value {
             break params;
         }
     };
-    let (method, focus) = ruvi.next(&json!({})).await;
+    // The chat tells Ruvi on its own that something waits, at any moment.
+    let (method, focus) = loop {
+        let call = ruvi.next(&json!({})).await;
+        if call.0 != methods::CHAT_PENDING {
+            break call;
+        }
+    };
     assert_eq!(
         (method.as_str(), &focus["review"]),
         (methods::REVIEW_FOCUS, &json!(7))

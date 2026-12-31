@@ -28,8 +28,9 @@ use crate::memory::anchor::{SHA256_AST1_ALGO, TaggedHash, tagged_sha256};
 /// Name of this normalization scheme.
 pub const AST1_SCHEME: &str = "ast1";
 
-/// Exact parser release the helper pins (`syn = "=3.0.10"`). Part of the
-/// domain tag: a parser bump that changes tokens is a scheme change.
+/// The `syn` release that `ast1` was made with. It names the scheme in the
+/// domain tag, so it stays when the helper pins a newer release that reads the
+/// same tokens. A release that changes tokens is a new scheme.
 pub const AST1_PARSER_PIN: &str = "syn-3.0.10";
 
 /// Domain separation prefix hashed before the first token:

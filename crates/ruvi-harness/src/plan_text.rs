@@ -81,14 +81,20 @@ pub struct PlanTexts {
 }
 
 /// The file of `edit` in `dir`. Another text of the same plan has another
-/// file, so what the user has not sent is never written over.
+/// file, and so has each task that may change alone: what the user has not
+/// sent is never written over, or sent for another task.
 fn file(dir: &Path, edit: &Edit) -> PathBuf {
     let letters = |text: &str| -> String {
-        let safe = |c: &char| c.is_ascii_alphanumeric() || *c == '-';
+        let safe = |c: &char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_');
         text.chars().filter(safe).collect()
     };
     let hash: String = letters(&edit.hash).chars().take(SHORT).collect();
-    dir.join(format!("{}-{hash}.toml", letters(&edit.goal)))
+    let task = edit
+        .task
+        .as_deref()
+        .map(|task| format!("-{}", letters(task)));
+    let task = task.unwrap_or_default();
+    dir.join(format!("{}-{hash}{task}.toml", letters(&edit.goal)))
 }
 
 /// Makes `dir`. Ruvi names files in its events without links in the path, so
@@ -204,8 +210,9 @@ impl PlanTexts {
         // Open already: the user goes on where they were.
         let known = {
             let open = self.lock();
+            let of = |edit: &Edit| (edit.goal.clone(), edit.task.clone(), edit.hash.clone());
             let mut open = open.iter();
-            open.find(|(_, had)| had.goal == edit.goal && had.hash == edit.hash)
+            open.find(|(_, had)| of(had) == of(&edit))
                 .map(|(path, _)| path.clone())
         };
         if let Some(path) = known {

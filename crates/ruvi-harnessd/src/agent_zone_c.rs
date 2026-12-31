@@ -1,6 +1,6 @@
 //! Runs an agent's console commands (`shell_cargo`, `shell_git`) for real:
 //! offline in Zone C (a sandbox of Ruvi's service), one global console
-//! lease per command and a fresh private `TMPDIR` each time.
+//! place per command (decision `0123`) and a fresh private `TMPDIR` each time.
 
 use std::ffi::{OsStr, OsString};
 use std::fmt::{Debug, Write as _};
@@ -17,6 +17,7 @@ use ruvi_harness_sandbox::{
     DEFAULT_CONSOLE_FSIZE_BYTES, ResourceLimits, RunStop, Sandboxes, ZoneCSpec,
 };
 
+use crate::quotas::LeaseKind;
 use crate::worktrees::AgentGit;
 use crate::worktrees::closed::delete;
 
@@ -33,17 +34,6 @@ const FIXED_DIR_PREFIX: &str = "fixed-";
 /// Rights on such a file. It may be a script.
 const FIXED_FILE_MODE: u32 = 0o500;
 
-/// Takes and returns the global Zone C console leases (quota).
-pub trait CommandLeases: Send + Sync + Debug {
-    /// Takes one console lease for `task_id`.
-    ///
-    /// # Errors
-    /// When the global console quota is exhausted.
-    fn acquire(&self, task_id: &str) -> Result<u64, String>;
-    /// Returns a lease taken with [`CommandLeases::acquire`].
-    fn release(&self, lease_id: u64);
-}
-
 /// What one console command produced.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ConsoleRun {
@@ -55,10 +45,12 @@ pub struct ConsoleRun {
     pub stderr: String,
     /// The run hit its wall-clock timeout.
     pub timed_out: bool,
+    /// How long it waited for its turn before it ran.
+    pub waited: Duration,
 }
 
 /// A run's exit and its standard output's exact bytes.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RawRun {
     /// Exit code, or `None` when killed by a signal or the timeout.
     pub exit_code: Option<i32>,
@@ -68,6 +60,8 @@ pub struct RawRun {
     pub stderr: Vec<u8>,
     /// The run hit its wall-clock timeout.
     pub timed_out: bool,
+    /// How long it waited for its turn before it ran.
+    pub waited: Duration,
 }
 
 /// Runs one program with exactly the given arguments in the agent's Zone C.
@@ -83,6 +77,9 @@ pub trait CommandConsole: Send + Sync + Debug {
 /// `_meta` key of a console tool result carrying the command's exit status
 /// (a number, or `null` after a signal or the time limit), for the shims.
 pub const EXIT_CODE_META: &str = "ruvi-harness/exitCode";
+
+/// A shorter wait than this is not worth telling the agent.
+const LONG_WAIT: Duration = Duration::from_secs(10);
 
 /// Marks every line saying that a console command never started (no lease,
 /// no scratch directory, no sandbox), so the flight recorder can tell it
@@ -127,6 +124,8 @@ pub struct ZoneCCommand {
     pub seq: AtomicU64,
     /// Ends the agent's commands when the agent is stopped.
     pub stop: RunStop,
+    /// For whom they run, which says who goes first.
+    pub caller: Caller,
 }
 
 /// What differs between the programs a [`ZoneCCommand`] runs.
@@ -143,20 +142,10 @@ pub struct CommandSetup<'a> {
     pub fixed: &'a [(&'a str, &'a str)],
     /// Environment set after Zone C clears it.
     pub env: &'a [(&'a str, &'a str)],
-    /// Wall-clock limit of one run.
+    /// Wall-clock limit of one run. The wait for its place does not count.
     pub timeout: Duration,
-}
-
-/// Returns its console lease when dropped, whatever happens to the run.
-struct LeaseGuard {
-    leases: Arc<dyn CommandLeases>,
-    lease_id: u64,
-}
-
-impl Drop for LeaseGuard {
-    fn drop(&mut self) {
-        self.leases.release(self.lease_id);
-    }
+    /// Among which places its own is.
+    pub place: LeaseKind,
 }
 
 /// The files of one command that stand in place of those of the worktree,
@@ -186,6 +175,7 @@ impl ZoneCCommand {
             stdout: String::from_utf8_lossy(&outcome.stdout).into_owned(),
             stderr: String::from_utf8_lossy(&outcome.stderr).into_owned(),
             timed_out: outcome.timed_out,
+            waited: outcome.waited,
         })
     }
 
@@ -259,7 +249,7 @@ impl ZoneCCommand {
         stop: &RunStop,
     ) -> Result<RawRun, String> {
         let program = setup.program;
-        let _lease = self.lease(program)?;
+        let (_lease, waited) = self.wait_for_place(setup, args, stop)?;
         let not_started = |err| format!("{program}{NOT_STARTED}{err}");
         let fixed = self.fix(setup.fixed).map_err(not_started)?;
         let tmp_dir = self.tmp_dir(setup).map_err(not_started)?;
@@ -277,18 +267,7 @@ impl ZoneCCommand {
             stdout: outcome.stdout,
             stderr: outcome.stderr,
             timed_out: outcome.timed_out,
-        })
-    }
-
-    /// One console lease for `program`, returned when dropped.
-    fn lease(&self, program: &str) -> Result<LeaseGuard, String> {
-        let lease_id = self
-            .leases
-            .acquire(&self.task_id)
-            .map_err(|err| format!("{program}{NOT_STARTED}{err}"))?;
-        Ok(LeaseGuard {
-            leases: Arc::clone(&self.leases),
-            lease_id,
+            waited,
         })
     }
 
@@ -322,7 +301,10 @@ impl ZoneCCommand {
             fixed_files,
             path_var: self.path_var.as_deref(),
             home: setup.home,
-            limits: ResourceLimits::console_defaults(),
+            limits: ResourceLimits {
+                nice: self.caller.steps_back(setup.place),
+                ..ResourceLimits::console_defaults()
+            },
             timeout: setup.timeout,
             extra_env: &[],
         };
@@ -371,8 +353,17 @@ pub fn answer_with(program: &str, body: &str, run: &ConsoleRun) -> ShellAnswer {
     } else {
         String::new()
     };
+    let waited = if run.waited >= LONG_WAIT {
+        format!(
+            "\n[it waited {} s for its turn: other commands had all the places]",
+            run.waited.as_secs()
+        )
+    } else {
+        String::new()
+    };
+    let status = status_line(program, run);
     ShellAnswer {
-        compact: format!("{body}{too_big}{separator}{}", status_line(program, run)),
+        compact: format!("{body}{too_big}{separator}{status}{waited}"),
         full: format!("{}{}", run.stdout, run.stderr),
         exit_code: if run.timed_out { None } else { run.exit_code },
     }
@@ -418,8 +409,12 @@ pub fn string_args(tool: &str, arguments: &serde_json::Value) -> Result<Vec<Stri
         .ok_or_else(|| format!("{tool} requires `args`, an array of strings"))
 }
 
+#[path = "agent_zone_c_lease.rs"]
+mod lease;
 #[path = "agent_zone_c_open.rs"]
 mod open;
+
+pub use lease::{Caller, CommandLeases};
 
 #[cfg(test)]
 mod tests {

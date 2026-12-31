@@ -1,9 +1,12 @@
-//! Records in the project's memory whether the tests an agent ran passed
-//! (`docs/memory-design.md` §5). How surprising a result is comes from these.
+//! What an agent's test runs showed: tests that passed don't run again on the
+//! same files (decision 0122), and the project's memory records whether they
+//! passed (`docs/memory-design.md` §5). How surprising a result is comes from
+//! these.
 //!
 //! The log gets hashes only: which command, which files, passed or not.
 
-use std::sync::Arc;
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use collective::compact::libtest::compact_test_output;
 use collective::memory::events::Evidence;
@@ -28,28 +31,43 @@ const MAX_FAILED: usize = 32;
 /// Watches the test runs of one agent.
 #[derive(Debug)]
 pub struct TestRecord {
-    memory: Arc<ProjectMemory>,
     git: Arc<ShellGit>,
     hasher: Arc<dyn CommandConsole>,
-    work: Box<dyn WorkSource>,
+    passed: Mutex<Passed>,
+    memory: Option<TestMemory>,
+}
+
+/// The commands that passed on one state of the files.
+#[derive(Debug, Default)]
+struct Passed {
+    files: Option<Fingerprint>,
+    /// How many tests passed, by the arguments of `cargo`.
+    runs: BTreeMap<Vec<String>, u64>,
+}
+
+/// How the tests of a run ended.
+struct Outcome {
+    pass: bool,
+    /// How many tests passed.
+    passed: u64,
+    /// Those that failed, when they are few.
+    failed: Vec<String>,
 }
 
 impl TestRecord {
-    /// Records in `memory`. The files are told with `git`, under the
-    /// `shell_git` policy, and with `hasher`, in Zone C. `work` tells what the
-    /// agent changed.
+    /// Tells the files with `git`, under the `shell_git` policy, and with
+    /// `hasher`, in Zone C. Records in `memory`, when the project has one.
     #[must_use]
     pub fn new(
-        memory: Arc<ProjectMemory>,
         git: &Arc<ShellGit>,
         hasher: &Arc<dyn CommandConsole>,
-        work: Box<dyn WorkSource>,
+        memory: Option<TestMemory>,
     ) -> Self {
         Self {
-            memory,
             git: Arc::clone(git),
             hasher: Arc::clone(hasher),
-            work,
+            passed: Mutex::default(),
+            memory,
         }
     }
 
@@ -59,21 +77,64 @@ impl TestRecord {
         Snapshot::of(&self.git, self.hasher.as_ref()).fingerprint
     }
 
-    /// Records the `run` of `cargo` with `args`, which started with the files
+    /// How many tests passed when this agent last ran `cargo` with `args`, if
+    /// all did and the files were as `now`.
+    #[must_use]
+    pub fn passed(&self, args: &[String], now: Fingerprint) -> Option<u64> {
+        let passed = self.lock();
+        if passed.files != Some(now) {
+            return None;
+        }
+        passed.runs.get(args).copied()
+    }
+
+    /// Takes the `run` of `cargo` with `args`, which started with the files
     /// as `before`. A run that tested nothing, didn't end, or during which
-    /// the files changed says nothing of them and is left out. When a test
-    /// that used to pass failed, that becomes a note.
+    /// the files changed says nothing of them and is left out.
     pub fn ran(&self, args: &[String], before: Option<Fingerprint>, run: &ConsoleRun) {
-        let Some((before, (pass, failed))) = before.zip(outcome(run)) else {
+        let Some((before, outcome)) = before.zip(outcome(run)) else {
             return;
         };
         if self.files() != Some(before) {
             return;
         }
+        if outcome.pass {
+            let mut passed = self.lock();
+            if passed.files != Some(before) {
+                *passed = Passed {
+                    files: Some(before),
+                    runs: BTreeMap::new(),
+                };
+            }
+            passed.runs.insert(args.to_vec(), outcome.passed);
+        }
+        if let Some(memory) = &self.memory {
+            memory.observe(args, before, &outcome);
+        }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Passed> {
+        self.passed.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// The project's memory, as an agent's test runs write to it.
+#[derive(Debug)]
+pub struct TestMemory {
+    pub memory: Arc<ProjectMemory>,
+    /// Tells what the agent changed.
+    pub work: Box<dyn WorkSource>,
+}
+
+impl TestMemory {
+    /// Records that `cargo` with `args` had `outcome` on `files`. When a test
+    /// that used to pass failed, that becomes a note.
+    fn observe(&self, args: &[String], files: Fingerprint, outcome: &Outcome) {
+        let failed = &outcome.failed;
         let seen = Observed {
             key: command_key(args),
-            pass,
-            tree: before.to_string(),
+            pass: outcome.pass,
+            tree: files.to_string(),
             failed: failed.iter().map(|test| test_key(test)).collect(),
         };
         let surprise = self.memory.with(|memory| {
@@ -82,7 +143,7 @@ impl TestRecord {
             Ok((memory.observe(now_ms(), seen)?, bits))
         });
         if let Some((seq, bits)) = surprise {
-            self.note(seq, &failed, &bits);
+            self.note(seq, failed, &bits);
         }
     }
 
@@ -129,9 +190,8 @@ fn test_key(name: &str) -> String {
     command_key(&[name.to_owned()])
 }
 
-/// Whether the tests of `run` passed, and which failed when they are few.
-/// `None` when none ran to the end.
-fn outcome(run: &ConsoleRun) -> Option<(bool, Vec<String>)> {
+/// How the tests of `run` ended. `None` when none ran to the end.
+fn outcome(run: &ConsoleRun) -> Option<Outcome> {
     let code = run.exit_code.filter(|_| !run.timed_out)?;
     let report = compact_test_output(&run.stdout);
     let totals = report.totals?;
@@ -143,7 +203,11 @@ fn outcome(run: &ConsoleRun) -> Option<(bool, Vec<String>)> {
     if code != EXIT_OK && report.failures.len() <= MAX_FAILED {
         failed = report.failures.into_iter().map(|test| test.name).collect();
     }
-    Some((code == EXIT_OK, failed))
+    Some(Outcome {
+        pass: code == EXIT_OK,
+        passed: totals.passed,
+        failed,
+    })
 }
 
 #[cfg(test)]

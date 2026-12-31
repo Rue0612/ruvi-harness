@@ -7,9 +7,22 @@ use super::drafts::{DraftError, text_hash};
 use crate::chats::now;
 
 impl Goal {
+    /// The user accepted `task`.
+    ///
+    /// # Errors
+    ///
+    /// When it does not wait for a review.
+    pub fn accept(&mut self, task: &str) -> Result<(), TeamError> {
+        self.team.accept(task)?;
+        if self.team.goal_state() == GoalState::Done {
+            self.done_at = Some(now());
+        }
+        Ok(())
+    }
+
     /// The plan as text, for an editor, and the hash that a change of it must
     /// name.
-    pub(super) fn text(&self) -> Option<(String, String)> {
+    pub(crate) fn text(&self) -> Option<(String, String)> {
         let text = self.team.plan().to_toml().ok()?;
         let hash = text_hash(&text);
         Some((text, hash))
@@ -54,6 +67,7 @@ impl Goal {
             ChangeError::Team(err) => DraftError::Team(err),
             ChangeError::Text(problems) => DraftError::Invalid(problems),
         })?;
+        self.forget_fix(task);
         self.text().map(|(_, now)| now).ok_or(DraftError::Changed)
     }
 }

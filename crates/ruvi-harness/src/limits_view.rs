@@ -213,6 +213,7 @@ impl LimitsView {
             view: ViewId(view),
             action,
             line,
+            ..
         } = serde_json::from_value(params.clone()).ok()?;
         let mut open = self.lock();
         let shown = open.as_mut().filter(|o| o.view == view)?;

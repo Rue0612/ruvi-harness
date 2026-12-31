@@ -3,6 +3,7 @@
 //! dispatcher for `ruvi-harnessd` (Ruvi ADR 0015).
 
 use std::path::PathBuf;
+use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use collective::store::CollectiveStore;
@@ -35,6 +36,7 @@ use crate::sign_in_start::SigningIn;
 use crate::supervisor_access::ACCESS_METHODS;
 use crate::supervisor_chats::CHAT_METHODS;
 use crate::supervisor_project_chat::PROJECT_CHAT_METHODS;
+use crate::supervisor_proof_runs::Proven;
 use crate::supervisor_repo_cache::RepoRootCache;
 use crate::supervisor_roadmap::ROADMAP_METHODS;
 use crate::supervisor_sign_in::SIGN_IN_METHODS;
@@ -103,6 +105,8 @@ pub struct Supervisor {
     pub(crate) cartography: CartographyState,
     /// Explanations waiting for their agent's turn.
     pub(crate) explains: PendingExplains,
+    /// What open reviews showed on files that may come again.
+    pub(crate) proven: Proven,
     /// The chats kept on disk.
     pub(crate) chats: Chats,
     /// The project's chat, and its answers that run.
@@ -131,6 +135,8 @@ pub struct Supervisor {
     pub(crate) help: HelpStore,
     /// What keeps the daemon alive.
     pub(crate) life: Lifetime,
+    /// How many times the plan of the project changed since the start.
+    pub(crate) plan_changes: Arc<AtomicU64>,
     /// What the services of all projects share.
     pub(crate) shared: SharedDir,
     /// The file `config` comes from.
@@ -145,6 +151,7 @@ impl Supervisor {
         let config = HarnessConfig {
             max_global_agents: quotas.max_global_agents,
             max_global_commands: quotas.max_global_commands,
+            max_global_small_commands: quotas.max_global_small_commands,
             max_disk_bytes: quotas.max_disk_bytes,
             max_session_tokens: quotas.max_session_tokens,
             max_session_cost_micros: quotas.max_session_cost_micros,
@@ -180,6 +187,7 @@ impl Supervisor {
         Self {
             life: Lifetime::new(Arc::clone(agents.changes())),
             config_file: None,
+            plan_changes: Arc::default(),
             goals: Goals::new(Arc::clone(agents.changes()), team_files, areas),
             allowed: AllowedCommands::new(collective.data_dir()),
             requests: AccessRequests::default(),
@@ -203,6 +211,7 @@ impl Supervisor {
             sidecars_dir: default_sidecars_dir(),
             cartography: CartographyState::default(),
             explains: PendingExplains::default(),
+            proven: Proven::default(),
             signing_in: Arc::default(),
             help: HelpStore::default(),
         }
@@ -320,6 +329,7 @@ impl Supervisor {
             "review/prepare" => self.handle_review_prepare(params),
             "review/join" => self.handle_review_join(params),
             "review/proofs" => self.handle_review_proofs(params),
+            "review/proofs_stop" => self.handle_proofs_stop(params),
             "review/mutants" => self.handle_review_mutants(params),
             "review/explain" => self.handle_review_explain(params),
             "review/words" => self.handle_review_words(params),
@@ -332,6 +342,7 @@ impl Supervisor {
             "agent/cancel" => self.handle_agent_cancel(params),
             "agent/stop" => self.handle_agent_stop(params),
             "agent/accepted" => self.handle_agent_accepted(params),
+            "agent/allow" => self.handle_agent_allow(params),
             "agent/list" => Ok(self.handle_agent_list(&params)),
             "agent/model" => self.handle_agent_model(params),
             "model/list" => Ok(self.handle_model_ask(&params)),
@@ -396,6 +407,7 @@ pub(crate) fn parse_params<T: for<'de> Deserialize<'de>>(params: Value) -> Resul
 pub(crate) fn map_quota_error(err: QuotaError) -> RpcError {
     match err {
         QuotaError::AgentsExhausted { .. }
+        | QuotaError::NoRoomForCommands { .. }
         | QuotaError::CommandsExhausted { .. }
         | QuotaError::Busy(_) => (NOT_NOW, err.to_string()),
         QuotaError::UnknownLease(_) => (INVALID_PARAMS, err.to_string()),

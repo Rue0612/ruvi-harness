@@ -50,9 +50,11 @@ fn agent_and_command_concurrency_caps_hold_across_tasks() {
         })
     );
 
-    let c1 = enforcer.acquire_command("task-a").unwrap();
+    let c1 = enforcer
+        .acquire_command(LeaseKind::Command, "task-a")
+        .unwrap();
     assert_eq!(
-        enforcer.acquire_command("task-b"),
+        enforcer.acquire_command(LeaseKind::Command, "task-b"),
         Err(QuotaError::CommandsExhausted {
             active: 1,
             limit: 1,
@@ -93,7 +95,9 @@ fn disk_token_and_cost_circuit_breakers_fail_closed() {
     assert_eq!(enforcer.snapshot().usage.disk_bytes_used, 1_000);
 
     // Agents that already run finish their work.
-    let slot = enforcer.acquire_command("task-1").unwrap();
+    let slot = enforcer
+        .acquire_command(LeaseKind::Command, "task-1")
+        .unwrap();
     enforcer.release(slot).unwrap();
 
     assert!(enforcer.record_usage(Amount::new(499, 500)).is_ok());
@@ -114,7 +118,9 @@ fn disk_token_and_cost_circuit_breakers_fail_closed() {
     ));
 
     // Commands are offline/non-LLM and stay gated only by the command cap.
-    let cmd_slot = enforcer.acquire_command("task-1").unwrap();
+    let cmd_slot = enforcer
+        .acquire_command(LeaseKind::Command, "task-1")
+        .unwrap();
     enforcer.release(cmd_slot).unwrap();
 
     let tmp = tempfile::tempdir().unwrap();
@@ -265,8 +271,8 @@ fn services_of_several_projects_share_every_limit() {
     assert_eq!(one.snapshot().usage.active_agents, 2);
     one.release(agent).unwrap();
     two.acquire_agent("b").unwrap();
-    two.acquire_command("a").unwrap();
-    assert!(one.acquire_command("a").is_err());
+    two.acquire_command(LeaseKind::Command, "a").unwrap();
+    assert!(one.acquire_command(LeaseKind::Command, "a").is_err());
 
     one.check_disk(40).unwrap();
     two.check_disk(50).unwrap();

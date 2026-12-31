@@ -22,6 +22,7 @@ fn run_sh(worktree: &Path, tmp_dir: &Path, args: &[String]) -> Result<RawRun, St
         stdout: output.stdout,
         stderr: output.stderr,
         timed_out: false,
+        ..RawRun::default()
     })
 }
 
@@ -196,6 +197,7 @@ fn read_batch_with_fails_closed_on_runner_failure() {
             stdout: Vec::new(),
             stderr: Vec::new(),
             timed_out: true,
+            ..RawRun::default()
         })
     });
     assert!(timed_out.iter().all(Result::is_err));

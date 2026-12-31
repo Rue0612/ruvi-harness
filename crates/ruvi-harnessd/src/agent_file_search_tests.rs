@@ -42,6 +42,7 @@ impl CommandConsole for HostGit {
             stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
             stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
             timed_out: false,
+            ..ConsoleRun::default()
         })
     }
 }
@@ -78,6 +79,7 @@ impl CommandConsole for HostSh {
             stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
             stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
             timed_out: false,
+            ..ConsoleRun::default()
         })
     }
 }

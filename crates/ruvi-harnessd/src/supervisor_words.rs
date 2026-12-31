@@ -47,15 +47,9 @@ impl Supervisor {
         let mut req: WordsParams = parse_params(params)?;
         let store = WorktreeStore::open(&req.repo_path, self.collective.data_dir())
             .map_err(err_code(WORKTREE_ERROR))?;
-        // The agent must not learn of the test that judged its work. A node
-        // without a file may still have its path in the id.
+        // The agent must not learn of the test that judged its work.
         if let Some(test) = self.goals.judged_by(store.repo_root(), &req.id) {
-            let test = test.file.path();
-            req.nodes.retain(|node| {
-                node.path.as_deref() != Some(test)
-                    && !node.id.contains(test)
-                    && !node.title.contains(test)
-            });
+            req.nodes.retain(|node| !node.names(test.file.path()));
         }
         let repo = RepoIdentity::resolve(&req.repo_path).map_err(err_code(REVIEW_ERROR))?;
         let cache = ExplanationStore::new(self.collective.data_dir(), &repo.repo_id);
@@ -81,8 +75,10 @@ impl Supervisor {
                 confirm: false,
                 keep: false,
                 cancelled: None,
+                message: None,
                 diagnostics: None,
                 marked: Vec::new(),
+                goal: None,
                 images: Vec::new(),
             },
             None,

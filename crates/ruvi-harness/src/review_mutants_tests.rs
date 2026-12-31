@@ -1,3 +1,6 @@
+use std::io::{BufRead, BufReader};
+
+use ruvi_harnessd::socket::{DEFAULT_SOCKET_NAME, DaemonSocket};
 use ruvi_harnessd::walkthrough::MAX_NODE_BODY_CHARS;
 use serde_json::json;
 
@@ -110,4 +113,31 @@ fn only_a_map_with_the_key_is_kept_and_closing_drops_it() {
     mutations.closed(&json!({ "flow": 1 }));
     assert!(mutations.lock().is_empty());
     assert!(mutations.ended(&json!(1), both()).is_none());
+}
+
+/// Without the map no one can read what the run finds.
+#[tokio::test]
+async fn closing_the_map_stops_its_run() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join(DEFAULT_SOCKET_NAME);
+    let listener = DaemonSocket::bind(&socket).unwrap();
+    let mutations = open();
+    {
+        let mut open = mutations.lock();
+        let open = open.get_mut("1").unwrap();
+        open.target.socket = socket.into();
+        open.running = Some("r-1".to_owned());
+    }
+
+    mutations.closed(&json!({ "flow": 1 }));
+
+    let asked = tokio::task::spawn_blocking(move || {
+        let mut line = String::new();
+        let stream = listener.accept().unwrap();
+        BufReader::new(stream).read_line(&mut line).unwrap();
+        serde_json::from_str::<Value>(&line).unwrap()
+    });
+    let asked = asked.await.unwrap();
+    assert_eq!(asked["method"], "review/proofs_stop");
+    assert_eq!(asked["params"], json!({ "run": "r-1" }));
 }

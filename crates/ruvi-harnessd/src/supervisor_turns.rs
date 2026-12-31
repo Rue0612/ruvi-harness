@@ -14,6 +14,7 @@ use crate::supervisor::{
     AGENT_ERROR, METHOD_NOT_FOUND, RESTARTING, RpcResult, Supervisor, parse_params,
 };
 use crate::supervisor_agent::{AgentIdParams, AgentPromptParams};
+use crate::supervisor_opened_ask::KeptAsks;
 
 /// How every method here starts.
 pub(crate) const TURN_METHODS: &str = "turn/";
@@ -72,6 +73,14 @@ impl Supervisor {
             ExecutionMode::Build => "build",
         };
         let turn = self.chats.keep_turn(&slot.chat, mode);
+        if req
+            .message
+            .as_ref()
+            .is_some_and(|message| message.woke.is_some())
+        {
+            self.project_chats
+                .woke(&slot.chat, &slot.info.repo_root, turn.key());
+        }
         let ending = Ending(&turn);
         let answer = self.prompt(slot, req, Some(&mut KeptPeer::new(&turn, peer)));
         if matches!(answer, Err((RESTARTING, _))) {
@@ -93,7 +102,17 @@ impl Supervisor {
         req: AgentPromptParams,
         peer: Option<&mut dyn PeerAsk>,
     ) -> RpcResult {
-        let turn = self.run_turn(slot, req, peer);
+        let turn = if self.project_chats.agents.has(&slot.chat) {
+            let mut kept = KeptAsks {
+                supervisor: self,
+                chat: &slot.chat,
+                peer,
+            };
+            self.run_turn(slot, req, Some(&mut kept))
+        } else {
+            self.run_turn(slot, req, peer)
+        };
+        self.note_opened(slot, &turn);
         self.close_if_idle(slot);
         let out = turn?;
         let turn_usage = out.usage.summary();

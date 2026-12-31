@@ -86,6 +86,7 @@ fn written(request: &SandboxRequest) -> Vec<String> {
         ("--rlimit-fsize", limits.file_bytes),
         ("--rlimit-nofile", limits.open_files),
         ("--rlimit-as", limits.address_space_bytes),
+        ("--nice", limits.nice.map(u64::from)),
     ] {
         text.extend(
             limit

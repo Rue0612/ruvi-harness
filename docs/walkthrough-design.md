@@ -19,7 +19,8 @@ A flow has up to 64 nodes, 128 edges, 12 filters and 8 tags. Texts: 512 characte
 Good to know:
 - A review has up to 200 files and 6 MiB of text (Ruvi's messages stop at 8 MiB). The rest is listed as "the review is full".
 - An open file with CRLF is listed, to be copied by hand: Ruvi uses `\n`, so every line counts as changed by you.
-- If you reject part of a file, its next changes are still reviewed, without the rejected part. Changes to the same lines are listed, to be copied by hand.
+- If you reject part of a file, its next changes are still reviewed, without the rejected part. If the agent does the same lines again, the review has them, and shows the rejected parts of that file that are still in its work ([decision 0124](./decisions/0124-rejected-lines-done-again.md)). The same goes for a new turn while an earlier review waits.
+- Lines that you changed yourself and the agent changed too are listed, to be copied by hand.
 - A deleted file goes to the trash when you finish, if you accepted it. A rename is a new file and a deleted one.
 
 **Rejected:**
@@ -55,7 +56,7 @@ Inside a group, a symbol comes before the ones that use it. The index doesn't kn
 
 | Runs | Files |
 |---|---|
-| At the next build, which rust-analyzer can start by itself | `build.rs`, a build script the manifest names, the sources of a procedural macro's crate outside its tests |
+| At the next build, which rust-analyzer can start by itself | `build.rs`, a build script the manifest names, the sources of a procedural macro's crate outside its tests, also when only its `crate-type` says that it is one, and the library file that its manifest names |
 | Chooses what a build runs | `Cargo.toml`, `Cargo.lock`, `rust-toolchain`, `rust-toolchain.toml`, `.cargo/` |
 | Names commands for rust-analyzer | `rust-analyzer.toml`, `.rust-analyzer.toml` |
 | At the next commit | `.githooks/`, `.husky/`, `.pre-commit-config.yaml` |
@@ -73,7 +74,7 @@ Inside a group, a symbol comes before the ones that use it. The index doesn't kn
 
 **Filters:** Added, Changed, Removed, Risks. It always opens as a map, a small one too: the review is answered there (Ruvi decision 0061).
 
-**Second line of a box:** the kind of change, in its color (`+ new fn`, `~ changed`, `− removed fn`, `− removed file`), then what needs a look: `can run`, `invisible characters`, `no test`. It shows without opening the box, and above what the agent says. The first box has the size of the change and how many files can run.
+**Second line of a box:** the kind of change, in its color (`+ new fn`, `~ changed`, `− removed fn`, `− removed file`), then what needs a look: `can run` (Ruvi's mark on a change, [0126](./decisions/0126-what-needs-you-is-one-card.md)), `invisible characters`, `no test`. It shows without opening the box, and above what the agent says. The first box has the size of the change and how many files can run.
 
 **Text:** the facts that help to decide, one per line, like "2 callers outside this change." The first box ends with how many names the map could follow in the code (one exact target), out of all it saw. A symbol that only moved says from where or to where, and gets no test signal. A deleted file says how much of its code is now elsewhere, and where. The title has the lines. A node points to the lines of its symbol; a removed one, to its lines in the old text.
 
@@ -82,6 +83,8 @@ Inside a group, a symbol comes before the ones that use it. The index doesn't kn
 ## 4. Pointing at a change
 
 A review target has the first and last line of the symbol (Ruvi decision 0028), and Ruvi finds the changes itself. A node about a whole file has only the file. A Ruvi older than decision 0061 ignores the lines.
+
+The id of a node has the path and the name of its symbol. When Ruvi would not take that (80 characters, no control characters), it has a hash of each instead, so ids stay unique and the same.
 
 **Rejected:** computing Ruvi's diff here. It breaks silently when Ruvi changes its own.
 

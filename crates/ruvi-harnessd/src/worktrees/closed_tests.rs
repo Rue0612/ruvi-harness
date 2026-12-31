@@ -8,6 +8,7 @@ use std::time::Instant;
 use super::super::tests::{Fixture, fixture, run_git};
 use super::super::{AgentWorktree, Identity, WorktreeError, WorktreeStore};
 use super::*;
+use crate::git::Late;
 
 fn set(path: &Path, mode: u32) {
     fs::set_permissions(path, Permissions::from_mode(mode)).unwrap();
@@ -476,4 +477,18 @@ fn what_is_written_late_goes_too() {
         writer.join().unwrap();
     });
     assert!(!dir.exists());
+}
+
+/// Why: each try could wait as long again.
+#[test]
+fn a_git_that_was_stopped_is_not_tried_again() {
+    let tmp = tempfile::tempdir().unwrap();
+    let tries = std::cell::Cell::new(0);
+    let read = reading_all(tmp.path(), || {
+        tries.set(tries.get() + 1);
+        let (command, why) = ("add".to_owned(), Late::Still);
+        Err(GitError::Late { command, why }.into())
+    });
+    assert!(read.is_err());
+    assert_eq!(tries.get(), 1);
 }

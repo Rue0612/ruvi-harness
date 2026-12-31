@@ -41,6 +41,8 @@ mod home;
 mod leave;
 #[path = "agent_zone_a/models.rs"]
 mod models;
+#[path = "agent_zone_a/opened.rs"]
+mod opened;
 #[path = "agent_zone_a/plan.rs"]
 mod plan;
 #[path = "agent_zone_a/project_chat.rs"]
@@ -139,7 +141,11 @@ fn main() {
     project_chat::it_only_reads_and_takes_no_place();
     project_chat::a_conversation_goes_on_until_a_pause();
     project_chat::a_cancel_ends_the_answer();
+    project_chat::a_message_may_be_about_one_goal();
     project_chat::without_saved_chats_no_text_stays();
+    opened::the_projects_chat_opens_agents();
+    opened::an_opened_agent_saves_no_message();
+    opened::an_opened_agent_waits_for_a_yes();
     unknown_backend_is_an_error(&fx);
     failed_start_leaves_nothing_behind(&fx);
     start_prompt_cancel_and_stop(&fx);
@@ -193,6 +199,7 @@ fn main() {
     team_queue::two_tasks_of_a_plan_change_one_file_in_turn();
     team_clash::works_that_fail_together_are_told_and_can_be_fixed();
     draft::a_proposed_plan_waits_for_the_user();
+    draft::the_projects_chat_hears_that_its_plan_failed();
     #[cfg(target_os = "linux")]
     {
         leave::a_retire_waits_for_the_turn_and_loses_no_message();
@@ -200,7 +207,7 @@ fn main() {
         leave::a_restart_now_cuts_what_hangs();
         leave::a_team_goes_on_by_itself_only_after_a_retire();
     }
-    println!("agent_zone_a: all 53 checks passed");
+    println!("agent_zone_a: all 57 checks passed");
 }
 
 struct Fixture {

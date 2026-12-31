@@ -7,6 +7,7 @@
 //! old one is big (`renew`), and hears then what it has to know (`told`).
 
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -14,11 +15,15 @@ use crate::agent_stop::cancel_turn;
 use crate::agents::AgentSlot;
 use crate::chats::ChatKey;
 
+pub mod opened;
 pub(crate) mod renew;
 pub(crate) mod status;
+pub(crate) mod subject;
 pub(crate) mod told;
 pub(crate) mod tools;
 pub(crate) mod unsaved;
+
+use opened::{Message, OpenedAgents};
 
 /// The id of the project's chat and of its agent. No other agent can get it:
 /// those are numbered from 1.
@@ -32,16 +37,21 @@ pub const TITLE: &str = "Project chat";
 #[derive(Clone, Debug, Default)]
 pub(crate) struct ProjectChats {
     pub(crate) unsaved: unsaved::Unsaved,
+    /// The agents that they opened.
+    pub(crate) agents: OpenedAgents,
     /// One answer at a time in each chat.
     turns: Arc<Mutex<HashMap<ChatKey, Arc<Mutex<()>>>>>,
     answering: Arc<Mutex<HashMap<ChatKey, Answering>>>,
+    /// The last turn of each chat that no message of the user started, with
+    /// the chat's project (decision `0139`).
+    woken: Arc<Mutex<HashMap<ChatKey, (PathBuf, String)>>>,
 }
 
 /// The answer that runs in a chat.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 struct Answering {
-    /// The user doesn't want it any more. Seen before its turn starts.
-    cancelled: Arc<AtomicBool>,
+    /// The user's message, which knows when they don't want the answer.
+    message: Arc<Message>,
     /// Its agent, once that started.
     agent: Option<Arc<AgentSlot>>,
 }
@@ -72,9 +82,12 @@ impl ProjectChats {
     }
 
     /// An answer starts. The caller has the [`Self::turn`].
-    pub(crate) fn answer(&self, key: &ChatKey) -> Answer<'_> {
-        let answering = Answering::default();
-        let cancelled = Arc::clone(&answering.cancelled);
+    pub(crate) fn answer(&self, key: &ChatKey, message: Arc<Message>) -> Answer<'_> {
+        let answering = Answering {
+            message,
+            agent: None,
+        };
+        let cancelled = Arc::clone(&answering.message.cancelled);
         lock(&self.answering).insert(key.clone(), answering);
         Answer {
             chats: self,
@@ -83,8 +96,31 @@ impl ProjectChats {
         }
     }
 
+    /// The kept turn `turn` of the project at `root` runs without a message of
+    /// the user.
+    pub(crate) fn woke(&self, key: &ChatKey, root: &Path, turn: &str) {
+        lock(&self.woken).insert(key.clone(), (root.to_owned(), turn.to_owned()));
+    }
+
+    /// Those turns, with their projects.
+    pub(crate) fn woken(&self) -> Vec<(ChatKey, PathBuf, String)> {
+        let woken = lock(&self.woken);
+        let woken = woken.iter();
+        woken
+            .map(|(key, (root, turn))| (key.clone(), root.clone(), turn.clone()))
+            .collect()
+    }
+
     fn find(&self, key: &ChatKey) -> Option<Answering> {
         lock(&self.answering).get(key).cloned()
+    }
+
+    /// The message that the chat answers now. `None` when it answers none, or
+    /// the user doesn't want the answer any more.
+    pub(crate) fn message(&self, key: &ChatKey) -> Option<Arc<Message>> {
+        let answering = self.find(key)?;
+        let message = answering.message;
+        (!message.is_cancelled()).then_some(message)
     }
 
     /// Whether the chat answers now.
@@ -101,7 +137,7 @@ impl ProjectChats {
         let Some(answering) = self.find(key) else {
             return Ok(());
         };
-        answering.cancelled.store(true, Ordering::Release);
+        answering.message.cancelled.store(true, Ordering::Release);
         answering.agent.map_or(Ok(()), |agent| {
             cancel_turn(&agent.cancel).map_err(|err| err.to_string())
         })
@@ -110,7 +146,7 @@ impl ProjectChats {
     /// Ends the answer in the chat and its agent.
     pub(crate) fn stop(&self, key: &ChatKey) {
         if let Some(answering) = self.find(key) {
-            answering.cancelled.store(true, Ordering::Release);
+            answering.message.cancelled.store(true, Ordering::Release);
             if let Some(agent) = answering.agent {
                 agent.stop();
             }

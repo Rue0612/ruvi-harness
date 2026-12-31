@@ -89,7 +89,20 @@ impl Supervisor {
         let problem = |err| err_code(WORKTREE_ERROR)(err);
         let store = WorktreeStore::open(repo_root, self.collective.data_dir()).map_err(problem)?;
         let range = store.review_range(id).map_err(problem)?;
-        let commit = self.with_accepted(&store, &range.fork, &range.tip)?;
+        self.work_after(&store, id, &range.fork, &range.tip)
+    }
+
+    /// The same for the work after the commit `start`, of the branch with
+    /// `tip`.
+    pub(crate) fn work_after(
+        &self,
+        store: &WorktreeStore,
+        id: &str,
+        start: &str,
+        tip: &str,
+    ) -> Result<(ObjectId, String, Work), RpcError> {
+        let problem = |err| err_code(WORKTREE_ERROR)(err);
+        let commit = self.with_accepted(store, start, tip)?;
         let base = store.tree_of(commit.as_str()).map_err(problem)?;
         let work = store.work_since(id, &base).map_err(problem)?;
         Ok((commit, base, work))
