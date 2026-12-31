@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 
 use crate::agents::AgentSlot;
 use crate::chats::messages::Block;
-use crate::chats::{Chat, ChatError, ChatKey, Talk, WorksFor, now};
+use crate::chats::{Chat, ChatError, ChatKey, Talk, WhyUnread, WorksFor, now};
 use crate::last_agent;
 use crate::models::{ModelChoice, ModelUse};
 use crate::peer::PeerAsk;
@@ -290,7 +290,7 @@ impl Supervisor {
 
     /// Forgets the provider's conversation in the chat now, its files
     /// included. An answer that runs keeps it.
-    fn forget_talk(&self, key: &ChatKey) {
+    pub(crate) fn forget_talk(&self, key: &ChatKey) {
         let Ok(_hold) = self.chats.hold(key) else {
             return;
         };
@@ -373,6 +373,7 @@ pub(crate) fn empty_chat(id: &str, choice: ModelChoice) -> Chat {
         reviewed_test: false,
         model: choice.model,
         unread: true,
+        why_unread: WhyUnread::default(),
         memory: 0,
         works_for: WorksFor::default(),
         plan_task: None,

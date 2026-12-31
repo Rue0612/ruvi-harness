@@ -92,12 +92,7 @@ impl Supervisor {
         // From here on, a cancel is for this turn.
         let _starting = slot.cancel.turn_starts();
         // A prompt queued behind the last turn must not start the agent again.
-        if slot.is_stopped() {
-            return Err(stopped_agent(&req.id));
-        }
-        if slot.proxy_killed() {
-            return Err(killed_agent(&req.id));
-        }
+        refuse_ended(slot)?;
         if !self.life.takes_turns() {
             return Err(restarting());
         }
@@ -149,7 +144,7 @@ impl Supervisor {
         });
         let mut recorded = Recorded::new(metered, &slot.info.id, turn);
         let prompt = PromptRequest {
-            session_id: slot.info.session_id.clone(),
+            session_id: slot.session(),
             prompt: news.chain([message]).collect::<Vec<_>>().join("\n"),
             mode,
             images,
@@ -281,6 +276,17 @@ impl Supervisor {
 /// Whether the turn ran to its own end, so it should have reported its spend.
 fn ended_normally(report: &TurnReport) -> bool {
     report.quota_exhausted.is_none() && report.stop_reason.as_deref() != Some(STOP_CANCELLED)
+}
+
+/// Refuses an agent that can take no more turns.
+pub(crate) fn refuse_ended(slot: &AgentSlot) -> Result<(), RpcError> {
+    if slot.is_stopped() {
+        return Err(stopped_agent(&slot.info.id));
+    }
+    if slot.proxy_killed() {
+        return Err(killed_agent(&slot.info.id));
+    }
+    Ok(())
 }
 
 fn killed_agent(id: &str) -> RpcError {

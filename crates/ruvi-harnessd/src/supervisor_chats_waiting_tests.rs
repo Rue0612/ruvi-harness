@@ -93,7 +93,7 @@ fn the_line_of_an_opened_agent_agrees() {
 }
 
 fn save_chat(fx: &Fixture, id: &str, title: &str, last_used: u64, reviewed: Option<String>) {
-    use crate::chats::{Chat, Talk, WorksFor};
+    use crate::chats::{Chat, Talk, WhyUnread, WorksFor};
 
     let key = ChatKey::new(&fx.repo, id).unwrap();
     let chat = Chat {
@@ -108,6 +108,7 @@ fn save_chat(fx: &Fixture, id: &str, title: &str, last_used: u64, reviewed: Opti
         model: None,
         unread: false,
         memory: 0,
+        why_unread: WhyUnread::default(),
         works_for: WorksFor::default(),
         plan_task: None,
         talk: Talk::default(),

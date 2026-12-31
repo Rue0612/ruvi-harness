@@ -15,13 +15,15 @@ use crate::sign_in::{Account, SignIn, SignInError};
 use crate::sign_in_start::StartError;
 use crate::supervisor::end::restarting;
 use crate::supervisor::{
-    AGENT_ERROR, CANCELLED, METHOD_NOT_FOUND, NOT_SIGNED_IN, RpcError, RpcResult, Supervisor,
-    parse_params,
+    AGENT_ERROR, CANCELLED, CONVERSATION_LOST, METHOD_NOT_FOUND, NOT_SIGNED_IN, RpcError,
+    RpcResult, Supervisor, parse_params,
 };
 
 /// What every method of the sign-in starts with.
 pub(crate) const SIGN_IN_METHODS: &str = "sign_in/";
 
+/// Why a turn failed whose conversation the provider no longer has.
+const LOST: &str = "the AI no longer has this conversation";
 /// Everything that the harness keeps a login for, and who is signed in.
 const LIST: &str = "sign_in/list";
 /// Maximum number of agent sign-in probes run concurrently during `sign_in/list`.
@@ -141,6 +143,9 @@ impl Supervisor {
     /// Why a turn of an agent of `backend` failed. When its login ended, and
     /// the harness keeps that login, the user only has to sign in again.
     pub(crate) fn turn_error(&self, backend: &str, err: &BackendError) -> RpcError {
+        if matches!(err, BackendError::ConversationLost(_)) {
+            return (CONVERSATION_LOST, LOST.to_owned());
+        }
         let ended =
             matches!(err, BackendError::RpcError { code, .. } if *code == driver::NOT_SIGNED_IN);
         let config = self.agent_config(backend).ok().filter(|_| ended);

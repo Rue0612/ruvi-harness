@@ -27,6 +27,7 @@ use super::fixed_files::{TAMPER_PROMPT, tamper};
 use super::forms::{self, is_form_prompt, talk};
 use super::git::{GIT_PROMPT, look};
 use super::help::HELP_PROMPT;
+use super::lost::{self, LOST_PROMPT};
 use super::models::BARE_ENV;
 use super::models::{REFUSED, capabilities};
 use super::opened::{is_open_prompt, open_or_work};
@@ -71,6 +72,7 @@ pub fn run_fake_driver() {
             out.flush().unwrap();
         };
         match msg["method"].as_str().unwrap_or_default() {
+            "driver/prompt" if lost::is_lost(&msg, &opened) => lost::refuse(&mut out, id.as_ref()),
             _ if must_fail(&msg) => fail(&mut out, &msg),
             "driver/initialize" if sees_login_it_must_not() => fail(&mut out, &msg),
             "driver/initialize" => reply(&mut out, &id.unwrap(), capabilities()),
@@ -216,7 +218,7 @@ fn answer(msg: &Value, opened: &Value) -> String {
         Some(prompt) if prompt.contains(draft::WOKEN_PROMPT_START) => draft::mend(),
         Some(CHANGE_PROMPT) => change(tool_answer),
         Some(REMEMBER_PROMPT) => remember(opened),
-        Some(TOLD_PROMPT) => told(opened),
+        Some(TOLD_PROMPT | LOST_PROMPT) => told(opened),
         Some(prompt) if prompt.ends_with(HEARD_PROMPT) => prompt.to_owned(),
         Some(prompt) if is_open_prompt(prompt) => open_or_work(prompt),
         Some(prompt) if is_form_prompt(prompt) => talk(prompt),

@@ -220,6 +220,7 @@ mod supervisor_shared;
 pub mod supervisor_sign_in;
 #[cfg(unix)]
 mod supervisor_start;
+mod supervisor_start_over;
 pub mod supervisor_surgical_map;
 #[cfg(unix)]
 mod supervisor_team;

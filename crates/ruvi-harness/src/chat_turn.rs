@@ -5,7 +5,9 @@ use std::cell::RefCell;
 use std::path::PathBuf;
 
 use crate::daemon::DaemonClient;
+use ruvi_harnessd::client::ClientError;
 use ruvi_harnessd::peer::TURN_STARTED;
+use ruvi_harnessd::supervisor::CONVERSATION_LOST;
 use ruvi_plugin_sdk::protocol::ChatBlockKind;
 use ruvi_plugin_sdk::tokio::host::Host;
 use serde_json::{Value, json};
@@ -45,6 +47,8 @@ pub enum Held {
     SignedOut(Reached),
     /// The plan of its AI ran out.
     PlanIsOut(Reached),
+    /// The AI no longer has the conversation. The message never reached it.
+    Lost,
 }
 
 /// How far a held turn came.
@@ -223,9 +227,16 @@ fn run_turn(target: &Target, params: &Value, showing: Showing) -> (TurnEnd, Opti
     } else {
         Reached::Start
     };
-    if answer.as_ref().is_err_and(signed_out) {
+    let held = match &answer {
+        Err(err) if signed_out(err) => Some(Held::SignedOut(reached)),
+        Err(ClientError::DaemonError { code, .. }) if *code == CONVERSATION_LOST => {
+            Some(Held::Lost)
+        }
+        _ => None,
+    };
+    if held.is_some() {
         showing.feed().confirm();
-        return (TurnEnd::Failed, Some(Held::SignedOut(reached)), alone);
+        return (TurnEnd::Failed, held, alone);
     }
     let held = plan_is_out(&answer).then_some(Held::PlanIsOut(reached));
     // The card about the plan says how the turn ended.

@@ -1,7 +1,7 @@
 //! Tests for reading a chat's log while it changes.
 
 use super::*;
-use crate::chats::{Chat, Talk, WorksFor, now};
+use crate::chats::{Chat, Talk, WhyUnread, WorksFor, now};
 
 const PAGES_OF: u64 = 60;
 
@@ -32,6 +32,7 @@ fn chat() -> (tempfile::TempDir, Chats, ChatKey) {
         reviewed_test: false,
         model: None,
         unread: false,
+        why_unread: WhyUnread::default(),
         memory: 0,
         works_for: WorksFor::default(),
         plan_task: None,

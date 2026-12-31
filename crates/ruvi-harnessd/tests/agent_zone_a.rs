@@ -39,6 +39,8 @@ mod home;
 #[cfg(target_os = "linux")]
 #[path = "agent_zone_a/leave.rs"]
 mod leave;
+#[path = "agent_zone_a/lost.rs"]
+mod lost;
 #[path = "agent_zone_a/models.rs"]
 mod models;
 #[path = "agent_zone_a/opened.rs"]
@@ -181,6 +183,7 @@ fn main() {
     saved_chats::a_stopped_agent_goes_on_with_its_memory(&fx);
     saved_chats::a_worktree_that_is_gone_is_made_again(&fx);
     saved_chats::a_running_agents_chat_stays(&fx);
+    lost::a_lost_conversation_goes_on_after_a_yes();
     models::a_driver_is_asked_for_its_models(&fx);
     models::an_agent_runs_the_model_chosen_for_it(&fx);
     models::another_agent_takes_over(&fx);
@@ -213,7 +216,7 @@ fn main() {
         leave::a_restart_now_cuts_what_hangs();
         leave::a_team_goes_on_by_itself_only_after_a_retire();
     }
-    println!("agent_zone_a: all 58 checks passed");
+    println!("agent_zone_a: all 59 checks passed");
 }
 
 struct Fixture {
