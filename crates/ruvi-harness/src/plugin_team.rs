@@ -253,6 +253,9 @@ impl Plugin {
         if let Some(access) = self.waits.find_access(&id) {
             return self.answer_access(access, map);
         }
+        if let Some(one) = self.waits.reviews().find(&id) {
+            return self.open_review(one.id, map);
+        }
         let Some(waits) = self.waits.find(&id) else {
             return self.tell_user(Level::Info, NOT_WAITING);
         };
@@ -306,6 +309,29 @@ impl Plugin {
         tokio::spawn(async move {
             open_asking(host, in_chats, target, start, &access.request).await;
         });
+    }
+
+    /// Opens the chat of the agent `id`, which opens the review of its work,
+    /// or shows the `map`.
+    fn open_review(&self, id: String, map: bool) {
+        if map {
+            return self.open_map();
+        }
+        let Some((project_root, session)) = self.project() else {
+            return;
+        };
+        let target = Target {
+            id,
+            project_root,
+            socket: session.socket(),
+        };
+        let opened = open_chat(
+            self.host.clone(),
+            self.chats.clone(),
+            target,
+            self.chat_start(),
+        );
+        tokio::spawn(opened);
     }
 
     /// Takes a `chat/map`: shows the map, on the card of the chat's agent

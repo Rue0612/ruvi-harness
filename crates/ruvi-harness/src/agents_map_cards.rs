@@ -143,6 +143,11 @@ impl OnMap {
         })
     }
 
+    /// Whether no turn of it runs.
+    pub fn is_idle(&self) -> bool {
+        self.state == State::Idle
+    }
+
     /// Whether it waits for the user.
     pub fn waits(&self) -> bool {
         self.state == State::Waiting

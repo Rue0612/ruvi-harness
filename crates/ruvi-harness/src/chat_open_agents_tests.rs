@@ -147,6 +147,10 @@ async fn a_line_follows_its_agent_and_its_end_comes_after_the_answer() {
     let ended = line("done", "finished · 2 files", "open the review");
     assert_eq!(rig.next().await, appended(3, "task", &ended));
     assert_eq!(rig.next().await, pending(&[3]));
+    // So the pending list must not have it a second time.
+    let has_line = |chats: &Chats, root: &str, id| chats.has_line_of(root.as_ref(), id);
+    assert!(has_line(&rig.chats, "/p", "a-1"));
+    assert!(!has_line(&rig.chats, "/p", "a-2") && !has_line(&rig.chats, "/q", "a-1"));
 
     // Once only, until the user is done with the review.
     rig.chats.show_opened();
@@ -156,6 +160,7 @@ async fn a_line_follows_its_agent_and_its_end_comes_after_the_answer() {
     assert_eq!(rig.next().await, updated(1, &over));
     assert_eq!(rig.next().await, updated(3, &over));
     assert_eq!(rig.next().await, pending(&[]));
+    assert!(!has_line(&rig.chats, "/p", "a-1"));
 }
 
 #[tokio::test]

@@ -120,3 +120,19 @@ fn a_missing_daemon_says_so() {
         Err(ClientError::NotRunning(_))
     ));
 }
+
+/// Regression: a daemon killed during a turn was a "malformed response".
+#[test]
+fn a_daemon_that_ends_before_its_answer_says_so() {
+    let dir = tempfile::tempdir().unwrap();
+    let listener = UnixListener::bind(dir.path().join("d.sock")).unwrap();
+    let daemon = thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        let mut line = String::new();
+        BufReader::new(stream).read_line(&mut line).unwrap();
+    });
+    let client = DaemonClient::new(dir.path().join("d.sock"));
+    let err = client.call("agent/prompt", &json!({})).unwrap_err();
+    assert!(matches!(err, ClientError::Stopped), "{err}");
+    daemon.join().unwrap();
+}

@@ -1,10 +1,13 @@
 //! What the user does in the reviews of the open chats.
 
+use std::path::Path;
+
 use ruvi_plugin_sdk::protocol::methods;
 use ruvi_plugin_sdk::tokio::host::Host;
 use serde_json::{Value, json};
 
 use super::{Chat, Chats, REVIEW_OVER, tell};
+use crate::chat_feed::Feed;
 use crate::outcome::Agent;
 
 /// Goes to `review`, or says that it is over.
@@ -17,6 +20,13 @@ pub(super) async fn focus(host: &Host, review: u64) {
 }
 
 impl Chats {
+    /// The open chat with the agent in `worktree`.
+    pub fn with(&self, worktree: &Path) -> Option<Feed> {
+        let chats = self.lock();
+        let chat = chats.values().find(|chat| chat.worktree == worktree)?;
+        Some(chat.feed.clone())
+    }
+
     /// Takes a `ui/flow/action` of a review's walkthrough.
     pub fn flow_action(&self, host: &Host, params: &Value) {
         if let Some(reviews) = &self.reviews {

@@ -2,6 +2,7 @@
 //! `0117`).
 
 use std::collections::HashSet;
+use std::path::Path;
 
 use ruvi_plugin_sdk::tokio::host::Host;
 
@@ -69,6 +70,19 @@ impl Chats {
                 |id: &str| known.has_review(id) && !open.contains(&(root.clone(), id.to_owned()));
             chat.feed.show_agents(!chat.outbox.is_running(), waits);
         }
+    }
+
+    /// Whether the open chat of the project at `root` lists the work of the
+    /// agent `id`, which waits for a review.
+    pub fn has_line_of(&self, root: &Path, id: &str) -> bool {
+        let chats = self.lock();
+        let is_its = |chat: &&Chat| {
+            let project = &chat.target.project_root;
+            chat.target.is_project()
+                && (project == root || project.canonicalize().is_ok_and(|its| its == root))
+        };
+        let mut projects = chats.values().filter(is_its);
+        projects.any(|chat| chat.feed.waits_for(id))
     }
 
     /// The agent whose line the block `at` of the chat in `tab` is.

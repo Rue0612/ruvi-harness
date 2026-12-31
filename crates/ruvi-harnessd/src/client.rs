@@ -34,6 +34,9 @@ pub enum ClientError {
         /// Human-readable daemon error message.
         message: String,
     },
+    /// The daemon ended, or was ended, with this call open.
+    #[error("ruvi-harnessd stopped before it answered")]
+    Stopped,
     /// Socket response was truncated or violated JSON-RPC framing.
     #[error("malformed response from ruvi-harnessd")]
     MalformedResponse,
@@ -119,11 +122,14 @@ impl DaemonClient {
         let mut writer = stream.try_clone()?;
         let mut reader = BufReader::new(stream);
         loop {
-            let line = match read_bounded_line(&mut reader, MAX_DAEMON_LINE_BYTES)? {
-                BoundedLine::Line(line) => line,
-                BoundedLine::Eof | BoundedLine::TooLong => {
-                    return Err(ClientError::MalformedResponse);
+            let line = match read_bounded_line(&mut reader, MAX_DAEMON_LINE_BYTES) {
+                Ok(BoundedLine::Line(line)) => line,
+                Ok(BoundedLine::Eof) => return Err(ClientError::Stopped),
+                Ok(BoundedLine::TooLong) => return Err(ClientError::MalformedResponse),
+                Err(err) if err.kind() == io::ErrorKind::ConnectionReset => {
+                    return Err(ClientError::Stopped);
                 }
+                Err(err) => return Err(err.into()),
             };
             let msg: Value = serde_json::from_str(line.trim())?;
             match msg.get("method").and_then(Value::as_str) {

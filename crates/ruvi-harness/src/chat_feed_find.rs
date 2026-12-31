@@ -17,6 +17,15 @@ impl Feed {
         })
     }
 
+    /// Whether a line about `agent`, which this chat opened, waits for the
+    /// user.
+    #[must_use]
+    pub fn waits_for(&self, agent: &str) -> bool {
+        let state = self.lock();
+        let mut waiting = state.waiting.iter();
+        waiting.any(|id| matches!(state.opens.get(id), Some(Opens::Agent(its)) if its == agent))
+    }
+
     /// The line of the last review, when the chat never showed how it ended.
     #[must_use]
     pub fn unfinished_review(&self) -> Option<u64> {

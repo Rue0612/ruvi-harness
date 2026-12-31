@@ -2,7 +2,7 @@
 
 A conversation with one agent, in its own tab, named `Chat <agent>`. The harness sends typed blocks of plain text and Ruvi draws them ([Ruvi 0032](https://github.com/Rue0612/ruvi/blob/main/docs/decisions/0032-harness-chat-blocks-modes-pending.md), [0020](../decisions/0020-chat-blocks-and-pending.md)).
 
-Pictures: Ruvi at `1175f11`, default theme, 100×28 cells, with a scripted test agent. The pictures of the cancelled turn and of the plan that ran out are older.
+Pictures: Ruvi at `1175f11`, default theme, 100×28 cells, with a scripted test agent. The pictures of the cancelled turn and of the plan that ran out are older. The one of the saved chats is of Ruvi at `069273d`.
 
 ## What it is for
 
@@ -31,7 +31,7 @@ A **panel** has a bar on its left and an empty row above and below. A **plain** 
 | Agent's text | `●`, plain | Streams in as it is written | nothing |
 | Tool | `∵` | The tool and what it works on, paths from the agent's folder | Opens that file, only if it is inside the agent's folder |
 | End of turn | `■`, muted | `<agent> · turn ended`, what it spent, and why it stopped when that was not normal | nothing |
-| Review | panel, title in bold | `Review N · k files`, what to watch, and whether the agent is explaining or what that cost | Opens the review |
+| Review | panel, title in bold | `Review N · k files`, or `Review N · nothing left to apply` when your files changed in the same lines, what to watch, and whether the agent is explaining or what that cost | Opens the review |
 | Review ended | panel | What you kept, one line per file, and what happens to your reasons | On reasons not sent yet, says that they go with your next message |
 | Question, permission | panel, warning color | What is asked, with its answers below | see [Answering](#4-answering) |
 | Notice | muted | A note of the harness, such as `error: …` or `status: …` | On a failed turn, takes it off the pending list |
@@ -119,9 +119,9 @@ A question, a permission, an open review, unsent reasons, notes and a failed tur
 
 ### 7. Saved chats
 
-`:Harness chat`, or `<leader>hc`, lists the project's chats in a window titled `Chats`, the last used first: the agent, `running` or how long ago, and the first message. `<CR>` goes on with one, also when its agent ended. `d` deletes it, after a question that starts on `Cancel` and that no single letter can confirm ([0024](../decisions/0024-saved-chats.md)).
+`:Harness chat`, or `<leader>hc`, lists the project's chats in a window titled `Chats`, the last used first: the agent, `running` or how long ago, `to review` when its work waits for you ([0125](../decisions/0125-reviews-wait-after-ruvi-closes.md)), and the first message. `<CR>` goes on with one, also when its agent ended. `d` deletes it, after a question that starts on `Cancel` and that no single letter can confirm ([0024](../decisions/0024-saved-chats.md)).
 
-![The saved chats](https://raw.githubusercontent.com/Rue0612/ruvi-media/4c6092dc2ea5ec1a51532b71aac4ce3f436de5bb/ruvi-harness/screens-chat/08-saved.png)
+![The saved chats, two of them with work to review](https://raw.githubusercontent.com/Rue0612/ruvi-media/90751af3af65b4a1f368b2cbfe7ef492a10b5c67/ruvi-harness/reviews-wait/chats-list.png)
 
 ### 8. The project's chat
 

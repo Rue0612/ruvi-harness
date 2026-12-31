@@ -18,7 +18,7 @@
 //! agent again if it ended (harness decision `0024`).
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use crate::daemon::{Daemon, DaemonClient};
@@ -175,11 +175,9 @@ impl Chats {
             .collect()
     }
 
-    /// The open chat with the agent in `worktree`.
-    pub fn with(&self, worktree: &Path) -> Option<Feed> {
-        let chats = self.lock();
-        let chat = chats.values().find(|chat| chat.worktree == worktree)?;
-        Some(chat.feed.clone())
+    /// The agents with an open review in this Ruvi.
+    pub fn in_review(&self) -> Vec<Agent> {
+        self.outcomes.in_review()
     }
 
     /// `ui/input/submit`: a new turn, after those the chat still waits for.
