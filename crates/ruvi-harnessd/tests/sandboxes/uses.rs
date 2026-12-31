@@ -12,7 +12,7 @@ use ruvi_harness_sandbox::{ExecutionMode, RunStop, Sandboxes};
 use ruvi_harnessd::agent_shell_cargo::TurnMode;
 use ruvi_harnessd::agent_shell_cargo_zone::ZoneCCargo;
 use ruvi_harnessd::agent_shell_git::ZoneCGit;
-use ruvi_harnessd::agent_zone_c::{CommandConsole, CommandLeases, ZoneCCommand};
+use ruvi_harnessd::agent_zone_c::{Caller, CommandConsole, CommandLeases, ZoneCCommand};
 use ruvi_harnessd::allowed::requests::{AccessRequests, Who};
 use ruvi_harnessd::allowed::store::AllowedCommands;
 use ruvi_harnessd::allowed::tool::{AllowedCommandTool, AllowedIn, ZoneCAllowed};
@@ -21,6 +21,8 @@ use ruvi_harnessd::config_backends::BackendConfig;
 use ruvi_harnessd::config_tools::{InstalledTool, ToolRight};
 use ruvi_harnessd::git_reader::{GitReader, GitReaderSpec, ObjectId};
 use ruvi_harnessd::join::{ConfinedMergeFile, IndexerSymbolParser, LineMerger, SymbolParser};
+use ruvi_harnessd::line::Waiter;
+use ruvi_harnessd::quotas::LeaseKind;
 use ruvi_harnessd::shared::SharedDir;
 use ruvi_harnessd::sign_in::SignIn;
 use ruvi_harnessd::sign_in_start::SigningIn;
@@ -160,6 +162,7 @@ fn console(place: &Place, name: &str) -> ZoneCCommand {
         seq: AtomicU64::new(0),
         stop: RunStop::default(),
         secret_index: None,
+        caller: Caller::Review,
     }
 }
 
@@ -299,7 +302,16 @@ fn install_driver(place: &Place) -> PathBuf {
 struct NoLimit;
 
 impl CommandLeases for NoLimit {
-    fn acquire(&self, _task_id: &str) -> Result<u64, String> {
+    fn wait(
+        &self,
+        kind: LeaseKind,
+        (task_id, _): (&str, bool),
+        _who: &dyn Waiter,
+    ) -> Result<u64, String> {
+        self.acquire(kind, task_id)
+    }
+
+    fn acquire(&self, _kind: LeaseKind, _task_id: &str) -> Result<u64, String> {
         Ok(1)
     }
 

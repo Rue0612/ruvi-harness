@@ -130,8 +130,10 @@ impl Fixture {
             model: None,
             unread: false,
             memory: 0,
+            opened: None,
             works_for: WorksFor::default(),
             talk: Talk::default(),
+            plan_task: None,
         };
         chats.store(&hold.expect("hold"), &chat).expect("chat");
     }

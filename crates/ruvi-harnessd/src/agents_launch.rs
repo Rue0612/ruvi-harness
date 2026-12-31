@@ -44,6 +44,7 @@ use crate::shim;
 use crate::sign_in::{Renewal, SignIn, SignInError};
 use crate::spend::AgentSpend;
 use crate::supervisor_models::RunningModel;
+use crate::turn_waits::TurnWaits;
 use crate::worktrees::closed::delete;
 use crate::worktrees::{AgentGit, AgentWorktree, WorktreeError, WorktreeStore};
 
@@ -90,6 +91,8 @@ pub struct LaunchInputs<'a> {
     pub mcp_servers: Vec<McpServerSpec>,
     /// The current turn's execution mode, shared with those tools.
     pub turn_mode: Arc<TurnMode>,
+    /// The agent's commands that wait for their turn.
+    pub waits: Arc<TurnWaits>,
     /// Where those tools ask the user of the current turn.
     pub asks: Arc<TurnAsks>,
     /// Ends the commands those tools run.
@@ -180,17 +183,20 @@ pub(crate) fn start_backend(
     config: &BackendConfig,
     sandbox: Sandbox,
     log: &Path,
+    waits: &Arc<TurnWaits>,
 ) -> Box<dyn AgentBackend + Send> {
     let turn = Duration::from_secs(config.turn_timeout_secs);
     match config.kind {
         BackendKind::Driver => Box::new(
             DriverBackend::new(backend_id, sandbox)
                 .with_turn_timeout(turn)
+                .with_turn_waits(Arc::clone(waits))
                 .with_stderr_log(log.to_path_buf()),
         ),
         BackendKind::Acp => Box::new(
             AcpBackend::new(backend_id, sandbox)
                 .with_turn_timeout(turn)
+                .with_turn_waits(Arc::clone(waits))
                 .with_stderr_log(log.to_path_buf()),
         ),
     }
@@ -252,7 +258,7 @@ pub fn launch(input: &LaunchInputs<'_>) -> Result<(AgentSlot, BackendCapabilitie
     let (sandbox, guard) = sandboxes.zone_a(&spec, program.as_os_str(), &args)?;
 
     let log = agent_dir.join(AGENT_LOG);
-    let mut backend = start_backend(backend_id, config, sandbox, &log);
+    let mut backend = start_backend(backend_id, config, sandbox, &log, &input.waits);
     let caps = backend.initialize()?;
     let session = backend.open_session(&SessionOpenRequest {
         task_id: worktree.id.clone(),
@@ -289,8 +295,10 @@ pub fn launch(input: &LaunchInputs<'_>) -> Result<(AgentSlot, BackendCapabilitie
         activity: Activity::new(
             Arc::clone(&input.changes),
             input.resume.and_then(|chat| chat.title.clone()),
+            Arc::clone(&input.waits),
         ),
         chat: input.claim.chat.key().clone(),
+        plan_task: Mutex::new(input.resume.and_then(|chat| chat.plan_task.clone())),
         model: Mutex::new(RunningModel::new(input.model.clone())),
         secrets,
         stopped: AtomicBool::new(false),

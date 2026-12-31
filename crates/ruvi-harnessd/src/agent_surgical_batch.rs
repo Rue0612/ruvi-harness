@@ -10,6 +10,7 @@
 use ruvi_harness_sandbox::DEFAULT_CONSOLE_TIMEOUT;
 
 use crate::agent_zone_c::{CommandSetup, RawRun, ZoneCCommand};
+use crate::quotas::LeaseKind;
 
 /// Shell program that runs the batched reader inside Zone C.
 const BATCH_READ_PROGRAM: &str = "sh";
@@ -91,6 +92,7 @@ pub(crate) fn read_batch_in_zone(
         fixed: &[],
         env: &[],
         timeout: DEFAULT_CONSOLE_TIMEOUT,
+        place: LeaseKind::Small,
     };
     read_batch_with(paths, limit, MAX_BATCH_PATHS, BATCH_OUTPUT_BUDGET, |args| {
         zone.run_bytes(&setup, args)

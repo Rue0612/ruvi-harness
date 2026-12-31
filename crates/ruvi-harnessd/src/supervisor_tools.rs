@@ -22,15 +22,18 @@ use crate::agent_surgical_edit::{SurgicalEdits, ZoneCWriter};
 use crate::agent_surgical_map::SurgicalMap;
 use crate::agent_turn_asks::TurnAsks;
 use crate::agent_verify::{HASH_PROGRAM, Verifier, VerifyTools, ZoneCProgram};
-use crate::agent_zone_c::{CommandConsole, CommandLeases, ZoneCCommand};
+use crate::agent_zone_c::{Caller, CommandConsole, CommandLeases, ZoneCCommand};
 use crate::allowed::requests::Who;
 use crate::cartography::{IndexerSandbox, find_indexer};
 use crate::config_tools::{InstalledTool, resolve_all};
 use crate::git::Git;
+use crate::line::Waiter;
+use crate::quotas::LeaseKind;
 use crate::supervisor::{AGENT_ERROR, RpcError, Supervisor, err_code};
 use crate::supervisor_accepted::Delivery;
 use crate::supervisor_surgical_map::WorktreeMap;
 use crate::tool_plugins::{ToolPlugins, ZoneCTools};
+use crate::turn_waits::TurnWaits;
 use crate::worktrees::{AgentGit, AgentWorktree};
 
 /// Directory under an agent's own directory holding its console commands'
@@ -68,8 +71,14 @@ pub(crate) struct ConsolePlace<'a> {
 }
 
 impl CommandLeases for Supervisor {
-    fn acquire(&self, task_id: &str) -> Result<u64, String> {
-        self.acquire_command_lease(task_id).map_err(|(_, msg)| msg)
+    fn wait(&self, kind: LeaseKind, task: (&str, bool), who: &dyn Waiter) -> Result<u64, String> {
+        let place = self.quotas.wait_for_command(kind, task, who);
+        place.map_err(|err| err.to_string())
+    }
+
+    fn acquire(&self, kind: LeaseKind, task_id: &str) -> Result<u64, String> {
+        let place = self.quotas.acquire_command(kind, task_id);
+        place.map_err(|err| err.to_string())
     }
 
     fn release(&self, lease_id: u64) {
@@ -98,7 +107,7 @@ impl Supervisor {
         &self,
         place: ConsolePlace<'_>,
         turn_mode: &Arc<TurnMode>,
-        asks: &Arc<TurnAsks>,
+        (asks, waits): (&Arc<TurnAsks>, &Arc<TurnWaits>),
     ) -> (AgentCapsuleTools, AcceptedCode, Option<Arc<AgentNotes>>) {
         let ConsolePlace {
             repo_root,
@@ -126,6 +135,7 @@ impl Supervisor {
             seq: AtomicU64::new(0),
             stop: commands,
             secret_index: Some(secret_index),
+            caller: Caller::Agent(Arc::clone(turn_mode), Arc::clone(waits)),
         });
         let cargo = ZoneCCargo {
             zone: Arc::clone(&zone),

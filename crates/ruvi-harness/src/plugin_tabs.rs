@@ -276,7 +276,14 @@ impl Plugin {
         let Some((root, session)) = self.project().filter(|_| self.needs_ui("chat")) else {
             return;
         };
+        let open = self.chats.in_review().into_iter();
+        let open = open.filter(|(project, _)| *project == root).map(|on| on.1);
+        let reviews = self.waits.reviews().clone();
         let source = Source {
+            to_review: open
+                .chain(reviews.list().into_iter().map(|w| w.id))
+                .collect(),
+            reviews,
             root,
             socket: session.socket(),
             delete_key: session.config.keys.delete_chat.clone(),
@@ -322,7 +329,7 @@ impl Plugin {
 
 /// Goes to the chat with `target`, or opens it in a tab. An agent that ended
 /// starts again only with a message of the user.
-pub(super) async fn open_chat(host: Host, chats: Chats, target: Target, mut start: chat::Start) {
+pub(crate) async fn open_chat(host: Host, chats: Chats, target: Target, mut start: chat::Start) {
     // The agent of the project's chat only runs while it answers.
     let running = if target.is_project() {
         Ok(None)

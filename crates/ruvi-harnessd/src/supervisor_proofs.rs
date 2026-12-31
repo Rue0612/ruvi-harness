@@ -22,7 +22,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::agent_shell_cargo_zone::ZoneCCargo;
-use crate::agent_zone_c::{CommandConsole, ConsoleRun, ZoneCCommand};
+use crate::agent_zone_c::{Caller, CommandConsole, ConsoleRun, ZoneCCommand};
 use crate::agents::AGENTS_DIR;
 use crate::git_reader::{BlobRead, GitReader, ObjectId, TreeListing};
 use crate::proofs::run::{CrateInfo, ProofConsole, ProofReport, Side, package_name, run_proofs};
@@ -341,6 +341,7 @@ impl Supervisor {
                 seq: AtomicU64::new(0),
                 stop: stop.clone(),
                 secret_index: None,
+                caller: Caller::Review,
             }),
             target_dir: dir.join(target),
             home,

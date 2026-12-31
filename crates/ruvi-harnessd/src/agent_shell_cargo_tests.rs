@@ -57,6 +57,7 @@ fn ok_run(stdout: &str, stderr: &str) -> ConsoleRun {
         stdout: stdout.to_owned(),
         stderr: stderr.to_owned(),
         timed_out: false,
+        ..ConsoleRun::default()
     }
 }
 
@@ -143,6 +144,7 @@ fn test_output_is_compacted_and_timeouts_are_named() {
         stdout: libtest.to_owned(),
         stderr: String::new(),
         timed_out: true,
+        ..ConsoleRun::default()
     });
     fx.mode.set(ExecutionMode::Build);
     let answer = fx.tool.execute(&json!({ "args": ["test"] })).unwrap();

@@ -2,6 +2,7 @@
 
 use super::locate::is_running;
 use super::*;
+use std::path::Path;
 
 /// Only a running agent of this project, in this worktree, can chat.
 #[test]

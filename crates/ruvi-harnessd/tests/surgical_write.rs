@@ -13,7 +13,9 @@ use std::sync::atomic::AtomicU64;
 use ruvi_harness_sandbox::{DEFAULT_CONSOLE_TIMEOUT, RunStop, Sandboxes};
 use ruvi_harnessd::agent_file_create::FileCreator;
 use ruvi_harnessd::agent_surgical_edit::{FileWriter, ZoneCWriter};
-use ruvi_harnessd::agent_zone_c::{CommandLeases, CommandSetup, ZoneCCommand};
+use ruvi_harnessd::agent_zone_c::{Caller, CommandLeases, CommandSetup, ZoneCCommand};
+use ruvi_harnessd::line::Waiter;
+use ruvi_harnessd::quotas::LeaseKind;
 use ruvi_harnessd::worktrees::AgentGit;
 
 mod service;
@@ -23,7 +25,16 @@ mod service;
 struct NoQuota;
 
 impl CommandLeases for NoQuota {
-    fn acquire(&self, _task_id: &str) -> Result<u64, String> {
+    fn wait(
+        &self,
+        kind: LeaseKind,
+        (task_id, _): (&str, bool),
+        _who: &dyn Waiter,
+    ) -> Result<u64, String> {
+        self.acquire(kind, task_id)
+    }
+
+    fn acquire(&self, _kind: LeaseKind, _task_id: &str) -> Result<u64, String> {
         Ok(1)
     }
     fn release(&self, _lease_id: u64) {}
@@ -52,6 +63,7 @@ fn writer_with_path(
             seq: AtomicU64::new(0),
             stop: RunStop::default(),
             secret_index: None,
+            caller: Caller::Review,
         }),
     }
 }
@@ -78,6 +90,7 @@ fn an_edit_finishes_when_the_agent_is_stopped() {
         fixed: &[],
         env: &[],
         timeout: DEFAULT_CONSOLE_TIMEOUT,
+        place: LeaseKind::Small,
     };
     let refused = writer.zone.run(&setup, &[]).unwrap_err();
     assert_eq!(refused, "true could not start: the agent was stopped");
