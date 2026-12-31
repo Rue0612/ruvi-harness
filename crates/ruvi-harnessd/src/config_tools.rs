@@ -38,6 +38,9 @@ pub enum ToolRight {
     Terminal,
     /// Run what the agent built, with the rights of `cargo test`.
     RunProject,
+    /// Draw pictures with the look of the user's terminal, in a sandbox
+    /// without the project (decision `0120`).
+    Picture,
 }
 
 impl ToolRight {
@@ -47,6 +50,7 @@ impl ToolRight {
         match self {
             Self::Terminal => "terminal",
             Self::RunProject => "run-project",
+            Self::Picture => "picture",
         }
     }
 }

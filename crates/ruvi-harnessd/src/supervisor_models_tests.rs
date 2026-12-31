@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::backend::ModelDescriptor;
-use crate::chats::{Chat, Talk, WorksFor, now};
+use crate::chats::{Chat, Talk, WhyUnread, WorksFor, now};
 use crate::config::HarnessConfig;
 use crate::config_agents::AgentConfig;
 
@@ -52,6 +52,7 @@ impl Fixture {
             reviewed_test: false,
             model: None,
             unread: false,
+            why_unread: WhyUnread::default(),
             memory: 0,
             works_for: WorksFor::default(),
             plan_task: None,

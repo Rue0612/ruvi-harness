@@ -26,6 +26,7 @@ use crate::env_file::parse_env_file;
 use crate::env_overlay::EnvOverlay;
 use crate::plain_file::{LastLink, read_small_text_with};
 use crate::short_secret::refuse_short_secrets;
+use crate::zone_specs::WORKTREE_DOT_ENV;
 
 /// Prefix of every generated canary token.
 pub const CANARY_PREFIX: &str = "RUVI_CANARY_";
@@ -285,6 +286,25 @@ pub fn write_canary_env_file(
         let _ = fs::remove_file(&tmp_path);
         return Err(err);
     }
+    Ok(())
+}
+
+/// Registers in `registry` the secrets of `<dir>/.env`, if it exists.
+///
+/// # Errors
+///
+/// As [`write_canary_env_file`].
+pub fn watch_env(dir: &Path, registry: &mut CanaryRegistry, max_secrets: usize) -> io::Result<()> {
+    let original = match read_regular_env_file(&dir.join(WORKTREE_DOT_ENV)) {
+        Ok(original) => original,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(err) => return Err(err),
+    };
+    let entries = parse_env_file(&original)?;
+    refuse_short_secrets(&original, &entries)?;
+    let overlay = EnvOverlay::new(&entries);
+    overlay.check_limit(max_secrets)?;
+    overlay.register(registry);
     Ok(())
 }
 

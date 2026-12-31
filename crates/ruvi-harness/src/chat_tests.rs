@@ -493,3 +493,5 @@ mod permissions;
 mod queueing;
 #[path = "chat_sign_in_tests.rs"]
 mod signing_in;
+#[path = "chat_start_over_tests.rs"]
+mod starting_over;

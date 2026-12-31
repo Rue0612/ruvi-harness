@@ -192,6 +192,9 @@ pub struct Task {
     pub place: Option<u32>,
     #[serde(default)]
     pub agent: Option<String>,
+    /// Whether the user paused it alone, also while its turn ends.
+    #[serde(default)]
+    pub paused: bool,
     #[serde(default)]
     pub tokens: Option<u64>,
     /// How many times its test failed, with all its agents.
@@ -212,6 +215,10 @@ pub struct Task {
     /// The goals whose turn comes before its own.
     #[serde(default)]
     pub waits_for: Vec<OtherGoal>,
+    /// While it is stuck: names another text of it that waits for the user's
+    /// yes (decision `0139`).
+    #[serde(default)]
+    pub fix: Option<String>,
     /// Of its page, in a draft.
     #[serde(default)]
     pub hash: Option<String>,
@@ -224,7 +231,7 @@ pub struct Task {
 }
 
 /// A call that an agent makes only with the user's yes.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 pub struct Ask {
     pub tool: String,
     #[serde(default)]
@@ -232,6 +239,10 @@ pub struct Ask {
     /// All that the call has.
     #[serde(default)]
     pub input: String,
+    /// What the agent wrote right before it (decision `0131`). Empty when it
+    /// wrote nothing. It is only the agent's word.
+    #[serde(default)]
+    pub reason: String,
     /// The user's answer names it.
     #[serde(default)]
     pub hash: String,
@@ -276,6 +287,13 @@ impl Task {
     /// The agents that gave up on it.
     pub fn closed(&self) -> &[Closed] {
         self.closed.as_deref().unwrap_or_default()
+    }
+
+    /// Whether the user stopped its last agent, so that none gave up.
+    pub fn is_stopped(&self) -> bool {
+        self.closed()
+            .last()
+            .is_some_and(|last| last.why == "stopped")
     }
 
     /// The calls that wait for the user's yes.

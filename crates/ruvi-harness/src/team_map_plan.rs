@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use ruvi_harnessd::backend::permission::cut_chars;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::{Drawing, MIDDLE};
 use crate::agents_map_cards::{MUTED, OnMap, WARN, card_id, span};
@@ -22,16 +22,16 @@ use crate::team_places::{Slot, unnumbered};
 const NEW_WORK: &str = "NEW";
 /// Longest label of a card, and the most tasks that one says it comes after:
 /// Ruvi refuses more (`:help plugin-api`).
-const MAX_LABEL: usize = 24;
+pub(super) const MAX_LABEL: usize = 24;
 const MAX_AFTER: usize = 16;
 
 /// A card that is a piece of work: it is on the board and the timeline too.
 pub(super) struct Work {
     /// Its place among the cards.
-    node: usize,
-    status: Status,
+    pub(super) node: usize,
+    pub(super) status: Status,
     /// The place of its task in the plan.
-    task: Option<usize>,
+    pub(super) task: Option<usize>,
 }
 
 /// What is on the map of a team besides its goals.
@@ -162,9 +162,13 @@ impl<'a> Drawing<'a, '_> {
         agents
     }
 
+    /// The id of the card of the task at `at`. A plan written by hand may lack
+    /// ids, and a place must not pass for the id of another task.
     fn task_id(&self, at: usize) -> String {
-        let id = self.scene.plan.rows()[at].task.id.clone();
-        card_id("k", Path::new(&id.unwrap_or_else(|| at.to_string())))
+        match &self.scene.plan.rows()[at].task.id {
+            Some(id) => card_id("k", Path::new(id)),
+            None => card_id("n", Path::new(&at.to_string())),
+        }
     }
 
     /// The places that the cards of `loose` prefer on the map of their team.
@@ -282,7 +286,7 @@ impl<'a> Drawing<'a, '_> {
         let plan = self.scene.plan;
         let is_done = |at: &usize| plan.rows()[*at].status == Status::Done;
         // Without room for all, those that are done are the first to go.
-        let room = super::MAX_CARDS.saturating_sub(self.map.nodes.len());
+        let room = self.room().saturating_sub(self.map.nodes.len());
         let mut left_out = tasks.len().saturating_sub(room);
         self.left_out += left_out;
         for at in (0..tasks.len()).rev() {
@@ -343,7 +347,9 @@ impl<'a> Drawing<'a, '_> {
                 cards.entry(task).or_default().push(id.to_owned());
             }
         }
+        self.map.keeps.free = self.free_to_take();
         for Work { node, status, task } in std::mem::take(&mut self.works) {
+            self.offer_keep(node, task);
             let node = &mut self.map.nodes[node];
             node["group"] = json!(status.column());
             node["card"]["stage"] = json!(status.stage());
@@ -368,6 +374,15 @@ impl<'a> Drawing<'a, '_> {
             if let Some(number) = &plan.rows()[task].task.number {
                 let label = format!("{kind} {number}");
                 node["card"]["label"] = json!(cut_chars(label.trim_start(), MAX_LABEL));
+            }
+            if let Some(adr) = &plan.rows()[task].task.adr
+                && let Some(who) = node
+                    .pointer_mut("/card/lines/0")
+                    .and_then(Value::as_array_mut)
+            {
+                let mut adr = span(&format!("ADR {adr}"), MUTED);
+                adr["right"] = json!(true);
+                who.push(adr);
             }
             let id = node["id"].as_str().unwrap_or_default().to_owned();
             self.map.tasks.insert(id, plan.text(task));

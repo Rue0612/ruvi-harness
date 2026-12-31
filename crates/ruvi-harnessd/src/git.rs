@@ -333,12 +333,6 @@ fn limits() -> git_run::Limits {
 }
 
 #[cfg(test)]
-use tests::limits;
-#[cfg(test)]
-#[path = "git_tests.rs"]
-pub(crate) mod tests;
-
-#[cfg(test)]
 pub(crate) mod trace {
     use std::cell::RefCell;
 
@@ -370,3 +364,9 @@ pub(crate) mod trace {
         (result, calls)
     }
 }
+
+#[cfg(test)]
+use tests::limits;
+#[cfg(test)]
+#[path = "git_tests.rs"]
+pub(crate) mod tests;

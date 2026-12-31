@@ -16,11 +16,12 @@ use crate::daemon::{Daemon, DaemonClient};
 use crate::home_facts::{Place, told};
 use crate::other_ruvis_join::join;
 use crate::plan_view::PlanView;
-use crate::roadmap_cards::Plan;
+use crate::roadmap_cards::{Decisions, Plan};
 use crate::roadmap_import;
 use crate::team_asks::ASKS_ACCESS;
 use crate::team_map::Born;
 use crate::team_places::Places;
+use crate::waits_on_map::waits_on;
 
 /// Why there is no map with a daemon that doesn't say what agents do.
 pub const OLD_DAEMON: &str =
@@ -71,6 +72,7 @@ impl Source {
             &self.keys,
             &mut places,
         );
+        waits_on(&mut map, own.as_deref(), &running.teams, &self.keys);
         if let Some(problem) = &known.problem {
             map.summary
                 .push(span(&format!("{SEPARATOR}{problem}"), WARN));
@@ -124,14 +126,23 @@ impl Source {
             return;
         }
         let socket = self.place.socket.clone();
-        let read = roadmap_import::Source { root, socket }.read().await;
+        let source = roadmap_import::Source { root, socket };
+        let read = source.read().await;
+        // Without a plan there is no timeline to show them on.
+        let has_tasks = read.as_ref().is_ok_and(|rows| !rows.is_empty());
+        let decided = if has_tasks {
+            source.decisions().await
+        } else {
+            Ok(Decisions::default())
+        };
         let mut known = self.known();
         match read {
             Ok(rows) => {
+                let problem = decided.as_ref().err();
                 *known = KnownPlan {
-                    plan: Plan::new(rows),
+                    problem: problem.map(|why| format!("cannot list the decisions: {why}")),
+                    plan: Plan::new(rows).with(decided.unwrap_or_default()),
                     changes: Some(changes),
-                    problem: None,
                 }
             }
             // The plan of before stays, and the next news reads it again.

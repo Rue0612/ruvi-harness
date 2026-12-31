@@ -23,7 +23,7 @@ fn it_gets_what_was_said_and_nothing_that_was_read() {
         block("user", "who works on it?"),
     ];
     let state = ["- agent one-1 (one) works".to_owned()];
-    let told = tell(&state, &blocks, "who works on it?");
+    let told = tell(&state, &blocks, "who works on it?", false);
     assert!(told.contains(&state[0]));
     let messages = told.split_once(MESSAGES).unwrap().1;
     assert_eq!(
@@ -57,6 +57,8 @@ fn the_newest_messages_come_first_when_not_all_fit() {
 
 #[test]
 fn a_first_message_hears_of_no_older_ones() {
-    let told = tell(&[], &[block("user", "hello")], "hello");
+    let told = tell(&[], &[block("user", "hello")], "hello", false);
     assert!(told.contains(WHO) && !told.contains(MESSAGES));
+    assert!(!told.contains("propose_team"), "there are no teams");
+    assert!(tell(&[], &[], "hello", true).contains("`propose_team`"));
 }

@@ -10,7 +10,7 @@ A flow has up to 64 nodes, 128 edges, 12 filters and 8 tags. Texts: 512 characte
 
 1. **Trees:** from the agent's last review, or from `merge-base` the first time, to its new checkpoint.
    The daemon keeps in the chat how far you finished or cancelled its reviews, so this also holds after you close Ruvi. A review still open then opens again with its chat, on the same line, unless a turn of the agent runs: that turn ends in the review.
-2. **Proposed files:** as they are if your text is still the one the agent started from, by SHA-256. A file you also changed is joined with yours first ([Collective, §8](./collective-design.md)). The review names each function both sides changed, and marks it as a risk on the map. A file that can't be joined is listed for `git merge` with the reason. When you accept another review, this one is joined again and updated in place.
+2. **Proposed files:** as they are if your text is still the one the agent started from, by SHA-256. A file you also changed is joined with yours first ([Collective, §8](./collective-design.md)). The review names each function both sides changed, and marks it as a risk on the map. A file that can't be joined is listed with the reason, to copy by hand from the worktree. When you accept another review, this one is joined again and updated in place. If that fails, or leaves no file to propose, the map and the chat say that the review is stale, its proofs wait, and `r` joins it again.
 3. **Edits:** the whole new text. Ruvi finds the changes itself.
 4. **Never proposed,** only listed with the reason: binary or too large files, symlinks and submodules, and a deleted file that you changed ([decision 0076](./decisions/0076-a-review-holds-deleted-files.md)).
 5. The daemon prepares it. The plugin checks step 2, asks the daemon to join (`review/join`), calls `review/propose`, then opens the map.
@@ -83,6 +83,8 @@ Inside a group, a symbol comes before the ones that use it. The index doesn't kn
 ## 4. Pointing at a change
 
 A review target has the first and last line of the symbol (Ruvi decision 0028), and Ruvi finds the changes itself. A node about a whole file has only the file. A Ruvi older than decision 0061 ignores the lines.
+
+The id of a node has the path and the name of its symbol. When Ruvi would not take that (80 characters, no control characters), it has a hash of each instead, so ids stay unique and the same.
 
 **Rejected:** computing Ruvi's diff here. It breaks silently when Ruvi changes its own.
 

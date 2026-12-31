@@ -92,12 +92,7 @@ impl Supervisor {
         // From here on, a cancel is for this turn.
         let _starting = slot.cancel.turn_starts();
         // A prompt queued behind the last turn must not start the agent again.
-        if slot.is_stopped() {
-            return Err(stopped_agent(&req.id));
-        }
-        if slot.proxy_killed() {
-            return Err(killed_agent(&req.id));
-        }
+        refuse_ended(slot)?;
         if !self.life.takes_turns() {
             return Err(restarting());
         }
@@ -139,7 +134,9 @@ impl Supervisor {
         let message = self.with_notes(slot, req.prompt);
         let turn = slot.next_turn();
         slot.stats.set_turn(turn);
-        let relay = TurnRelay::new(ctx, turn, peer, req.confirm);
+        let mut relay = TurnRelay::new(ctx, turn, peer, req.confirm);
+        let woke = req.message.as_ref().and_then(|msg| msg.woke.as_deref());
+        relay.woke(woke);
         let relay = Mutex::new(relay);
         let metered = Metered::new(&relay, |amount| {
             // A tripped global cap is reported once the turn ends.
@@ -147,7 +144,7 @@ impl Supervisor {
         });
         let mut recorded = Recorded::new(metered, &slot.info.id, turn);
         let prompt = PromptRequest {
-            session_id: slot.info.session_id.clone(),
+            session_id: slot.session(),
             prompt: news.chain([message]).collect::<Vec<_>>().join("\n"),
             mode,
             images,
@@ -182,7 +179,7 @@ impl Supervisor {
             }
         })?;
         let quota_problem = self.turn_quota_problem(agent_problem);
-        let plan_is_out = self.note_plan(slot, &report, &paid);
+        let plan_is_out = self.note_plan(&slot.info.backend, &report, &paid);
         Ok(TurnOutcome {
             images: agent_images::made(&before, self.images_of(slot)),
             report,
@@ -255,6 +252,7 @@ impl Supervisor {
             "access": self.list_access(),
             "opened": self.project_chats.agents.list(&self.agents),
             "planChanges": self.plan_changes.load(Ordering::Relaxed),
+            "woken": self.list_woken(),
             "seen": seen,
         })
     }
@@ -278,6 +276,17 @@ impl Supervisor {
 /// Whether the turn ran to its own end, so it should have reported its spend.
 fn ended_normally(report: &TurnReport) -> bool {
     report.quota_exhausted.is_none() && report.stop_reason.as_deref() != Some(STOP_CANCELLED)
+}
+
+/// Refuses an agent that can take no more turns.
+pub(crate) fn refuse_ended(slot: &AgentSlot) -> Result<(), RpcError> {
+    if slot.is_stopped() {
+        return Err(stopped_agent(&slot.info.id));
+    }
+    if slot.proxy_killed() {
+        return Err(killed_agent(&slot.info.id));
+    }
+    Ok(())
 }
 
 fn killed_agent(id: &str) -> RpcError {

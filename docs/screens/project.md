@@ -6,7 +6,7 @@ Pictures: Ruvi at `e7c1936a`, 100×28 cells, with a scripted test agent and an i
 
 ## What it is for
 
-To see at a glance who works on what, what needs you, what can start now and what waits for what, and to get to it. It opens with `:Harness project`, `<leader>hm`, `m` in the start screen's menu or `m` in a chat.
+To see at a glance who works on what, what needs you, what can start now and what waits for what, and to get to it. It opens with `:Harness project`, `<leader>hm`, `m` in the start screen's menu or `m` in a chat, which goes to the card of its agent ([0133](../decisions/0133-any-chat-goes-to-its-card.md)).
 
 ## Layout
 
@@ -42,9 +42,13 @@ A column for each status: `Waits`, `Can start`, `Working`, `Needs you` and `Done
 
 ### 4. The timeline
 
-`Now` has what someone works on and what needs you. `After` has the rest, each task after the ones it needs.
+`Now` has what someone works on and what needs you. `After` has the rest, each task after the ones it needs. When tasks have a version (`stage`), each version is a folder with how much of it is done, and only one is open. `Other` has the rest, and `Decisions` lists those in `docs/decisions`: `<CR>` opens one ([0134](../decisions/0134-a-folder-for-each-version.md)).
 
-![The timeline](https://raw.githubusercontent.com/Rue0612/ruvi-media/e0ee052a6d7fd40a95f2137c10ddc5eed39da858/ruvi-harness/project-tab-3/timeline.png)
+![The timeline, with the second version open](https://raw.githubusercontent.com/Rue0612/ruvi-media/973be97a58a8c4ce5794b1c6653b7b84141003d9/ruvi-harness/versions/version.png)
+
+![A version that is done lists its tasks](https://raw.githubusercontent.com/Rue0612/ruvi-media/973be97a58a8c4ce5794b1c6653b7b84141003d9/ruvi-harness/versions/done.png)
+
+![The decisions of the project](https://raw.githubusercontent.com/Rue0612/ruvi-media/9eaa610515df320b0c554ad0d412626e3ae58ed7/ruvi-harness/decisions/decisions.png)
 
 ### 5. Copying the tasks of `TASKS.md`
 
@@ -52,7 +56,13 @@ A column for each status: `Waits`, `Can start`, `Working`, `Needs you` and `Done
 
 ![The question before the copy](https://raw.githubusercontent.com/Rue0612/ruvi-media/2f00baf7ee0a3427eceb61cfc9697f1d58abff41/ruvi-harness/project-plan/question.png)
 
-### 6. Without a plan
+### 6. Keeping work in the plan
+
+`K` on a card that an agent or a goal works on chooses its task ([0132](../decisions/0132-work-goes-in-the-plan-when-you-keep-it.md)). `NEW` work becomes a new task or one that nobody works on. Work that has a task can take another, or be `NEW` again. Nothing is saved before you choose.
+
+![The window that keeps new work in the plan](https://raw.githubusercontent.com/Rue0612/ruvi-media/39e0f31dbf481db9afa3d74ec12f8cad795109c5/ruvi-harness/keep-in-plan/keep.png)
+
+### 7. Without a plan
 
 ![The agents of a project without a plan, in the default theme](https://raw.githubusercontent.com/Rue0612/ruvi-media/e0ee052a6d7fd40a95f2137c10ddc5eed39da858/ruvi-harness/project-tab-3/no-plan.png)
 
@@ -68,7 +78,9 @@ A column for each status: `Waits`, `Can start`, `Working`, `Needs you` and `Done
 | The card's menu | `a` | Ruvi |
 | New agent | `n` | `new_agent` |
 | All the teams, on the project's card | `t` | `all_teams` |
+| Everything that waits in the project or team of the card | `p` | `all_waits` |
 | Copy the tasks of `TASKS.md`, on the project's card, or on any while the plan is empty | `c` | `copy_tasks` |
+| Keep its work in the plan, or change its task | `K` | `keep_task` |
 | Change its model, change its limit | `M`, `L` | `map_model`, `map_limit` |
 | Tidy the map, put it back | `T`, `U` | `tidy_map`, `untidy_map` |
 | Back to the chat you were in | `m` | Ruvi |

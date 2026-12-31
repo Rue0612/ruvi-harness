@@ -6,7 +6,7 @@
 //! session forking.
 
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use ruvi_harness_sandbox::Launch;
@@ -30,6 +30,10 @@ pub const DRIVER_PROTOCOL_VERSION: u32 = 1;
 /// Error code of a `driver/prompt` whose provider takes no login the agent
 /// has: the user must sign in (harness ADR `0060`).
 pub const NOT_SIGNED_IN: i64 = -32002;
+/// Error code of a `driver/prompt` whose session the provider no longer has.
+/// Only when nothing of the prompt reached the model, so the same one can be
+/// sent in a new session (decision `0138`).
+pub const CONVERSATION_LOST: i64 = -32003;
 
 /// JSON-RPC method names defined by the `ruvi-harness-driver` v1 protocol.
 pub mod methods {
@@ -262,7 +266,17 @@ impl AgentBackend for DriverBackend {
                 }
                 Ok(())
             },
-        )?;
+        );
+        // One that already did something is no lost conversation: sent again,
+        // the prompt would do its work twice.
+        let raw = raw.map_err(|err| match err {
+            BackendError::RpcError { code, message }
+                if code == CONVERSATION_LOST && events.is_empty() =>
+            {
+                BackendError::ConversationLost(message)
+            }
+            err => err,
+        })?;
         let parsed: DriverPromptResult = serde_json::from_value(raw)?;
         Ok(TurnReport {
             session_id: req.session_id.clone(),
@@ -278,7 +292,7 @@ impl AgentBackend for DriverBackend {
             writer: transport.writer(),
             process: transport.process(),
             method: methods::CANCEL,
-            params: json!({ "sessionId": session_id }),
+            session: Arc::new(Mutex::new(session_id.to_owned())),
         })
     }
 

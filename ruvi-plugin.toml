@@ -21,9 +21,11 @@ aarch64-macos = "ruvi-harness-aarch64-macos"
 # what that sandbox may give it: the user allows it in
 # `[plugin.ruvi-harness.service]`. The daemon ends by itself once every Ruvi of
 # its project has closed and no agent works (harness decision 0074).
+# `terminal-look` is for the pictures of tools, and the daemon starts without it
+# (harness decision 0120).
 [service]
 command = ["ruvi-harnessd", "--exit-when-unused"]
-request = ["project-read", "exec", "listen-local"]
+request = ["project-read", "exec", "listen-local", "terminal-look"]
 
 [service.files.ruvi-harnessd]
 x86_64-linux  = "ruvi-harnessd-x86_64-linux"
@@ -47,9 +49,12 @@ config = ["agents", "tools"] # needs Ruvi 0.4.0 or newer: update Ruvi first
 [activation]
 commands = [{ name = "Harness", desc = "Go to the project's chat, and manage coding agents", complete = true, args = [
   { name = "project", desc = "The project: its teams and agents, a board and a timeline of its tasks" },
+  { name = "code-map", desc = "Map of the project's code, opened on what changed since you last looked" },
   { name = "teams", desc = "Name, join, split and confirm the project's teams" },
   { name = "sign-in", desc = "Show and manage agent sign-ins" },
   { name = "notifications", desc = "Choose what team events notify you" },
+  { name = "notes", desc = "Read, edit and delete the notes kept for agents" },
+  { name = "commands", desc = "Show, add and remove commands agents may run" },
   { name = "new", desc = "Create a worktree and branch for an agent name" },
   { name = "list", desc = "Show the agent worktrees" },
   { name = "open", desc = "Open an agent's worktree in a tab" },
@@ -67,10 +72,12 @@ commands = [{ name = "Harness", desc = "Go to the project's chat, and manage cod
 ] },
 { name = "HarnessNew", desc = "Start a separate agent, in a chat of its own" },
 { name = "HarnessProject", desc = "The project: its teams and agents, a board and a timeline of its tasks" },
+{ name = "HarnessCodeMap", desc = "Map of the project's code, opened on what changed since you last looked" },
 { name = "HarnessWorktrees", desc = "List the agent worktrees and open one" },
 { name = "HarnessChat", desc = "List the chats and go on with one" }]
 keys = [{ mode = "n", lhs = "<leader>hn", command = "HarnessNew", desc = "[H]arness [N]ew agent" },
         { mode = "n", lhs = "<leader>hm", command = "HarnessProject", desc = "[H]arness [M]ap" },
+        { mode = "n", lhs = "<leader>hC", command = "HarnessCodeMap", desc = "[H]arness [C]ode map" },
         { mode = "n", lhs = "<leader>hw", command = "HarnessWorktrees", desc = "[H]arness [W]orktrees" },
         { mode = "n", lhs = "<leader>hc", command = "HarnessChat", desc = "[H]arness [C]hats" }]
 # Starts after Ruvi's first screen, so what the teams wait for is in the pending

@@ -20,7 +20,7 @@ use serde_json::{Value, json};
 use tokio::sync::Notify;
 
 pub use crate::agents_map_cards::OnMap;
-use crate::agents_map_cards::{LIMIT, MODEL, MUTED, NEW, OPEN, Running, WARN, span};
+use crate::agents_map_cards::{Cards, LIMIT, MODEL, MUTED, NEW, OPEN, Running, WARN, span};
 use crate::agents_map_changes::Shown;
 use crate::chat::Chats;
 use crate::home_facts::Place;
@@ -28,11 +28,14 @@ use crate::limits_view::Agent;
 use crate::other_ruvis_join::Elsewhere;
 use crate::plan_view::PlanView;
 use crate::roadmap_cards::{IMPORT, READ_TASK, columns, stages};
+use crate::roadmap_keep::{FreeTask, KEEP, Keeps, Work};
 use crate::team_list::OnTeam;
 use crate::team_map::Born;
 use crate::team_map_cards::ALL_TEAMS;
 use crate::team_places::Places;
 use crate::team_tidy::Tidy;
+use crate::waits_list::Scope;
+use crate::waits_on_map::{ALL_WAITS, Scopes};
 
 /// The tab's title.
 const TITLE: &str = "Project";
@@ -53,10 +56,16 @@ struct Open {
     elsewhere: HashMap<PathBuf, String>,
     /// The goal or the task of each card of a team.
     teams: HashMap<String, OnTeam>,
+    /// What the window of a card with the key for what waits is about.
+    scopes: Scopes,
     /// The project's map, to tidy it, and the daemon that keeps its places.
     tidy: Option<Tidy>,
     /// All the text of the task of each card.
     tasks: HashMap<String, String>,
+    /// What the cards with work can be in the plan.
+    keeps: Keeps,
+    /// The file of each card that is a decision.
+    decisions: HashMap<String, PathBuf>,
     socket: Daemon,
 }
 
@@ -75,6 +84,12 @@ pub enum Chosen {
     Import,
     /// Show all this text of a task.
     Read(String),
+    /// Show everything that waits in this project or team, called so.
+    Waits(Scope, String),
+    /// Open this file, of a decision.
+    File(PathBuf),
+    /// Put this work in the plan, or give it another task.
+    Keep(Work, Vec<FreeTask>),
     /// Open this one's chat.
     Agent(OnMap),
     /// Say in which Ruvi this is.
@@ -126,8 +141,9 @@ struct FlowRef {
 }
 
 /// An update with the whole map.
-fn whole(flow: u64, nodes: &[Value], edges: &[Value], summary: &[Value]) -> Value {
-    json!({ "flow": flow, "nodes": nodes, "edges": edges, "summary": summary })
+fn whole(flow: u64, map: &Cards, summary: &[Value]) -> Value {
+    json!({ "flow": flow, "nodes": map.nodes, "edges": map.edges, "summary": summary,
+        "folders": map.folders })
 }
 
 async fn go_to_card(host: &Host, params: &Value) {
@@ -245,6 +261,7 @@ impl AgentsMap {
             "nodes": map.nodes,
             "edges": map.edges,
             "summary": map.summary,
+            "folders": map.folders,
             "active": map.first,
         });
         let FlowRef { flow } = host.request(methods::UI_FLOW_OPEN, &params).await.map_err(
@@ -253,7 +270,7 @@ impl AgentsMap {
                 _ => (Level::Error, format!("cannot open the map: {message}")),
             },
         )?;
-        let shown = Shown::new(whole(flow, &map.nodes, &map.edges, &map.summary));
+        let shown = Shown::new(whole(flow, &map, &map.summary));
         *self.lock() = Some(Open {
             flow,
             agents: map.agents,
@@ -261,6 +278,9 @@ impl AgentsMap {
             teams: map.teams,
             tidy: map.tidy,
             tasks: map.tasks,
+            scopes: map.scopes,
+            keeps: map.keeps,
+            decisions: map.decisions,
             socket: source.place.socket.clone(),
         });
         tokio::spawn(self.clone().follow(source, flow, running, shown));
@@ -316,8 +336,8 @@ impl AgentsMap {
         shown: &mut Shown,
     ) -> bool {
         let map = source.cards_async(running).await;
-        let summary = problem.map_or(map.summary, |problem| vec![span(problem, WARN)]);
-        let update = whole(flow, &map.nodes, &map.edges, &summary);
+        let problem = problem.map(|problem| vec![span(problem, WARN)]);
+        let update = whole(flow, &map, problem.as_ref().unwrap_or(&map.summary));
         {
             let mut open = self.lock();
             let Some(open) = open.as_mut().filter(|open| open.flow == flow) else {
@@ -325,6 +345,8 @@ impl AgentsMap {
             };
             (open.agents, open.teams, open.tidy) = (map.agents, map.teams, map.tidy);
             (open.elsewhere, open.tasks) = (map.elsewhere, map.tasks);
+            open.scopes = map.scopes;
+            (open.keeps, open.decisions) = (map.keeps, map.decisions);
         }
         shown.send(&source.host, update).await;
         true
@@ -355,12 +377,26 @@ impl AgentsMap {
             match (action, open.agents.get(node), open.teams.get(node)) {
                 (NEW, ..) => Chosen::New,
                 (ALL_TEAMS, ..) => Chosen::Teams,
+                (ALL_WAITS, ..) => {
+                    let its = open.scopes.get(node).cloned();
+                    its.map_or(Chosen::Nothing, |(scope, name)| Chosen::Waits(scope, name))
+                }
                 (TIDY, ..) => Chosen::Tidy,
                 (UNTIDY, ..) => Chosen::Untidy,
                 (IMPORT, ..) => Chosen::Import,
                 (READ_TASK, ..) => {
                     let text = open.tasks.get(node).cloned();
                     text.map_or(Chosen::Nothing, Chosen::Read)
+                }
+                (KEEP, ..) => {
+                    let work = open.keeps.works.get(node).cloned();
+                    work.map_or(Chosen::Nothing, |work| {
+                        Chosen::Keep(work, open.keeps.free.clone())
+                    })
+                }
+                (OPEN, None, None) => {
+                    let file = open.decisions.get(node).cloned();
+                    file.map_or(Chosen::Nothing, Chosen::File)
                 }
                 (OPEN, Some(agent), _) => Chosen::Agent(agent.clone()),
                 (MODEL, Some(agent), _) => Chosen::Model(OnModel {

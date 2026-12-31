@@ -79,6 +79,10 @@ fn a_team_goes_on_only_without_the_user() {
     let dir = tempfile::tempdir().unwrap();
     let (goals, id) = at_work(dir.path());
     assert!(goals.can_go_on(false), "an agent works");
+    // Nothing moves before the user goes on with the only one.
+    goals.change(&id, |goal| goal.team.pause_agent(TASK, AGENT));
+    assert!(!goals.can_go_on(false), "the user paused it");
+    goals.change(&id, |goal| goal.team.go_on_with(TASK));
     goals.change(&id, |goal| goal.team.pause("you paused it"));
     assert!(!goals.can_go_on(true));
     goals.change(&id, |goal| {

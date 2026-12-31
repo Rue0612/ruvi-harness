@@ -7,14 +7,14 @@
 //! new tree re-parses only the blobs it changed.
 
 use std::fmt;
-use std::mem::size_of;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use collective::cartography::ast1::{AST1_PARSER_PIN, AST1_SCHEME};
-use collective::cartography::refs::{Import, SymbolRef};
 
 use super::batch::BlobIndex;
-use super::lru::{BoundedLru, ENTRY_OVERHEAD_BYTES, lock_or_recover, symbol_record_cost};
+use super::lru::{
+    BoundedLru, ENTRY_OVERHEAD_BYTES, file_refs_cost, lock_or_recover, symbol_record_cost,
+};
 use crate::git_reader::ObjectId;
 
 /// Default byte budget of one cache. A 100 kLOC repository indexes to a few
@@ -99,28 +99,11 @@ fn cost(index: &BlobIndex) -> usize {
     let records = match index {
         BlobIndex::Symbols { symbols, refs } => {
             let symbols: usize = symbols.iter().map(symbol_record_cost).sum();
-            let references: usize = refs
-                .refs
-                .iter()
-                .map(|r| size_of::<SymbolRef>() + path_cost(&r.path))
-                .sum();
-            let imports: usize = refs
-                .imports
-                .iter()
-                .map(|i| size_of::<Import>() + i.scope.len() + i.alias.len() + path_cost(&i.path))
-                .sum();
-            symbols + references + imports
+            symbols + file_refs_cost(refs)
         }
         BlobIndex::Skipped(_) => 0,
     };
     ENTRY_OVERHEAD_BYTES + records
-}
-
-/// Estimated bytes of one path: its segment headers and text.
-fn path_cost(path: &[String]) -> usize {
-    path.iter()
-        .map(|segment| size_of::<String>() + segment.len())
-        .sum()
 }
 
 /// One [`BlobCache`] shared by every review the daemon prepares, so a turn

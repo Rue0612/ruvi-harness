@@ -63,7 +63,7 @@ impl Supervisor {
     fn is_paused(&self, post: &Post) -> Option<bool> {
         let state = self.goals.look(&post.goal, |goal| {
             let its = goal.team.work(&post.task)?.agent()?;
-            (its == post.agent).then(|| goal.team.paused().is_some())
+            (its == post.agent).then(|| goal.team.is_held(&post.task))
         });
         state.flatten()
     }

@@ -10,10 +10,12 @@ use crate::chat::{Start, open, tests::start};
 use crate::help::HelpAccess;
 use crate::models_view::ModelsView;
 use crate::sign_in_view::SignInView;
-use crate::test_daemon::{Ruvi, fake};
+use crate::test_daemon::{Call, Ruvi, fake};
 use ruvi_plugin_sdk::protocol::methods;
 
 const ID: &str = "claude-1";
+/// Long enough to see that nothing comes.
+const QUIET: Duration = Duration::from_millis(500);
 
 /// A daemon whose saved chat has a review line and whose agent is `state`.
 fn answers(worktree: &Path, state: &str) -> Vec<(&'static str, Value)> {
@@ -45,9 +47,9 @@ fn answers(worktree: &Path, state: &str) -> Vec<(&'static str, Value)> {
 }
 
 /// Opens the chat on a daemon whose agent is `state`, and returns what Ruvi
-/// was asked and the methods the daemon was asked.
-async fn reopened(state: &str) -> (Vec<(String, Value)>, Vec<String>) {
-    reopened_with(state, |_| {}, Start::default()).await
+/// was asked until it is `done`, and the methods the daemon was asked.
+async fn reopened(state: &str, done: impl Fn(&[Call]) -> bool) -> (Vec<Call>, Vec<String>) {
+    reopened_with(state, |_| {}, Start::default(), done).await
 }
 
 /// The same, with other answers and another start.
@@ -55,7 +57,8 @@ async fn reopened_with(
     state: &str,
     change: impl FnOnce(&mut Vec<(&'static str, Value)>),
     start: Start,
-) -> (Vec<(String, Value)>, Vec<String>) {
+    done: impl Fn(&[Call]) -> bool,
+) -> (Vec<Call>, Vec<String>) {
     let (dir, mut ruvi) = (tempfile::tempdir().unwrap(), Ruvi::new());
     let worktree = dir.path().join("worktree");
     let mut answers = answers(&worktree, state);
@@ -76,22 +79,30 @@ async fn reopened_with(
         ),
     );
     tokio::spawn(async move { open(&host, &chats, target, worktree, start).await });
-    let mut calls = Vec::new();
-    let quiet = Duration::from_millis(500);
-    loop {
-        let answer = json!({ "tab": 1, "input": 3, "buffers": [], "review": 7 });
-        match tokio::time::timeout(quiet, ruvi.next(&answer)).await {
-            Ok(call) => calls.push(call),
-            Err(_) => break,
-        }
-    }
+    let answer = json!({ "tab": 1, "input": 3, "buffers": [], "review": 7 });
+    let calls = ruvi.calls(&answer, QUIET, Vec::new(), done).await;
     let asked = asked.lock().unwrap().clone();
     (calls, asked)
 }
 
+fn proposed(calls: &[Call]) -> bool {
+    let mut calls = calls.iter();
+    calls.any(|(method, _)| method == methods::REVIEW_PROPOSE)
+}
+
+/// The chat is open, and whatever more it does.
+fn opened(calls: &[Call]) -> bool {
+    !calls.is_empty()
+}
+
 #[tokio::test]
 async fn the_unfinished_review_opens_with_the_chat() {
-    let (calls, _) = reopened("idle").await;
+    let updated = |calls: &[Call]| {
+        calls.iter().any(|(method, params)| {
+            method == methods::CHAT_UPDATE && params["text"] == "Review 7 · 1 file"
+        })
+    };
+    let (calls, _) = reopened("idle", updated).await;
     let proposed: Vec<_> = calls
         .iter()
         .filter(|(method, _)| method == methods::REVIEW_PROPOSE)
@@ -105,10 +116,6 @@ async fn the_unfinished_review_opens_with_the_chat() {
         })
         .collect();
     assert_eq!(lines.len(), 1, "{calls:?}");
-    let updated = calls.iter().any(|(method, params)| {
-        method == methods::CHAT_UPDATE && params["text"] == "Review 7 · 1 file"
-    });
-    assert!(updated, "{calls:?}");
 }
 
 /// The agent of a team worked in no chat, so it left no lines.
@@ -121,11 +128,7 @@ async fn the_work_of_a_team_opens_for_review_in_a_chat_with_no_lines() {
     let no_lines = |answers: &mut Vec<_>| {
         answers[0] = ("chat/read", json!({ "blocks": [], "next": null }));
     };
-    let (calls, _) = reopened_with("idle", no_lines, start).await;
-    let proposed = calls
-        .iter()
-        .any(|(method, _)| method == methods::REVIEW_PROPOSE);
-    assert!(proposed, "{calls:?}");
+    reopened_with("idle", no_lines, start, proposed).await;
 }
 
 /// A team's agent closes when its task waits for review, and a saved chat
@@ -137,11 +140,7 @@ async fn a_resting_agent_is_reviewed_without_starting_it() {
         asleep: true,
         ..start()
     };
-    let (calls, asked) = reopened_with("idle", resting, start).await;
-    let proposed = calls
-        .iter()
-        .any(|(method, _)| method == methods::REVIEW_PROPOSE);
-    assert!(proposed, "{calls:?}");
+    let (_, asked) = reopened_with("idle", resting, start, proposed).await;
     let woke = ["chat/continue", "agent/create", "agent/prompt"];
     assert!(!asked.iter().any(|m| woke.contains(&&**m)), "{asked:?}");
 }
@@ -152,26 +151,16 @@ async fn no_review_opens_while_the_agents_are_unknown() {
     let unknown = |answers: &mut Vec<_>| {
         answers.remove(4);
     };
-    let (calls, asked) = reopened_with("idle", unknown, Start::default()).await;
-    assert!(
-        calls
-            .iter()
-            .all(|(method, _)| method != methods::REVIEW_PROPOSE),
-        "{calls:?}"
-    );
+    let (calls, asked) = reopened_with("idle", unknown, Start::default(), opened).await;
+    assert!(!proposed(&calls), "{calls:?}");
     assert!(!asked.contains(&"review/prepare".to_owned()), "{asked:?}");
 }
 
 /// The turn that runs ends in its own review.
 #[tokio::test]
 async fn a_working_agent_is_left_alone() {
-    let (calls, asked) = reopened("working").await;
-    assert!(
-        calls
-            .iter()
-            .all(|(method, _)| method != methods::REVIEW_PROPOSE),
-        "{calls:?}"
-    );
+    let (calls, asked) = reopened("working", opened).await;
+    assert!(!proposed(&calls), "{calls:?}");
     assert!(!asked.contains(&"review/prepare".to_owned()), "{asked:?}");
 }
 
@@ -217,7 +206,7 @@ async fn a_chat_whose_work_is_gone_says_nothing_about_a_review() {
     let gone = |answers: &mut Vec<(&'static str, Value)>| {
         answers.retain(|(method, _)| *method != "worktree/get");
     };
-    let (calls, asked) = reopened_with("idle", gone, Start::default()).await;
+    let (calls, asked) = reopened_with("idle", gone, Start::default(), opened).await;
     assert!(!asked.iter().any(|method| method == "review/prepare"));
     let told = |(method, params): &(String, Value)| {
         method == methods::CHAT_APPEND && params.to_string().contains("did not open")

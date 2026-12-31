@@ -36,7 +36,7 @@ A **panel** has a bar on its left and an empty row above and below. A **plain** 
 | Question, permission | panel, warning color | What is asked, with its answers below | see [Answering](#4-answering) |
 | Notice | muted | A note of the harness, such as `error: …` or `status: …`. A command that finds all places taken says `` status: `cargo test` waits for its turn `` | On a failed turn, takes it off the pending list |
 | Warning | warning color | A note not to miss, such as a spending limit and the key that raises it | nothing |
-| Agent opened from here | one line: `├─` or `╰─` under the answer, or on its own at the end once it ended | The mark of its state, its name, its part, and the state in words | Opens its chat, or its review when one waits |
+| Agent or plan opened from here | one line: `├─` or `╰─` under the answer, or on its own at the end once it ended | The mark of its state, its name, its part, and the state in words | Opens its chat, or its review when one waits. A plan opens what waits for you there, or its card |
 | Image | panel | The file's name, type and size, and `Enter: open in your viewer` | Opens your viewer |
 
 All text is plain: control characters are dropped, and no block can bring its own color. A chat keeps its last 2000 blocks.
@@ -92,10 +92,13 @@ Other cards use the same block:
 | Card | Answers |
 | --- | --- |
 | `Your <AI> sign-in ended` | `Sign in again`, `Not now`. After signing in, your message goes out by itself ([0060](../decisions/0060-an-ended-sign-in-asks-in-the-chat.md)) |
+| `The AI no longer has this conversation` | `Send and go on`, `Not now`. The first tells a new conversation the chat's messages and your rules, and your message goes out by itself ([0138](../decisions/0138-a-lost-conversation-asks-to-go-on.md)) |
 | `Your <AI> plan ran out`, or `<AI> has no usage left` | Wait and go on when it renews, try or go on now, pay for extra usage, choose another AI, stop. Which ones show depends on the AI. Paying is never selected at first ([0075](../decisions/0075-a-plan-that-ran-out-asks-once.md)) |
 | `<agent> asks for access` | `Write the command`, `Deny`. The first opens a window ([access.md](access.md)) |
 | `A command you allowed has changed` | `See the change`, `Deny`. The first opens the same window |
 | `One agent is enough`, when the plan needs no team | `One agent, start now`, `Several agents` |
+
+![The AI no longer has the conversation](https://raw.githubusercontent.com/Rue0612/ruvi-media/5ffec16bebbb314da76a228f0e0ae5e36e1c13ee/ruvi-harness/lost-conversation/1-asks.png)
 
 ![The plan of the AI ran out](https://raw.githubusercontent.com/Rue0612/ruvi-media/4c6092dc2ea5ec1a51532b71aac4ce3f436de5bb/ruvi-harness/screens-chat/11-plan-ran-out.png)
 
@@ -107,7 +110,7 @@ While it waits, the block has no options and says so. Opening it offers `Keep wa
 
 ### 5. Review
 
-A turn that changed files ends with a review block, and the review opens in tabs behind the chat. The block waits in the pending list until the review ends. The review itself is a screen of Ruvi ([review.md](https://github.com/Rue0612/ruvi/blob/main/docs/screens/review.md)).
+A turn that changed files ends with a review block, and the review opens in tabs behind the chat. The block waits in the pending list until the review ends. When your files already have all that the turn changed, there is no review, and the chat says `Nothing changed: your files already have this work.` ([0145](../decisions/0145-no-review-of-nothing.md)). The review itself is a screen of Ruvi ([review.md](https://github.com/Rue0612/ruvi/blob/main/docs/screens/review.md)).
 
 When it ends, the chat says what you kept. Your reject reasons go ahead of your next message. A rejection never starts a turn by itself.
 
@@ -157,6 +160,18 @@ A request for a command is asked here as well. `w` opens the window where you wr
 ![claude-1 asks for a way to run the tests](https://raw.githubusercontent.com/Rue0612/ruvi-media/ccf37baf909292764d70cc84d83d883673d019d1/ruvi-harness/questions-in-project-chat/3-access.png)
 
 The agent's own chat starts with your message and, as a notice, the part it got.
+
+#### The plans it proposes
+
+With `teams` on, big work can come back as a plan for a team ([0139](../decisions/0139-the-projects-chat-plans-teams.md)). The plan is one line under the answer, named `plan`, and nothing starts before your yes. It says `needs you`, `working`, `paused`, `finished` or `stopped`. `<CR>` opens what waits for you: the pages of the plan, the stuck task, or the agent that asks. `m` goes to its card on the map, where you start it.
+
+![A plan waits under the answer](https://raw.githubusercontent.com/Rue0612/ruvi-media/c8be9d4499d88e6139d5a266f879f52e76df8958/ruvi-harness/plans-in-project-chat/1-plan.png)
+
+When its agents give up on a task, the chat answers once by itself. A notice says why, and the line of the plan is there again.
+
+![The agents gave up on longest, and the chat proposes another text for it](https://raw.githubusercontent.com/Rue0612/ruvi-media/c8be9d4499d88e6139d5a266f879f52e76df8958/ruvi-harness/plans-in-project-chat/2-woke.png)
+
+`<CR>` on that line asks [what to do with the task](stuck-task.md).
 
 ### 9. Notes of the agent
 
@@ -247,6 +262,7 @@ Cards (questions and reviews), panels for blocks, a text box, notices, a popup w
 | Questions in the chat, after you stop typing | [Ruvi 0044](https://github.com/Rue0612/ruvi/blob/main/docs/decisions/0044-questions-wait-for-typing.md), [Ruvi 0045](https://github.com/Rue0612/ruvi/blob/main/docs/decisions/0045-questions-in-the-chat.md), [0026](../decisions/0026-tool-questions-in-the-chat.md) |
 | One chat for the project, which only reads and opens agents | [0110](../decisions/0110-one-chat-for-each-project.md), [0117](../decisions/0117-the-projects-chat-opens-agents.md), [Ruvi 0114](https://github.com/Rue0612/ruvi/blob/main/docs/decisions/0114-a-chat-shows-tasks-as-lines.md) |
 | An agent opened there waits for your yes, with no time limit | [0118](../decisions/0118-an-opened-agent-waits-for-your-yes.md) |
+| It plans teams, and answers once when a task of its plan gets stuck | [0139](../decisions/0139-the-projects-chat-plans-teams.md) |
 | Messages wait for the turn | [0027](../decisions/0027-messages-wait-for-the-turn.md) |
 | Notes open as text, to change before you keep them | [0103](../decisions/0103-memory-is-on-by-default.md) |
 | Images | [Ruvi 0060](https://github.com/Rue0612/ruvi/blob/main/docs/decisions/0060-images-in-a-plugin-chat.md), [0065](../decisions/0065-images-go-to-the-agent.md) |

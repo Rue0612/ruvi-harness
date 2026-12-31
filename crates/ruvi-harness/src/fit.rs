@@ -53,6 +53,23 @@ pub fn cut_start(text: &str, most: usize) -> String {
     std::iter::once(CUT).chain(end.into_iter().rev()).collect()
 }
 
+/// `text` in rows of at most `columns`, with every character of it.
+pub fn rows(text: &str, columns: usize) -> Vec<String> {
+    let (mut rows, mut used) = (vec![String::new()], 0);
+    for one in text.chars() {
+        let wide = char_width(one);
+        if used + wide > columns && used > 0 {
+            rows.push(String::new());
+            used = 0;
+        }
+        used += wide;
+        if let Some(row) = rows.last_mut() {
+            row.push(one);
+        }
+    }
+    rows
+}
+
 /// `text` with spaces after it, up to `columns`.
 pub fn pad(text: &str, columns: usize) -> String {
     let spaces = columns.saturating_sub(width(text));
@@ -84,6 +101,15 @@ mod tests {
         assert_eq!(cut_end("abc", 0), "");
         assert_eq!(cut_start("src/app/config", 8), "…/config");
         assert_eq!(cut_start("abc", 0), "");
+    }
+
+    #[test]
+    fn rows_keep_every_character() {
+        assert_eq!(rows("abcde", 2), ["ab", "cd", "e"]);
+        assert_eq!(rows("a漢b", 2), ["a", "漢", "b"]);
+        assert_eq!(rows("", 2), [""]);
+        // One that never fits still has its row.
+        assert_eq!(rows("漢b", 1), ["漢", "b"]);
     }
 
     #[test]

@@ -146,16 +146,19 @@ async fn waiting() -> Rig {
 /// A plugin whose team's agent `c-5` closed, with `task` in the pending list,
 /// on a daemon that also answers `more`.
 async fn closed_agent(task: Value, more: &[(&str, Value)]) -> Rig {
-    let (dir, mut ruvi) = (tempfile::tempdir().unwrap(), Ruvi::new());
     let goal = json!({ "id": "goal-1", "name": "n", "repoRoot": "/p", "state": "running",
         "done": 0, "tasks": [task] });
+    listing(json!({ "agents": [], "seen": 1, "goals": [goal] }), more).await
+}
+
+/// A plugin on a daemon whose `agent/list` says `now`, and that also answers
+/// `more`.
+async fn listing(now: Value, more: &[(&str, Value)]) -> Rig {
+    let (dir, mut ruvi) = (tempfile::tempdir().unwrap(), Ruvi::new());
     let worktree = json!({ "id": "c-5", "path": "/w/c-5", "branch": "b", "base": "x",
         "locked": null, "missing": false });
     let mut answers = vec![
-        (
-            "agent/list",
-            json!({ "agents": [], "seen": 1, "goals": [goal] }),
-        ),
+        ("agent/list", now),
         ("worktree/get", json!({ "worktree": worktree })),
         ("chat/place", json!({ "worktree": worktree["path"] })),
         // A chat that opens saves its lines, sooner or later than the test.
@@ -303,4 +306,32 @@ async fn a_thing_of_the_list_and_its_chat_go_to_the_card() {
     rig.plugin.pending_open(json!({ "id": "gone" }));
     let told = until(&mut rig, "ui/notify").await;
     assert_eq!(told["message"], NOT_WAITING);
+}
+
+/// An agent of no team waits for nothing here, and its chat has a card too.
+#[tokio::test]
+async fn the_chat_of_an_agent_without_a_team_goes_to_its_card() {
+    let agent = json!({ "id": "c-5", "repoRoot": "/p", "worktree": "/w/c-5",
+        "state": "idle", "task": "Fix it", "now": null });
+    let saved = [("chat/read", json!({ "blocks": [], "next": null }))];
+    let now = json!({ "agents": [agent], "seen": 1 });
+    let mut rig = listing(now, &saved).await;
+    rig.plugin.open_review("c-5".to_owned(), false);
+    until(&mut rig, "tab/open").await;
+    // The chat is known once Ruvi took this.
+    until(&mut rig, "chat/pending").await;
+    let known = async {
+        while rig.plugin.chats.in_tab(1).is_none() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(10), known)
+        .await
+        .unwrap();
+    rig.plugin.chat_map(json!({ "tab": 1 }));
+    let map = until(&mut rig, "ui/flow/open").await;
+    let focus = until(&mut rig, "ui/flow/focus").await;
+    let nodes = map["nodes"].as_array().unwrap();
+    let card = nodes.iter().find(|node| node["id"] == focus["node"]);
+    assert_eq!(card.unwrap()["title"], "Fix it");
 }
