@@ -9,7 +9,7 @@ use crate::notes_view::Project;
 impl Plugin {
     /// Opens the project's list of commands.
     pub(super) fn show_commands(&self) {
-        let Some((root, session)) = self.project() else {
+        let Some((root, session)) = self.project().filter(|_| self.needs_ui("commands")) else {
             return;
         };
         let (view, host) = (self.windows.commands.clone(), self.host.clone());
@@ -19,7 +19,7 @@ impl Plugin {
 
     /// Opens the notes that the project keeps.
     pub(super) fn show_notes(&self) {
-        let Some((root, session)) = self.project() else {
+        let Some((root, session)) = self.project().filter(|_| self.needs_ui("notes")) else {
             return;
         };
         let (view, host) = (self.windows.notes.clone(), self.host.clone());
