@@ -21,6 +21,7 @@ pub(crate) fn view_key(key: impl Into<String>, action: &str, desc: &str) -> View
         key: key.into(),
         action: action.to_owned(),
         desc: desc.to_owned(),
+        reads: false,
     }
 }
 

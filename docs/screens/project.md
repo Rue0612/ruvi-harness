@@ -68,6 +68,7 @@ A column for each status: `Waits`, `Can start`, `Working`, `Needs you` and `Done
 | The card's menu | `a` | Ruvi |
 | New agent | `n` | `new_agent` |
 | All the teams, on the project's card | `t` | `all_teams` |
+| Everything that waits in the project or team of the card | `p` | `all_waits` |
 | Copy the tasks of `TASKS.md`, on the project's card, or on any while the plan is empty | `c` | `copy_tasks` |
 | Change its model, change its limit | `M`, `L` | `map_model`, `map_limit` |
 | Tidy the map, put it back | `T`, `U` | `tidy_map`, `untidy_map` |
