@@ -55,7 +55,7 @@ fn folders(map: &Cards) -> Vec<[String; 3]> {
     let one = |id: &String| {
         let node = node(map, id);
         let lines = node["card"]["lines"].as_array().unwrap();
-        let last = words(lines.last().unwrap());
+        let last = lines.last().map(words).unwrap_or_default();
         [word(&node["card"]["label"]), word(&node["title"]), last]
     };
     map.folders.iter().map(one).collect()
@@ -114,6 +114,87 @@ fn a_plan_without_versions_has_no_folders() {
     assert!(task.unwrap()["card"]["folder"].is_null());
 }
 
+fn decision(number: &str, title: &str) -> Value {
+    json!({ "number": number, "title": title, "path": format!("docs/decisions/{number}-x.md") })
+}
+
+fn decided(plan: Plan, decisions: &[Value], more: usize) -> Plan {
+    let said = json!({ "decisions": decisions, "more": more });
+    plan.with(serde_json::from_value(said).unwrap())
+}
+
+#[test]
+fn decisions_are_a_folder_apart_with_the_versions_that_follow_them() {
+    let rows = json!([
+        { "task": { "id": "a", "name": "a", "stage": "v1", "adr": "0002" }, "status": "free" },
+        { "task": { "id": "b", "name": "b", "stage": "v2", "adr": "0002" }, "status": "free" },
+        { "task": { "id": "c", "name": "c", "stage": "v2", "adr": "0009" }, "status": "free" },
+    ]);
+    let plan = Plan::new(serde_json::from_value(rows).unwrap());
+    let all = [decision("0002", "One tab"), decision("0001", "First")];
+    let map = draw(&decided(plan, &all, 1), &[]);
+    let last = node(&map, map.folders.last().unwrap());
+    assert_eq!(last["card"]["label"], DECISIONS);
+    assert_eq!(last["title"], "3 ADRs");
+    let is_joined = |edge: &Value| edge["to"] == last["id"];
+    assert!(!map.edges.iter().any(is_joined), "it is no version");
+
+    let two = map.nodes.iter().find(|node| node["title"] == "One tab");
+    let two = two.unwrap();
+    assert_eq!(two["card"]["folder"], last["id"]);
+    assert_eq!(two["card"]["label"], "0002");
+    assert_eq!(two["card"]["status"]["text"], "v1, v2");
+    let id = two["id"].as_str().unwrap();
+    assert_eq!(
+        map.decisions[id],
+        Path::new("/p/ruvi/docs/decisions/0002-x.md")
+    );
+    let says = |title: &str| {
+        let node = map.nodes.iter().find(|node| node["title"] == title);
+        node.unwrap()["card"]["lines"][0][1]["text"].clone()
+    };
+    assert_eq!(says("a"), "ADR 0002");
+    assert_eq!(says("c"), "ADR 0009", "also when there is no file for it");
+}
+
+#[test]
+fn decisions_beside_a_plan_without_versions() {
+    let one = [decision("0001", "First")];
+    let map = draw(&decided(plan(&[("a", "free", None)]), &one, 0), &[]);
+    let names: Vec<_> = map.folders.iter().map(|id| node_label(&map, id)).collect();
+    assert_eq!(names, [TASKS, DECISIONS]);
+    let map = draw(
+        &decided(plan(&[]), &one, 0),
+        &[agent("c-1", "working", None)],
+    );
+    assert_eq!(
+        map.folders, [""; 0],
+        "without a plan there is no timeline of it"
+    );
+}
+
+/// Tasks go first, and the folder counts what is not shown.
+#[test]
+fn many_decisions_take_only_the_room_that_is_left() {
+    let names: Vec<_> = (0..300).map(|n| format!("t{n}")).collect();
+    let tasks: Vec<_> = names
+        .iter()
+        .map(|name| (&**name, "free", Some("v1")))
+        .collect();
+    let all: Vec<_> = (0..500)
+        .map(|n| decision(&format!("{n:04}"), "It"))
+        .collect();
+    let map = draw(&decided(plan(&tasks), &all, 5), &[]);
+    assert_eq!(map.nodes.len(), 512);
+    let last = node(&map, map.folders.last().unwrap());
+    assert_eq!(last["title"], "505 ADRs");
+    let shown = map.decisions.len();
+    assert_eq!(
+        last["card"]["lines"][0][0]["text"],
+        format!("{shown} shown")
+    );
+}
+
 /// Ruvi refuses more folders, longer names and more cards.
 #[test]
 fn many_versions_stay_within_what_ruvi_takes() {
@@ -121,10 +202,11 @@ fn many_versions_stay_within_what_ruvi_takes() {
     let tasks = stages
         .iter()
         .map(|stage| (&**stage, "free", Some(&**stage)));
-    let map = draw(&plan(&tasks.collect::<Vec<_>>()), &[]);
+    let plan = plan(&tasks.collect::<Vec<_>>());
+    let map = draw(&decided(plan, &[decision("0001", "First")], 0), &[]);
     assert_eq!(map.folders.len(), MAX_FOLDERS);
     assert_eq!(map.nodes.len(), 512);
     let said = folders(&map);
     assert!(said.iter().all(|[name, ..]| name.chars().count() <= 24));
-    assert_eq!(said[MAX_FOLDERS - 1][..2], [OTHER, "0 of 569"]);
+    assert_eq!(said[MAX_FOLDERS - 2][..2], [OTHER, "0 of 570"]);
 }

@@ -1,7 +1,9 @@
 //! The maps that the plugin opens, and what the user does on their cards.
 
-use ruvi_plugin_sdk::protocol::Level;
-use serde_json::Value;
+use std::path::Path;
+
+use ruvi_plugin_sdk::protocol::{Level, methods};
+use serde_json::{Value, json};
 
 use super::{Plugin, go_to, show};
 use crate::agents_map::{Chosen, OnMap};
@@ -54,6 +56,7 @@ impl Plugin {
             Some(Chosen::Import) => self.copy_tasks(),
             Some(Chosen::Read(text)) => self.tell_user(Level::Info, &text),
             Some(Chosen::Waits(scope, name)) => self.show_waits(scope, name),
+            Some(Chosen::File(file)) => self.open_file(&file),
             Some(Chosen::Keep(work, free)) => self.keep_in_plan(work, free),
             Some(Chosen::Agent(agent)) => self.open_agent(agent),
             Some(Chosen::Elsewhere(it)) => self.tell_user(Level::Info, &it.to_string()),
@@ -78,6 +81,18 @@ impl Plugin {
                 Err(problem) => problem,
             };
             show(&host, true, level, said).await;
+        });
+    }
+
+    /// Opens a file of the project in a tab.
+    fn open_file(&self, file: &Path) {
+        let (host, open) = (self.host.clone(), json!({ "path": file, "target": "tab" }));
+        tokio::spawn(async move {
+            let opened = host.request::<_, Value>(methods::EDITOR_OPEN, &open);
+            if let Err(err) = opened.await {
+                let problem = format!("cannot open the decision: {}", err.message);
+                show(&host, true, Level::Warn, problem).await;
+            }
         });
     }
 

@@ -86,6 +86,7 @@ pub fn cards(scene: &Scene<'_>, places: &mut Places) -> Cards {
             tasks: HashMap::new(),
             keeps: Keeps::default(),
             folders: Vec::new(),
+            decisions: HashMap::new(),
             born: Vec::new(),
             tidy: None,
             scopes: HashMap::new(),

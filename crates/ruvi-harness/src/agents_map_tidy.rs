@@ -31,10 +31,9 @@ pub fn keys_on(map: &mut Cards, keys: &KeysConfig, can_undo: bool) {
     }
     let tidy = action(TIDY, "tidy up", &keys.tidy_map);
     let untidy = can_undo.then(|| action(UNTIDY, "put back", &keys.untidy_map));
-    let folders = &map.folders;
     let on_map = |node: &Value| {
-        let is_folder = folders.iter().any(|id| node["id"] == **id);
-        node["card"]["map"].is_null() && !is_folder
+        let card = &node["card"];
+        card["map"].is_null() && !card["place"].is_null()
     };
     let of_project = map.nodes.iter_mut().filter(|node| on_map(node));
     for node in of_project {

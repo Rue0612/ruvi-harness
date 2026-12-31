@@ -64,6 +64,8 @@ struct Open {
     tasks: HashMap<String, String>,
     /// What the cards with work can be in the plan.
     keeps: Keeps,
+    /// The file of each card that is a decision.
+    decisions: HashMap<String, PathBuf>,
     socket: Daemon,
 }
 
@@ -84,6 +86,8 @@ pub enum Chosen {
     Read(String),
     /// Show everything that waits in this project or team, called so.
     Waits(Scope, String),
+    /// Open this file, of a decision.
+    File(PathBuf),
     /// Put this work in the plan, or give it another task.
     Keep(Work, Vec<FreeTask>),
     /// Open this one's chat.
@@ -276,6 +280,7 @@ impl AgentsMap {
             tasks: map.tasks,
             scopes: map.scopes,
             keeps: map.keeps,
+            decisions: map.decisions,
             socket: source.place.socket.clone(),
         });
         tokio::spawn(self.clone().follow(source, flow, running, shown));
@@ -341,7 +346,7 @@ impl AgentsMap {
             (open.agents, open.teams, open.tidy) = (map.agents, map.teams, map.tidy);
             (open.elsewhere, open.tasks) = (map.elsewhere, map.tasks);
             open.scopes = map.scopes;
-            open.keeps = map.keeps;
+            (open.keeps, open.decisions) = (map.keeps, map.decisions);
         }
         shown.send(&source.host, update).await;
         true
@@ -388,6 +393,10 @@ impl AgentsMap {
                     work.map_or(Chosen::Nothing, |work| {
                         Chosen::Keep(work, open.keeps.free.clone())
                     })
+                }
+                (OPEN, None, None) => {
+                    let file = open.decisions.get(node).cloned();
+                    file.map_or(Chosen::Nothing, Chosen::File)
                 }
                 (OPEN, Some(agent), _) => Chosen::Agent(agent.clone()),
                 (MODEL, Some(agent), _) => Chosen::Model(OnModel {

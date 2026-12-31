@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use ruvi_harnessd::backend::permission::cut_chars;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::{Drawing, MIDDLE};
 use crate::agents_map_cards::{MUTED, OnMap, WARN, card_id, span};
@@ -374,6 +374,15 @@ impl<'a> Drawing<'a, '_> {
             if let Some(number) = &plan.rows()[task].task.number {
                 let label = format!("{kind} {number}");
                 node["card"]["label"] = json!(cut_chars(label.trim_start(), MAX_LABEL));
+            }
+            if let Some(adr) = &plan.rows()[task].task.adr
+                && let Some(who) = node
+                    .pointer_mut("/card/lines/0")
+                    .and_then(Value::as_array_mut)
+            {
+                let mut adr = span(&format!("ADR {adr}"), MUTED);
+                adr["right"] = json!(true);
+                who.push(adr);
             }
             let id = node["id"].as_str().unwrap_or_default().to_owned();
             self.map.tasks.insert(id, plan.text(task));

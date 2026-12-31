@@ -205,6 +205,8 @@ pub struct Cards {
     pub keeps: Keeps,
     /// The cards that are folders of the timeline, in order.
     pub folders: Vec<String>,
+    /// The file of the decision of each card that is one.
+    pub decisions: HashMap<String, PathBuf>,
     /// Places picked for new cards, for the daemon to keep.
     pub born: Vec<Born>,
     /// What waits is shown for these cards.
