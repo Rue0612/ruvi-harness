@@ -65,7 +65,7 @@ impl Supervisor {
         let req: AcquireParams = parse_params(params)?;
         let lease_id = match req.kind {
             LeaseKind::Agent => self.quotas.acquire_agent(req.task_id),
-            LeaseKind::Command => self.quotas.acquire_command(req.task_id),
+            kind => self.quotas.acquire_command(kind, req.task_id),
         }
         .map_err(map_quota_error)?;
         Ok(json!({
@@ -107,27 +107,10 @@ impl Supervisor {
         }
     }
 
-    pub(crate) fn acquire_command_lease(&self, task_id: &str) -> Result<u64, RpcError> {
-        self.quotas
-            .acquire_command(task_id)
-            .map_err(map_quota_error)
-    }
-
     /// Whether one more agent may run now.
     pub(crate) fn has_free_place(&self) -> bool {
         let QuotaSnapshot { limits, usage } = self.quota_snapshot();
         usage.active_agents < limits.max_global_agents
-    }
-
-    /// A place for one more command, or `None` while all are taken
-    /// or nobody can tell.
-    #[cfg(unix)]
-    pub(crate) fn free_command_lease(&self, task_id: &str) -> Result<Option<u64>, RpcError> {
-        match self.quotas.acquire_command(task_id) {
-            Ok(lease_id) => Ok(Some(lease_id)),
-            Err(QuotaError::CommandsExhausted { .. } | QuotaError::Busy(_)) => Ok(None),
-            Err(err) => Err(map_quota_error(err)),
-        }
     }
 
     pub(crate) fn release_lease(&self, lease_id: u64) {

@@ -2,6 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::project_chat::opened::Opened;
+
 /// A chat, as `chat.json` keeps it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -41,10 +43,16 @@ pub struct Chat {
     /// Who the agent works for.
     #[serde(default)]
     pub works_for: WorksFor,
+    /// The id of the plan's task it works on (decision `0119`).
+    #[serde(default)]
+    pub plan_task: Option<String>,
     /// How big the provider's conversation is. Only the project's chat keeps
     /// it.
     #[serde(default)]
     pub talk: Talk,
+    /// Set when the project's chat opened its agent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opened: Option<Opened>,
 }
 
 impl Chat {

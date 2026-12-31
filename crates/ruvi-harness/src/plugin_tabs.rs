@@ -329,7 +329,7 @@ impl Plugin {
 
 /// Goes to the chat with `target`, or opens it in a tab. An agent that ended
 /// starts again only with a message of the user.
-pub(super) async fn open_chat(host: Host, chats: Chats, target: Target, mut start: chat::Start) {
+pub(crate) async fn open_chat(host: Host, chats: Chats, target: Target, mut start: chat::Start) {
     // The agent of the project's chat only runs while it answers.
     let running = if target.is_project() {
         Ok(None)

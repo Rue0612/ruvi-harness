@@ -245,6 +245,7 @@ fn shell_cargo_answers_with_a_readable_handle() {
                 stdout: "Diff in src/lib.rs\n".to_owned(),
                 stderr: String::new(),
                 timed_out: false,
+                ..ConsoleRun::default()
             })
         }
     }

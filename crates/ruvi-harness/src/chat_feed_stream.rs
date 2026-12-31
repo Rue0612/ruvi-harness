@@ -51,7 +51,7 @@ impl Feed {
             self.keep(state, last.id);
         }
         let name = self.turn.as_ref().map(|turn| turn.name());
-        let (id, is_new) = self.find_or_append(state, name, ChatBlockKind::Agent, text);
+        let (id, is_new) = self.find_or_append(state, name, (ChatBlockKind::Agent, text), None);
         if is_new {
             // Saved at once, so it stays in its place among the others.
             self.keep(state, id);

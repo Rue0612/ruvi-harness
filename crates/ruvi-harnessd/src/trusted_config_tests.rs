@@ -46,6 +46,7 @@ on_quota_exhausted = "ask"
 fallback_agents = ["opencode", "antigravity"]
 max_global_agents = 6
 max_global_commands = 3
+max_global_small_commands = 9
 max_finished_worktrees = 12
 
 [plugin.ruvi-harness.config.agents.claude]
@@ -60,6 +61,7 @@ command = ["claude-driver"]
     assert_eq!(parsed.fallback_agents, ["opencode", "antigravity"]);
     assert_eq!(parsed.max_global_agents, 6);
     assert_eq!(parsed.max_global_commands, 3);
+    assert_eq!(parsed.max_global_small_commands, 9);
     assert_eq!(parsed.max_finished_worktrees, 12);
     assert_eq!(parsed.global_quotas().max_global_agents, 6);
     assert!(parsed.agents.contains_key("claude"));

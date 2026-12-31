@@ -65,7 +65,7 @@ impl Outbox {
         self.lock().running = true;
     }
 
-    #[cfg(test)]
+    /// Whether a turn runs, or messages wait for something else.
     pub fn is_running(&self) -> bool {
         self.lock().running
     }
@@ -108,6 +108,9 @@ impl Outbox {
             TurnEnd::Finished => {
                 let next = state.waiting.pop_front();
                 state.running = next.is_some();
+                if next.is_none() {
+                    feed.is_free();
+                }
                 return next.map(|(block, message)| {
                     if let Some(block) = block {
                         feed.update(block, SENT);
@@ -117,6 +120,7 @@ impl Outbox {
             }
         };
         state.running = false;
+        feed.is_free();
         let mut texts = Vec::new();
         let mut images = Vec::new();
         for (block, message) in state.waiting.drain(..) {

@@ -48,6 +48,23 @@ impl Supervisor {
         Ok(json!({ "chats": waiting.collect::<Vec<_>>() }))
     }
 
+    /// How many files of the agent `id` wait for the user's review.
+    pub(crate) fn files_to_review(&self, root: &Path, id: &str) -> Result<usize, RpcError> {
+        if self.config.write_policy != WritePolicy::Review {
+            return Ok(0);
+        }
+        let problem = |err| err_code(WORKTREE_ERROR)(err);
+        let store = WorktreeStore::open(root, self.collective.data_dir()).map_err(problem)?;
+        let own = store.get(id).map_err(problem)?;
+        if !self.has_unreviewed(&store, &own)? {
+            return Ok(0);
+        }
+        let range = store.review_range(id).map_err(problem)?;
+        let base = self.review_base(&store, id, &range)?;
+        let (_, _, work) = self.work_after(&store, id, base.as_str(), &range.tip)?;
+        Ok(work.changed.len())
+    }
+
     fn has_turn(&self, root: &Path, id: &str) -> bool {
         let slot = self.agents.get(root, id);
         slot.is_some_and(|slot| slot.activity.doing().state != AgentState::Idle)
