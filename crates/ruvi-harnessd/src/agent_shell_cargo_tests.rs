@@ -57,6 +57,7 @@ fn ok_run(stdout: &str, stderr: &str) -> ConsoleRun {
         stdout: stdout.to_owned(),
         stderr: stderr.to_owned(),
         timed_out: false,
+        ..ConsoleRun::default()
     }
 }
 
@@ -143,6 +144,7 @@ fn test_output_is_compacted_and_timeouts_are_named() {
         stdout: libtest.to_owned(),
         stderr: String::new(),
         timed_out: true,
+        ..ConsoleRun::default()
     });
     fx.mode.set(ExecutionMode::Build);
     let answer = fx.tool.execute(&json!({ "args": ["test"] })).unwrap();
@@ -182,4 +184,19 @@ fn a_run_without_a_result_says_why() {
         assert!(!text.contains("Compiling"), "{text}");
         assert!(!text.contains(MISSING_CRATE), "{text}");
     }
+}
+
+/// Only the start of a very long output is kept, so what comes last is not
+/// known.
+#[test]
+fn a_cut_error_tells_no_missing_crate() {
+    let missing = "note: offline mode (via `--offline`) can\n";
+    let ran = |stderr: String| ConsoleRun {
+        exit_code: Some(101),
+        stderr,
+        ..ConsoleRun::default()
+    };
+    assert!(stopped_without_crate(&ran(missing.to_owned())));
+    let filled = missing.to_owned() + &"x".repeat(MAX_ZONE_C_OUTPUT_BYTES - missing.len());
+    assert!(!stopped_without_crate(&ran(filled)));
 }

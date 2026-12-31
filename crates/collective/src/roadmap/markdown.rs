@@ -8,6 +8,7 @@
 use std::collections::BTreeSet;
 
 use super::check::MAX_TEXT_CHARS;
+use super::decision::first_linked;
 use super::{Roadmap, State, Task};
 
 const FENCES: [&str; 2] = ["```", "~~~"];
@@ -159,14 +160,12 @@ impl Item {
             stage.is_some_and(|stage| stage.eq_ignore_ascii_case(DONE_STAGE))
         });
         (!name.is_empty()).then(|| Task {
-            id: None,
             number,
-            name,
             stage: self.stage,
             needs: needs(&self.text),
-            owner: None,
             state: done.then_some(State::Done),
-            source: None,
+            adr: first_linked(&self.text).map(str::to_owned),
+            ..Task::new(name)
         })
     }
 }
@@ -234,7 +233,7 @@ fn short(text: &str) -> &str {
 
 /// The start of `text` without the marks of Markdown, and with the text of
 /// each link only.
-fn plain(text: &str) -> String {
+pub(super) fn plain(text: &str) -> String {
     let end = text.char_indices().nth(MAX_PLAIN_CHARS);
     let text = &text[..end.map_or(text.len(), |(at, _)| at)];
     let mut plain = String::with_capacity(text.len());
@@ -254,7 +253,7 @@ fn plain(text: &str) -> String {
 }
 
 /// `text` as long as a task may have it.
-fn cut(text: &str) -> String {
+pub(super) fn cut(text: &str) -> String {
     if text.chars().count() <= MAX_TEXT_CHARS {
         return text.to_owned();
     }

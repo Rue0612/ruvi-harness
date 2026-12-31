@@ -4,6 +4,7 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
+use ruvi_harnessd::proofs::GATES_NODE_ID;
 use ruvi_harnessd::walkthrough::{MAX_NODE_BODY_CHARS, clip};
 use ruvi_harnessd::worktrees::BRANCH_PREFIX;
 use ruvi_plugin_sdk::tokio::host::Host;
@@ -11,7 +12,8 @@ use serde_json::{Value, json};
 
 use ruvi_plugin_sdk::protocol::{Level, STALE_VERSION, methods};
 
-use crate::review::{assemble_review, nodes_of, point_into};
+use crate::review::{Work, assemble_review, nodes_of, point_into};
+use crate::review_heads::Agent;
 use crate::review_proofs::OpenedReview;
 
 /// How often a join starts over because the user was typing in the file.
@@ -64,6 +66,9 @@ pub(crate) async fn rejoin(host: &Host, opened: &OpenedReview) -> RejoinOutcome 
         if !all_held && files.proposed == opened.files.proposed {
             return RejoinOutcome::Unchanged;
         }
+        if all_held && opened.files.waits && files.held.is_empty() {
+            return RejoinOutcome::Unchanged;
+        }
         if all_held && opened.files.proposed.is_empty() {
             return RejoinOutcome::AllHeld(Box::new(OpenedReview {
                 files,
@@ -72,7 +77,7 @@ pub(crate) async fn rejoin(host: &Host, opened: &OpenedReview) -> RejoinOutcome 
         }
         let changes = if all_held {
             // Ruvi can't show a review of no file, nor close one.
-            nothing_in(opened)
+            nothing_in(&opened.work, opened.files.proposed_paths.iter())
         } else {
             files.proposed.clone()
         };
@@ -103,11 +108,10 @@ pub(crate) async fn rejoin(host: &Host, opened: &OpenedReview) -> RejoinOutcome 
     }
 }
 
-/// Changes that propose nothing for each file of `opened`: its description
-/// says why, and the user can end it.
-fn nothing_in(opened: &OpenedReview) -> Vec<Value> {
-    let root = &opened.work.target.project_root;
-    let paths = opened.files.proposed_paths.iter();
+/// Changes that propose nothing for each of `paths` in the review of `work`:
+/// its description says why, and the user can end it.
+pub(crate) fn nothing_in<'a>(work: &Work, paths: impl Iterator<Item = &'a String>) -> Vec<Value> {
+    let root = &work.target.project_root;
     paths
         .map(|path| json!({ "path": root.join(path), "edits": [] }))
         .collect()
@@ -291,4 +295,24 @@ pub(crate) fn changed_nodes(
     let changed = changed.cloned().collect();
     (joined.raw_nodes, joined.nodes) = (raw_nodes, nodes);
     changed
+}
+
+/// Updates `shown` with the ids of `nodes` and returns the ids of nodes that
+/// were shown before and are no longer present.
+pub(crate) fn update_shown(shown: &mut BTreeSet<String>, nodes: &[Value]) -> BTreeSet<String> {
+    let now: BTreeSet<String> = nodes
+        .iter()
+        .filter_map(|node| node["id"].as_str().map(str::to_owned))
+        .collect();
+    // The box that said "testing again" takes the place of the checks.
+    let mut before = std::mem::replace(shown, now.clone());
+    if !before.is_empty() {
+        before.insert(GATES_NODE_ID.to_owned());
+    }
+    before.difference(&now).cloned().collect()
+}
+
+/// `agent` with its project's folder without symbolic links.
+pub(crate) fn resolve((root, id): Agent) -> Agent {
+    (root.canonicalize().unwrap_or(root), id)
 }

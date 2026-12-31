@@ -219,14 +219,8 @@ pub(crate) async fn open_log_view(host: &Host, review: u64, errors: &[String]) {
         title: Some(format!("Proof log · Review {review}")),
         width: Some(LOG_WIDTH),
         height: Some(LOG_HEIGHT),
-        list: false,
-        cursor: None,
-        selectable: None,
-        field: None,
-        copy: None,
-        details: Vec::new(),
         lines: log_lines(errors),
-        keys: Vec::new(),
+        ..View::default()
     };
     if let Err(err) = host.request::<_, ViewRef>(methods::UI_OPEN, &view).await {
         crate::plugin::show(host, true, Level::Error, err.message).await;

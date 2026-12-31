@@ -1,5 +1,5 @@
-//! The tools of the project's chat: those that only read, and two of its
-//! own. What is not on the list doesn't exist for its agent, also when the
+//! The tools of the project's chat: those that only read, and three of its
+//! own, one of which opens an agent (decision `0117`). What is not on the list doesn't exist for its agent, also when the
 //! service behind it has it.
 
 use std::fmt::Write as _;
@@ -24,11 +24,14 @@ use crate::chats::handover_line;
 use crate::chats::messages::Block;
 use crate::project_chat::told::is_spoken;
 use crate::supervisor::Supervisor;
+use crate::supervisor_open_agent::OpenAgent;
 
 /// Tool name: older messages of this chat.
 pub(crate) const TOOL_CHAT_SEARCH: &str = "chat_search";
 /// Tool name: how the agents and goals are doing.
 pub(crate) const TOOL_PROJECT_STATUS: &str = "project_status";
+/// Tool name: opens an agent for a part of the user's message.
+pub(crate) const TOOL_OPEN_AGENT: &str = "open_agent";
 /// The tools of every agent that the project's chat has too. None of them
 /// changes anything or runs a command that the model writes.
 const READING_TOOLS: &[&str] = &[
@@ -46,7 +49,7 @@ const READING_TOOLS: &[&str] = &[
 /// Most bytes of messages in one answer.
 const FOUND_BYTES: usize = 12 * 1024;
 
-/// `inner`'s tools, narrowed to [`READING_TOOLS`], with the chat's own two.
+/// `inner`'s tools, narrowed to [`READING_TOOLS`], with the chat's own.
 pub(crate) struct ProjectChatTools {
     inner: Arc<dyn AgentToolService>,
     supervisor: Supervisor,
@@ -97,6 +100,10 @@ impl ProjectChatTools {
                     |agent| self.supervisor.work_of(&self.root, &agent),
                 )
             })),
+            TOOL_OPEN_AGENT => Some(parse(arguments).and_then(|asked: OpenAgent| {
+                self.supervisor
+                    .open_from_chat(&self.chat, &self.root, &asked)
+            })),
             _ => None,
         }
     }
@@ -119,7 +126,7 @@ impl AgentToolService for ProjectChatTools {
                 let mut response = self.inner.handle(caller, message)?;
                 let tools = response.pointer_mut("/result/tools")?.as_array_mut()?;
                 tools.retain(|tool| tool["name"].as_str().is_some_and(is_reading));
-                tools.extend([search_definition(), status_definition()]);
+                tools.extend([search_definition(), status_definition(), open_definition()]);
                 Some(response)
             }
             Some(TOOLS_CALL) => {
@@ -221,6 +228,32 @@ fn status_definition() -> Value {
         "inputSchema": {
             "type": "object",
             "properties": { "agent": { "type": "string" } }
+        }
+    })
+}
+
+fn open_definition() -> Value {
+    json!({
+        "name": TOOL_OPEN_AGENT,
+        "description": "Opens an agent that does a part of what the user's last message asks for. \
+                        It gets that message word for word, `task` and `places`, and works on its \
+                        own. One agent for each thing that is separate.",
+        "inputSchema": {
+            "type": "object",
+            "required": ["task"],
+            "properties": {
+                "task": {
+                    "type": "string",
+                    "description": "Its part, on one short line in the user's language. The user \
+                                    sees it as the agent's title."
+                },
+                "places": {
+                    "type": "array",
+                    "items": { "type": "string" },
+                    "description": "Files or folders of the project to start from, each only its \
+                                    path, such as `src/lib.rs:120`."
+                }
+            }
         }
     })
 }

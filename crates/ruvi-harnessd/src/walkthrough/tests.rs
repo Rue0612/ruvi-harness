@@ -18,6 +18,8 @@ mod deleted;
 mod hidden;
 #[path = "layout_tests.rs"]
 mod layout_tests;
+#[path = "node_id_tests.rs"]
+mod node_ids;
 #[path = "runs_tests.rs"]
 mod runs;
 
@@ -172,7 +174,7 @@ fn a_turn_becomes_cohorts_risks_and_links() {
     let save = &node(&flow, "sym:src/store.rs:save:fn")["card"]["lines"][0];
     assert_eq!(
         *save,
-        json!([shown("~ changed", "warn"), shown(" · no test", "warn")])
+        json!([shown("~ changed", "info"), shown(" · no test", "warn")])
     );
     assert_eq!(
         line("sym:src/store.rs:old:fn"),

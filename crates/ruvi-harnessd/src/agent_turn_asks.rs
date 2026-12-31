@@ -11,11 +11,13 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::agent_team::{TeamChoice, TeamQuestion};
 
-/// One agent or a team? And where the answer goes.
+/// What a tool says to the user.
 #[derive(Debug)]
-struct Ask {
-    question: TeamQuestion,
-    answer: Sender<Option<TeamChoice>>,
+enum Ask {
+    /// One agent or a team? And where the answer goes.
+    Choose(TeamQuestion, Sender<Option<TeamChoice>>),
+    /// A line to read, with no answer.
+    Tell(String),
 }
 
 /// Where one agent's tools ask the user of the current turn.
@@ -37,10 +39,19 @@ impl TurnAsks {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .as_ref()?
-            .send(Ask { question, answer })
+            .send(Ask::Choose(question, answer))
             .ok()?;
         let choice = wait.recv().ok()?;
         choice.filter(|_| !self.stopped.load(Ordering::Acquire))
+    }
+
+    /// Shows `line` in the chat of the turn that runs, if one does.
+    pub fn tell(&self, line: String) {
+        let turn = self.turn.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(turn) = turn.as_ref() {
+            // The turn may have just ended.
+            let _ = turn.send(Ask::Tell(line));
+        }
     }
 
     /// Makes every answer from now on count for nothing, also to a question the user still
@@ -90,14 +101,26 @@ pub struct IncomingAsks {
 
 impl IncomingAsks {
     /// Answers each question with `choose`, one at a time, until the turn
-    /// ends. A choice made after that does not count.
-    pub fn answer_with(self, mut choose: impl FnMut(&TeamQuestion) -> Option<TeamChoice>) {
+    /// ends, and gives each line to `tell`. A choice made after that does not
+    /// count.
+    pub fn answer_with(
+        self,
+        mut choose: impl FnMut(&TeamQuestion) -> Option<TeamChoice>,
+        mut tell: impl FnMut(&str),
+    ) {
         let ended = || self.ended.load(Ordering::Acquire);
         for ask in &self.receiver {
-            let choice = (!ended()).then(|| choose(&ask.question)).flatten();
+            let (question, answer) = match ask {
+                Ask::Choose(question, answer) => (question, answer),
+                Ask::Tell(line) => {
+                    tell(&line);
+                    continue;
+                }
+            };
+            let choice = (!ended()).then(|| choose(&question)).flatten();
             // The tool's thread may be gone with its agent, so a failed send
             // is fine.
-            let _ = ask.answer.send(choice.filter(|_| !ended()));
+            let _ = answer.send(choice.filter(|_| !ended()));
         }
     }
 }

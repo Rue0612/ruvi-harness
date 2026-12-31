@@ -6,8 +6,11 @@
 //! whoever shows them must also show their invisible characters.
 
 mod check;
+mod decision;
 mod markdown;
 
+#[cfg(test)]
+mod decision_tests;
 #[cfg(test)]
 mod markdown_tests;
 #[cfg(test)]
@@ -18,6 +21,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 pub use self::check::{MAX_TASKS, Problem};
+pub use self::decision::{DECISIONS_DIR, Decision, decision_number};
 
 /// Largest roadmap, in bytes.
 pub const MAX_ROADMAP_BYTES: usize = 256 * 1024;
@@ -53,12 +57,19 @@ pub struct Task {
     /// The person who has it. An agent never owns a task.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owner: Option<String>,
+    /// The id of the team it is for: an area of the project.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub team: Option<String>,
     /// How far it is; none when nobody started.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub state: Option<State>,
     /// Where it comes from, when that is another service.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<Source>,
+    /// The number of the decision it follows, as in the name of its file in
+    /// [`DECISIONS_DIR`]. The file may be missing: it can be on a branch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub adr: Option<String>,
 }
 
 /// How far a task is, as it is written.
@@ -149,6 +160,12 @@ impl Roadmap {
         }
     }
 
+    /// Whether a task has the id `id`.
+    #[must_use]
+    pub fn has(&self, id: &str) -> bool {
+        self.tasks.iter().any(|task| task.id.as_deref() == Some(id))
+    }
+
     /// The status of each task, in their order.
     #[must_use]
     pub fn statuses(&self) -> Vec<Status> {
@@ -177,6 +194,23 @@ impl Roadmap {
 }
 
 impl Task {
+    /// One with only a name.
+    #[must_use]
+    pub const fn new(name: String) -> Self {
+        Self {
+            id: None,
+            number: None,
+            name,
+            stage: None,
+            needs: Vec::new(),
+            owner: None,
+            team: None,
+            state: None,
+            source: None,
+            adr: None,
+        }
+    }
+
     /// What `needs` may call it.
     fn names(&self) -> impl Iterator<Item = &str> {
         self.number.as_deref().into_iter().chain(self.id.as_deref())

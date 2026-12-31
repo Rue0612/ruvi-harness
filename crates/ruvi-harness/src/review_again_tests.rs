@@ -3,6 +3,7 @@
 
 use std::time::Duration;
 
+use ruvi_harnessd::proofs::GATES_NODE_ID;
 use ruvi_harnessd::review::text_sha256;
 use ruvi_harnessd::socket::DEFAULT_SOCKET_NAME;
 use ruvi_plugin_sdk::protocol::methods;

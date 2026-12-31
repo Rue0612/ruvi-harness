@@ -23,6 +23,7 @@ use crate::agent_shell_cargo_zone::cargo_env;
 use crate::agent_zone_c::{
     CommandSetup, ConsoleRun, NOT_STARTED, ShellAnswer, ZoneCCommand, answer_with, first_lines,
 };
+use crate::quotas::LeaseKind;
 use crate::shared::say;
 
 /// Tool name: run one command that the user allowed.
@@ -272,6 +273,7 @@ impl CommandRunner for ZoneCAllowed {
             fixed,
             env: &cargo_env(home.as_deref(), false),
             timeout: DEFAULT_CONSOLE_TIMEOUT,
+            place: LeaseKind::Command,
         };
         self.zone.run(&setup, command.args())
     }

@@ -205,7 +205,7 @@ impl WorktreeStore {
             .run(&["rev-parse", "--path-format=absolute", "--git-common-dir"])
             .map_err(|err| match err {
                 GitError::Failed { .. } => WorktreeError::NotARepo(project.to_path_buf()),
-                refused @ GitError::Refused(_) => refused.into(),
+                other => other.into(),
             })?;
         let project_dir = PathBuf::from(common);
         // The main worktree is the parent of the common `.git` directory; a
@@ -327,6 +327,11 @@ impl WorktreeStore {
     pub(crate) fn changed_paths(&self, id: &str) -> Result<Vec<String>, WorktreeError> {
         let worktree = self.get(id)?;
         changes::paths(&self.worktree_git(&worktree)?, &worktree.path)
+    }
+
+    /// Whether `worktree` has files that a checkpoint would commit.
+    pub(crate) fn has_uncommitted(&self, worktree: &AgentWorktree) -> Result<bool, WorktreeError> {
+        Ok(changes::changes(&self.worktree_git(worktree)?, &worktree.path)?.dirty)
     }
 
     /// Git run against the files of `worktree`.

@@ -10,8 +10,8 @@ A page doesn't repeat what [`docs/decisions/`](../decisions/README.md) and the [
 | --- | --- |
 | Start screen | [start.md](start.md) |
 | Chat with an agent, and the saved chats | [chat.md](chat.md) |
-| Map of the agents | [agents-map.md](agents-map.md) |
-| Plan of the project, as map and board | [plan.md](plan.md) |
+| The project: teams, board and timeline | [project.md](project.md) |
+| Everything that waits | [everything-that-waits.md](everything-that-waits.md) |
 | AI models | [models.md](models.md) |
 | Spending limits | [limits.md](limits.md) |
 | Notifications | [notifications.md](notifications.md) |
@@ -23,7 +23,7 @@ A page doesn't repeat what [`docs/decisions/`](../decisions/README.md) and the [
 | Commands that agents may run | [commands.md](commands.md) |
 | Notes of the project | [notes.md](notes.md) |
 
-Sign-in, the map of teams and the pages of a team's plan have no page yet.
+Sign-in and the pages of a team's plan have no page yet.
 
 ## Differences between screens
 

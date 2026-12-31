@@ -3,7 +3,7 @@
 //! too old.
 
 use std::path::{Path, PathBuf};
-use std::sync::PoisonError;
+use std::sync::{Arc, PoisonError};
 
 use ruvi_harness_sandbox::ExecutionMode;
 use serde::Deserialize;
@@ -15,6 +15,7 @@ use crate::chats::{Chat, ChatError, ChatKey, Talk, WorksFor, now};
 use crate::last_agent;
 use crate::models::{ModelChoice, ModelUse};
 use crate::peer::PeerAsk;
+use crate::project_chat::opened::Message;
 use crate::project_chat::renew::{rested, start_again, starts_again};
 use crate::project_chat::{PROJECT_CHAT, TITLE, told};
 use crate::supervisor::{
@@ -66,6 +67,11 @@ impl Supervisor {
         let root = self.repo_root_of(&req.repo_path)?;
         let key = project_key_of(&root)?;
         let choice = self.project_chat_ai();
+        // The lines of the agents that the chat opened, from before.
+        let saved = || self.chats.list(&root).unwrap_or_default();
+        if self.project_chats.agents.read(&root, saved) {
+            self.agents.changes().tell();
+        }
         let mut is_there = match self.chats.load(&key) {
             Ok(_) => true,
             // Its messages may be only in memory.
@@ -88,11 +94,17 @@ impl Supervisor {
         }))
     }
 
-    /// Which AI answers: the orchestrator's choice, or else the default, the
-    /// agent started last, or the first one that starts.
+    /// Which AI answers in the project's chat.
     fn project_chat_ai(&self) -> Option<ModelChoice> {
+        self.ai_for(ModelUse::Orchestrator)
+    }
+
+    /// The AI for `what` when the user names none: the one chosen for it, or
+    /// else the default, the agent started last, or the first one that
+    /// starts.
+    pub(crate) fn ai_for(&self, what: ModelUse) -> Option<ModelChoice> {
         let alone = |agent| ModelChoice { agent, model: None };
-        self.chosen_model(ModelUse::Orchestrator)
+        self.chosen_model(what)
             .or_else(|| {
                 let last = last_agent::load(&self.shared);
                 last.filter(|agent| self.can_start(agent)).map(alone)
@@ -135,13 +147,17 @@ impl Supervisor {
         let turn = self.project_chats.turn(&key);
         // It guards no data, so a panic elsewhere left nothing half done.
         let _one = turn.lock().unwrap_or_else(PoisonError::into_inner);
-        let answer = self.project_chats.answer(&key);
+        let subject = req.goal.as_deref();
+        let subject = subject.map(|goal| self.subject(store.repo_root(), goal));
+        let message = Arc::new(Message::new(&req).about(subject.transpose()?));
+        let answer = self.project_chats.answer(&key, Arc::clone(&message));
+        req.message = Some(message);
         // It only reads, whatever the client asks for.
         req.mode = Some(ExecutionMode::Plan);
         req.confirm = false;
-        req.cancelled = Some(std::sync::Arc::clone(&answer.cancelled));
+        req.cancelled = Some(Arc::clone(&answer.cancelled));
         let slot = self.start_to_answer(&store, &key, &req.prompt)?;
-        let slot = std::sync::Arc::new(slot);
+        let slot = Arc::new(slot);
         answer.has(&slot);
         let answered = if req.keep {
             self.prompt_kept(&slot, req, peer)
@@ -327,7 +343,9 @@ fn new_chat(choice: ModelChoice) -> Chat {
         unread: true,
         memory: 0,
         works_for: WorksFor::default(),
+        plan_task: None,
         talk: Talk::default(),
+        opened: None,
     }
 }
 

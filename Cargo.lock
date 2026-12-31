@@ -119,7 +119,7 @@ dependencies = [
 
 [[package]]
 name = "collective"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -763,7 +763,7 @@ checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 
 [[package]]
 name = "ruvi-harness"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "ruvi-harness-sandbox",
  "ruvi-harnessd",
@@ -778,7 +778,7 @@ dependencies = [
 
 [[package]]
 name = "ruvi-harness-indexer"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "collective",
  "proc-macro2",
@@ -788,7 +788,7 @@ dependencies = [
 
 [[package]]
 name = "ruvi-harness-sandbox"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "aho-corasick",
  "landlock",
@@ -804,7 +804,7 @@ dependencies = [
 
 [[package]]
 name = "ruvi-harnessd"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "agent-client-protocol-schema",
  "collective",
@@ -822,8 +822,8 @@ dependencies = [
 
 [[package]]
 name = "ruvi-plugin-sdk"
-version = "0.4.0"
-source = "git+https://github.com/Rue0612/ruvi?rev=273072f8bd7a47be44635035bb4b4c228cbc1f2a#273072f8bd7a47be44635035bb4b4c228cbc1f2a"
+version = "0.5.0"
+source = "git+https://github.com/Rue0612/ruvi?rev=d3a918078d048dc8710b62e94583a889a08cfed5#d3a918078d048dc8710b62e94583a889a08cfed5"
 dependencies = [
  "rustix",
  "serde",

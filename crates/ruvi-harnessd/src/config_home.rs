@@ -102,6 +102,17 @@ pub struct KeysConfig {
     pub read_all: String,
     /// The map: lists all the teams, on the card of the project.
     pub all_teams: String,
+    /// On the project's card: copy the tasks of `TASKS.md` to the plan.
+    pub copy_tasks: String,
+    /// The map: shows everything that waits in the project or team of the
+    /// card.
+    pub all_waits: String,
+    /// There: marks the request under the cursor to be allowed once.
+    pub allow_call: String,
+    /// There: marks it to be denied.
+    pub deny_call: String,
+    /// There: sends the answers that are marked.
+    pub send_answers: String,
     /// The map: moves the few cards that make it read best.
     pub tidy_map: String,
     /// The map: puts back the cards of the last tidy-up.
@@ -224,6 +235,11 @@ impl Default for KeysConfig {
             read_goal: "r".to_owned(),
             read_all: "R".to_owned(),
             all_teams: "t".to_owned(),
+            copy_tasks: "c".to_owned(),
+            all_waits: "p".to_owned(),
+            allow_call: "y".to_owned(),
+            deny_call: "d".to_owned(),
+            send_answers: "S".to_owned(),
             tidy_map: "T".to_owned(),
             untidy_map: "U".to_owned(),
             start_plan: "y".to_owned(),

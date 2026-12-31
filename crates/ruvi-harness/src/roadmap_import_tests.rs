@@ -38,37 +38,25 @@ async fn the_tasks_are_added_only_with_a_yes() {
         root: daemon.root(),
         socket: daemon.socket().into(),
     };
-    let view = RoadmapView::default();
-    let opening = tokio::spawn({
-        let (view, host, source) = (view.clone(), ruvi.host.clone(), source.clone());
-        async move { view.open(&host, source).await }
-    });
-    let (method, opened) = ruvi.next(&json!({ "flow": 4 })).await;
-    assert_eq!(
-        (&*method, &opened["layout"]),
-        (methods::UI_FLOW_OPEN, &json!("around"))
-    );
-    opening.await.unwrap().unwrap();
-
-    let copy = json!({ "flow": 4, "node": "plan", "action": IMPORT });
-    assert!(!view.action(&ruvi.host, &json!({ "flow": 5, "action": IMPORT })));
-    assert!(view.action(&ruvi.host, &copy));
-    let (method, asked) = ruvi.next(&json!({ "choice": CANCEL })).await;
+    let host = ruvi.host.clone();
+    let copy = |choice: &str| {
+        let (host, source) = (host.clone(), source.clone());
+        let answer = json!({ "choice": choice });
+        (
+            tokio::spawn(async move { source.import(&host).await }),
+            answer,
+        )
+    };
+    let (copying, no) = copy(CANCEL);
+    let (method, asked) = ruvi.next(&no).await;
     assert_eq!(method, methods::UI_CONFIRM);
     assert_eq!(asked["title"], "Add 2 tasks to the plan?");
+    assert_eq!(copying.await.unwrap(), Ok(None));
     assert_eq!(source.read().await.unwrap(), []);
 
-    view.action(&ruvi.host, &copy);
-    ruvi.next(&json!({ "choice": ADD })).await;
-    let (method, shown) = ruvi.next(&Value::Null).await;
-    assert_eq!(
-        (&*method, &shown["flow"]),
-        (methods::UI_FLOW_UPDATE, &json!(4))
-    );
-    let (_, told) = ruvi.next(&Value::Null).await;
-    assert_eq!(told["message"], "2 tasks added to the plan");
+    let (copying, yes) = copy(ADD);
+    ruvi.next(&yes).await;
+    let told = copying.await.unwrap().unwrap();
+    assert_eq!(told.as_deref(), Some("2 tasks added to the plan"));
     assert_eq!(source.read().await.unwrap().len(), 2);
-
-    view.closed(&json!({ "flow": 4 }));
-    assert!(!view.action(&ruvi.host, &copy));
 }

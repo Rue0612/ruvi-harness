@@ -8,11 +8,11 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use ruvi_harnessd::proofs::GATES_NODE_ID;
 use ruvi_plugin_sdk::tokio::host::Host;
 use serde_json::{Value, json};
 use tokio::sync::Mutex as Turn;
 
+use crate::review::Work;
 use crate::review_heads::{Agent, lock};
 #[cfg(test)]
 use crate::review_proofs::AGAIN_TITLE;
@@ -22,7 +22,7 @@ use crate::review_proofs::{
 };
 use crate::review_rejoin::{
     REJOIN_ACTION_ID, RejoinOutcome, StaleReason, apply_opened_change, clear_stale_ui, flow_update,
-    nodes_patch, rejoin, replace_opened, show_stale,
+    nodes_patch, rejoin, replace_opened, resolve, show_stale, update_shown,
 };
 use crate::review_stop::{new_run, stop, stop_if_outdated};
 use crate::review_words::{WRITING, ask};
@@ -165,6 +165,20 @@ impl Tests {
     pub(crate) fn waiting(&self, review: u64) -> Option<Arc<OpenedReview>> {
         let state = lock(&self.0);
         state.open.get(&review).map(|w| Arc::clone(&w.opened))
+    }
+
+    /// The files of `work` that an open review of its project changes too.
+    pub(crate) fn also_changed(&self, work: &Work) -> BTreeSet<String> {
+        let (root, _) = resolve((work.target.project_root.clone(), String::new()));
+        let own: BTreeSet<&str> = work.plan.changes.iter().map(|c| c.path.as_str()).collect();
+        lock(&self.0)
+            .open
+            .values()
+            .filter(|other| other.agent.0 == root)
+            .flat_map(|other| other.opened.work.plan.changes.iter().map(|c| &c.path))
+            .filter(|path| own.contains(path.as_str()))
+            .cloned()
+            .collect()
     }
 
     /// The open reviews that count on the code accepted in `review`: all of
@@ -468,16 +482,7 @@ impl Tests {
         let mut state = lock(&self.0);
         let waiting = state.open.get_mut(&review)?;
         waiting.proof_errors = errors;
-        let now: BTreeSet<String> = nodes
-            .iter()
-            .filter_map(|node| node["id"].as_str().map(str::to_owned))
-            .collect();
-        // The box that said "testing again" takes the place of the checks.
-        let mut before = std::mem::replace(&mut waiting.shown, now.clone());
-        if !before.is_empty() {
-            before.insert(GATES_NODE_ID.to_owned());
-        }
-        Some(before.difference(&now).cloned().collect())
+        Some(update_shown(&mut waiting.shown, nodes))
     }
 
     /// Whether nothing changed since `wanted` (or the review became stale);
@@ -488,11 +493,6 @@ impl Tests {
             !waiting.testing
         })
     }
-}
-
-/// `agent` with its project's folder without symbolic links.
-fn resolve((root, id): Agent) -> Agent {
-    (root.canonicalize().unwrap_or(root), id)
 }
 
 #[cfg(test)]

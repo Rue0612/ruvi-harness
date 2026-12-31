@@ -13,6 +13,7 @@ fn run(exit_code: i32, stdout: &str, stderr: &str) -> ConsoleRun {
         stdout: stdout.to_owned(),
         stderr: stderr.to_owned(),
         timed_out: false,
+        ..ConsoleRun::default()
     }
 }
 

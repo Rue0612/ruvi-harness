@@ -6,6 +6,7 @@
 //! session forking.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
 use ruvi_harness_sandbox::Launch;
@@ -21,6 +22,7 @@ use super::{
     ModelDescriptor, PromptRequest, QuotaExhaustedEvent, SessionHandle, SessionOpenRequest,
     TurnHooks, TurnReport,
 };
+use crate::turn_waits::TurnWaits;
 
 /// Wire protocol version spoken with external `ruvi-harness-driver` binaries.
 pub const DRIVER_PROTOCOL_VERSION: u32 = 1;
@@ -144,6 +146,13 @@ impl DriverBackend {
         self
     }
 
+    /// The time that commands of the agent wait for their turn is not counted.
+    #[must_use]
+    pub(crate) fn with_turn_waits(mut self, waits: Arc<TurnWaits>) -> Self {
+        self.transport.turn_waits = waits;
+        self
+    }
+
     /// Requests the driver to fork `session_id` into a new handle for parallel
     /// exploration or A/B comparison.
     pub fn fork_session(
@@ -226,11 +235,11 @@ impl AgentBackend for DriverBackend {
         })?;
         let mut events = Vec::new();
         let mut quota_exhausted: Option<QuotaExhaustedEvent> = None;
-        let turn_timeout = self.transport.turn_timeout();
+        let (timeout, waits) = self.transport.turn_limit();
         let raw = self.transport.ensure_transport()?.call_turn(
             methods::PROMPT,
             &params,
-            turn_timeout,
+            (timeout, &waits),
             |writer, msg| {
                 if let (Some(id), Some(method)) = (msg.get("id"), msg.get("method")) {
                     if method.as_str() == Some(methods::REQUEST_PERMISSION) {
