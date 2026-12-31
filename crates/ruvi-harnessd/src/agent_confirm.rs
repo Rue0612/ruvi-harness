@@ -59,7 +59,8 @@ pub fn decide<'p>(
             match confirm_params(ctx.info, request, ctx.timeout) {
                 None => PermissionDecision::TooLong,
                 Some(params) => {
-                    let _asking = ctx.activity.asking(request);
+                    let waits = !peer.keeps(AGENT_CONFIRM);
+                    let _asking = waits.then(|| ctx.activity.asking(request));
                     answer(peer.ask(AGENT_CONFIRM, &params, ctx.timeout).as_ref())
                 }
             }

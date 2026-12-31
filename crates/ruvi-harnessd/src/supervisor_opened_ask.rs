@@ -59,6 +59,10 @@ impl PeerAsk for KeptAsks<'_, '_> {
         }
     }
 
+    fn keeps(&self, method: &str) -> bool {
+        method == AGENT_CONFIRM
+    }
+
     fn notify(&mut self, method: &str, params: &Value) {
         if let Some(peer) = self.peer.as_deref_mut() {
             peer.notify(method, params);
