@@ -6,7 +6,7 @@ use ruvi_plugin_sdk::tokio::host::Host;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::{CodeMapScreen, Folders, State, Suggested, call};
+use super::{CodeMapScreen, Folders, Source, State, Suggested, call};
 use crate::code_map_organize::{How, Taken};
 use crate::models_view::ask;
 
@@ -42,11 +42,7 @@ impl CodeMapScreen {
         let Some(source) = source else {
             return;
         };
-        tokio::spawn(async move {
-            let params = json!({ "repoPath": source.root });
-            // One that ended meanwhile has nothing to stop.
-            let _ = ask(&source.socket, "code/organize_stop", params).await;
-        });
+        tokio::spawn(async move { stop(&source).await });
     }
 
     fn take(&self, host: &Host, taken: Taken) -> bool {
@@ -69,6 +65,8 @@ impl CodeMapScreen {
             Some((state.source.clone(), state.flow, program.dir.clone()))
         });
         let Some((source, flow, dir)) = about else {
+            // The map closed while the window opened.
+            self.organize.done(host, view).await;
             return;
         };
         let (way, words) = how.wire();
@@ -124,6 +122,13 @@ impl CodeMapScreen {
             None => Ok(()),
         }
     }
+}
+
+/// Ends what the daemon organizes now.
+pub(super) async fn stop(source: &Source) {
+    let params = json!({ "repoPath": source.root });
+    // One that ended meanwhile has nothing to stop.
+    let _ = ask(&source.socket, "code/organize_stop", params).await;
 }
 
 impl State {

@@ -14,7 +14,7 @@ use collective::cartography::places::{Places, arrange};
 use collective::team::suggest::folders::{Folders, follow_code};
 use serde::{Deserialize, Serialize};
 
-use crate::shared::SharedDir;
+use crate::shared::{Changing, SharedDir};
 
 /// How the file of a project ends.
 const SUFFIX: &str = ".places.json";
@@ -55,10 +55,19 @@ impl SavedPlaces {
         read.unwrap_or_default()
     }
 
-    fn save(&self, places: &ProgramPlaces) -> io::Result<()> {
-        let changing = self.dir.change()?;
+    fn save(&self, changing: &Changing, places: &ProgramPlaces) -> io::Result<()> {
         let bytes = serde_json::to_vec(places)?;
-        self.dir.write(&changing, &self.name, &bytes)
+        self.dir.write(changing, &self.name, &bytes)
+    }
+
+    /// Saves `now`, found from `before`, unless the file changed meanwhile:
+    /// the folders that the user kept then must stay.
+    fn save_after(&self, before: &ProgramPlaces, now: &ProgramPlaces) -> io::Result<()> {
+        let changing = self.dir.change()?;
+        if self.load() == *before {
+            self.save(&changing, now)?;
+        }
+        Ok(())
     }
 
     /// Where the parts of `programs` are. One that was not here before gets
@@ -91,7 +100,7 @@ impl SavedPlaces {
             })
             .collect();
         if now != before {
-            let _ = self.save(&now);
+            let _ = self.save_after(&before, &now);
         }
         now
     }
@@ -105,12 +114,13 @@ impl SavedPlaces {
     /// Keeps `folders` for the program in `dir`, whose places are there
     /// since its map was shown. Answers whether they are.
     pub(crate) fn keep_folders(&self, dir: &str, folders: Folders) -> io::Result<bool> {
+        let changing = self.dir.change()?;
         let mut programs = self.load();
         let Some(kept) = programs.get_mut(dir) else {
             return Ok(false);
         };
         kept.folders = folders;
-        self.save(&programs)?;
+        self.save(&changing, &programs)?;
         Ok(true)
     }
 }

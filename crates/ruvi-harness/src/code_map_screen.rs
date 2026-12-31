@@ -201,7 +201,8 @@ impl CodeMapScreen {
     }
 
     /// Takes a `ui/flow/closed`: the user saw the map, so the next one
-    /// compares with it.
+    /// compares with it. Its window goes too, with the agent that works for
+    /// it.
     pub fn flow_closed(&self, host: &Host, params: &Value) {
         let closed = {
             let mut open = self.lock();
@@ -210,8 +211,12 @@ impl CodeMapScreen {
         let Some(State { source, code, .. }) = closed else {
             return;
         };
+        let works = self.organize.leave(host);
         let host = host.clone();
         tokio::spawn(async move {
+            if works {
+                organize::stop(&source).await;
+            }
             let params = json!({ "repoPath": source.root, "commit": code.commit });
             if let Err(problem) = ask(&source.socket, "code/seen", params).await {
                 show(&host, true, Level::Warn, problem).await;

@@ -92,3 +92,23 @@ fn folders_that_the_user_keeps_are_there_the_next_time() {
         "from above all stays"
     );
 }
+
+/// Two windows of Ruvi: one keeps folders while the other reads the code.
+#[test]
+fn folders_kept_meanwhile_stay() {
+    let dir = tempfile::tempdir().unwrap();
+    let saved = SavedPlaces::new(SharedDir::new(dir.path()), "key");
+    let mut programs = program(&[("a", &[]), ("b", &[])]);
+    let _ = saved.of(&programs, |_| Folders::new());
+    let kept = held(&[("work", &["a", "b"])]);
+    programs.insert("new".to_owned(), programs["app"].clone());
+    let _ = saved.of(&programs, |_| {
+        assert!(saved.keep_folders("app", kept.clone()).unwrap());
+        Folders::new()
+    });
+    assert_eq!(saved.folders_of("app"), kept);
+    // The next look has both.
+    let both = saved.of(&programs, |_| Folders::new());
+    assert_eq!(both["app"].folders, kept);
+    assert!(both.contains_key("new"));
+}

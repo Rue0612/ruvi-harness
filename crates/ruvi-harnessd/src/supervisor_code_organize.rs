@@ -20,6 +20,7 @@ use crate::chats::{ChatKey, Hold};
 use crate::code_organize::{ORGANIZER, again, check, folders_of, question};
 use crate::git_reader::ObjectId;
 use crate::models::ModelChoice;
+use crate::organizing::Request;
 use crate::project_chat::Answer;
 use crate::supervisor::leases::turn_text;
 use crate::supervisor::{
@@ -86,6 +87,9 @@ impl Supervisor {
             return Err((INVALID_PARAMS, NO_WORDS.to_owned()));
         }
         let store = self.code_store(&req.repo_path)?;
+        let key = ChatKey::new(store.repo_root(), ORGANIZER).map_err(err_code(CHAT_ERROR))?;
+        // From here on, a stop reaches it.
+        let request = self.organizing.enter(&key);
         let fail = |err: String| (INTERNAL_ERROR, err);
         let head = store.head().map_err(|err| fail(err.to_string()))?;
         let commit = ObjectId::parse(&head).map_err(|err| fail(err.to_string()))?;
@@ -103,15 +107,17 @@ impl Supervisor {
         let parts = found.get(&req.dir).ok_or_else(no_program)?;
         let now = self.saved_places(&store).folders_of(&req.dir);
         let asked = question(parts, &about, &now, words);
-        let (folders, agent) = self.ask_organizer(&store, parts, asked)?;
+        let (folders, agent) = self.ask_organizer((&store, &key), &request, parts, asked)?;
         Ok(json!({ "folders": shown_folders(&folders), "by": agent }))
     }
 
-    /// Ends what [`Self::handle_code_organize`] asks now, if anything.
+    /// Ends every [`Self::handle_code_organize`] of the project, also one
+    /// whose agent didn't start yet.
     pub(crate) fn handle_code_organize_stop(&self, params: Value) -> RpcResult {
         let req: StopParams = parse_params(params)?;
         let root = self.repo_root_of(&req.repo_path)?;
         let key = ChatKey::new(&root, ORGANIZER).map_err(err_code(CHAT_ERROR))?;
+        self.organizing.stop(&key);
         self.project_chats.stop(&key);
         Ok(json!({}))
     }
@@ -132,18 +138,22 @@ impl Supervisor {
     /// Has an agent answer `asked` about `parts`: the folders, and its name.
     fn ask_organizer(
         &self,
-        store: &WorktreeStore,
+        (store, key): (&WorktreeStore, &ChatKey),
+        request: &Request<'_>,
         parts: &Parts,
         asked: String,
     ) -> Result<(Folders, String), RpcError> {
-        let key = ChatKey::new(store.repo_root(), ORGANIZER).map_err(err_code(CHAT_ERROR))?;
-        let turn = self.project_chats.turn(&key);
+        let turn = self.project_chats.turn(key);
         // It guards no data, so a panic elsewhere left nothing half done.
         let _one = turn.lock().unwrap_or_else(PoisonError::into_inner);
         let choice = self.project_chat_ai().ok_or_else(no_agent)?;
         let agent = choice.agent.clone();
-        let answer = self.project_chats.answer(&key);
-        let answered = self.start_organizer(store, &key, choice).and_then(|slot| {
+        let answer = self.project_chats.answer(key);
+        // A stop from now on ends the answer.
+        if request.is_stopped() {
+            return Err((CANCELLED, STOPPED.to_owned()));
+        }
+        let answered = self.start_organizer(store, key, choice).and_then(|slot| {
             let slot = Arc::new(slot);
             answer.has(&slot);
             self.organize(&slot, &answer, parts, asked)
@@ -151,7 +161,7 @@ impl Supervisor {
         let stopped = answer.is_cancelled();
         // Its files go only once nothing uses them.
         drop(answer);
-        self.forget_organizer(store, &key);
+        self.forget_organizer(store, key);
         if stopped {
             return Err((CANCELLED, STOPPED.to_owned()));
         }

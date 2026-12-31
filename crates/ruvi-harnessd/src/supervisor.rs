@@ -23,6 +23,7 @@ use crate::lifetime::Lifetime;
 use crate::limits::Limits;
 use crate::models::Models;
 use crate::notices::Notices;
+use crate::organizing::Organizing;
 use crate::peer::PeerAsk;
 use crate::plan_limits::PlanLimits;
 use crate::project_chat::ProjectChats;
@@ -111,6 +112,7 @@ pub struct Supervisor {
     pub(crate) chats: Chats,
     /// The project's chat, and its answers that run.
     pub(crate) project_chats: ProjectChats,
+    pub(crate) organizing: Organizing,
     /// What agents found out about each project.
     pub(crate) memories: ProjectMemories,
     /// Bounded cache of verified `repo_path -> repo_root` resolutions.
@@ -189,6 +191,7 @@ impl Supervisor {
             requests: AccessRequests::default(),
             chats: Chats::new(collective.data_dir()),
             project_chats: ProjectChats::default(),
+            organizing: Organizing::default(),
             memories: ProjectMemories::new(collective.data_dir()),
             models: Models::new(&shared),
             limits: Limits::of(&shared),

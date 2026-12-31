@@ -251,9 +251,19 @@ impl OrganizeWindow {
         if self.lock().take_if(|open| open.view == view).is_none() {
             return false;
         }
-        let view = ViewRef { view: ViewId(view) };
-        let _ = host.request::<_, Value>(methods::UI_CLOSE, &view).await;
+        close(host, view).await;
         true
+    }
+
+    /// The map of the window is gone, so the window goes too. Whether it
+    /// worked, so that has to stop.
+    pub fn leave(&self, host: &Host) -> bool {
+        let Some(open) = self.lock().take() else {
+            return false;
+        };
+        let host = host.clone();
+        tokio::spawn(async move { close(&host, open.view).await });
+        matches!(open.page, Page::Works(_))
     }
 
     /// Takes a `ui/closed`. Whether the window worked, so that has to stop.
@@ -264,6 +274,12 @@ impl OrganizeWindow {
         let closed = self.lock().take_if(|open| open.view == view.0);
         closed.is_some_and(|open| matches!(open.page, Page::Works(_)))
     }
+}
+
+async fn close(host: &Host, view: u64) {
+    let view = ViewRef { view: ViewId(view) };
+    // The user may have closed it meanwhile.
+    let _ = host.request::<_, Value>(methods::UI_CLOSE, &view).await;
 }
 
 impl Open {

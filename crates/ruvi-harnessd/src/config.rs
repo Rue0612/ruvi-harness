@@ -157,7 +157,7 @@ pub struct HarnessConfig {
     /// `0` none is written to disk (`0033`).
     pub saved_chats_days: u32,
     /// Days the code map remembers which commit the user saw last. `0`
-    /// writes nothing to disk (harness decision `0115`).
+    /// saves no commit (harness decision `0115`).
     pub code_map_days: u32,
     /// Has the agent explain its work on the map of each review, for tokens
     /// (`docs/walkthrough-design.md` §5).

@@ -112,15 +112,16 @@ async fn suggested_folders_are_the_users_only_after_a_yes() {
     assert_eq!(asked[2]["params"]["how"], "jobs");
 }
 
-#[tokio::test]
-async fn an_agent_whose_window_closes_is_stopped_and_not_heard() {
-    let dir = tempfile::tempdir().unwrap();
+type Asked = Arc<Mutex<Vec<String>>>;
+
+/// A daemon whose agent answers once it is told to, and what it was asked.
+fn slow_agent(dir: &Path) -> (std::sync::mpsc::Sender<()>, Asked) {
     let (tell, told) = std::sync::mpsc::channel::<()>();
     let told = Mutex::new(told);
     let map = answers().remove(0).1;
     let asked = Arc::new(Mutex::new(Vec::new()));
     let seen = Arc::clone(&asked);
-    serve(dir.path().join(DEFAULT_SOCKET_NAME), move |request| {
+    serve(dir.join(DEFAULT_SOCKET_NAME), move |request| {
         let method = request["method"].as_str().unwrap().to_owned();
         let result = match method.as_str() {
             "code/map" => map.clone(),
@@ -133,16 +134,39 @@ async fn an_agent_whose_window_closes_is_stopped_and_not_heard() {
         seen.lock().unwrap().push(method);
         Some(json!({ "id": request["id"], "result": result }))
     });
+    (tell, asked)
+}
+
+async fn until_asked(asked: &Asked, method: &str) {
+    while !asked.lock().unwrap().iter().any(|one| one == method) {
+        tokio::task::yield_now().await;
+    }
+}
+
+#[tokio::test]
+async fn an_agent_whose_map_closes_is_stopped_with_its_window() {
+    let dir = tempfile::tempdir().unwrap();
+    let (tell, asked) = slow_agent(dir.path());
+    let (screen, mut ruvi) = opened(dir.path()).await;
+    choose(&screen, &mut ruvi, "an agent reads").await;
+    screen.flow_closed(&ruvi.host, &json!({ "flow": FLOW }));
+    let closed = ruvi.take(methods::UI_CLOSE, &Value::Null).await;
+    assert_eq!(closed, json!({ "view": WINDOW }));
+    until_asked(&asked, "code/organize_stop").await;
+    until_asked(&asked, "code/seen").await;
+    tell.send(()).unwrap();
+    until_asked(&asked, "code/organize").await;
+    assert!(ruvi.is_quiet());
+}
+
+#[tokio::test]
+async fn an_agent_whose_window_closes_is_stopped_and_not_heard() {
+    let dir = tempfile::tempdir().unwrap();
+    let (tell, asked) = slow_agent(dir.path());
     let (screen, mut ruvi) = opened(dir.path()).await;
     choose(&screen, &mut ruvi, "an agent reads").await;
     screen.view_closed(&json!({ "view": WINDOW }));
-    while !asked
-        .lock()
-        .unwrap()
-        .contains(&"code/organize_stop".to_owned())
-    {
-        tokio::task::yield_now().await;
-    }
+    until_asked(&asked, "code/organize_stop").await;
     tell.send(()).unwrap();
     // The late answer changes nothing: the next call is another one's.
     press(&screen, &ruvi, NEXT);
