@@ -102,7 +102,11 @@ impl Mutations {
 
     /// Everything the map `flow` offers once it also offers `other`, or
     /// nothing else: an update replaces all the actions of a map.
-    pub fn offering(&self, flow: &Value, other: Option<Value>) -> Value {
+    pub fn offering(&self, flow: &Value, mut other: Option<Value>) -> Value {
+        if let Some(other) = &mut other {
+            let label = other["label"].as_str().unwrap_or_default();
+            other["hint"] = json!(label.to_lowercase());
+        }
         match self.lock().get_mut(&flow.to_string()) {
             Some(open) => {
                 open.other = other;

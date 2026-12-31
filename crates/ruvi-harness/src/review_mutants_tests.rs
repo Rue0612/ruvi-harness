@@ -80,7 +80,10 @@ fn another_run_replaces_what_the_one_before_said() {
 /// What else the map offers stays while and after the tests are tested.
 #[test]
 fn a_run_keeps_the_other_action_of_the_map() {
-    let (mutations, retry) = (open(), json!({ "id": "proof-retry", "key": "r" }));
+    let (mutations, retry) = (
+        open(),
+        json!({ "id": "proof-retry", "label": "Retry", "key": "r" }),
+    );
     let ids = |actions: &Value| -> Vec<String> {
         let actions = actions.as_array().unwrap().iter();
         actions
@@ -96,10 +99,9 @@ fn a_run_keeps_the_other_action_of_the_map() {
     assert_eq!(ids(&offered), [MUTATE_ACTION_ID]);
     assert_eq!(offered[0]["hint"], MUTATE_HINT);
 
-    assert_eq!(
-        mutations.offering(&json!(2), Some(retry.clone())),
-        json!([retry])
-    );
+    let alone = mutations.offering(&json!(2), Some(retry));
+    assert_eq!(ids(&alone), ["proof-retry"]);
+    assert_eq!(alone[0]["hint"], "retry", "as the bar writes the others");
 }
 
 /// The agent's explanations can come after the results.
