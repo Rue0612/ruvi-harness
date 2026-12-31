@@ -95,7 +95,9 @@ impl Finding {
                 "The AI's test fails. It can't run on the old code, so only the AI says what is right"
             }
             Outcome::NotFromChange => "The AI's test fails without this change too",
-            Outcome::Unproven => "The AI's test didn't build or didn't end the same way twice",
+            Outcome::Unproven => {
+                "The AI's test proves nothing: it didn't run, build or end the same way twice"
+            }
             Outcome::Passes => return None,
         };
         let failed = proof.failed.as_ref();
