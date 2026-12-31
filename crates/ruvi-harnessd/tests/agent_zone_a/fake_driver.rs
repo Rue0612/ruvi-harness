@@ -30,7 +30,7 @@ use super::models::BARE_ENV;
 use super::models::{REFUSED, capabilities};
 use super::opened::{is_open_prompt, open_or_work};
 use super::plan::{self, PLAN_PROMPT};
-use super::project_chat::{CHANGE_PROMPT, change};
+use super::project_chat::{CHANGE_PROMPT, HEARD_PROMPT, change};
 use super::rules::{TOLD_PROMPT, told};
 use super::saved_chats::{REMEMBER_PROMPT, remember};
 use super::shell::{SHELL_COMMAND, SHELL_PROMPT};
@@ -190,6 +190,7 @@ fn answer(msg: &Value, opened: &Value) -> String {
         Some(CHANGE_PROMPT) => change(tool_answer),
         Some(REMEMBER_PROMPT) => remember(opened),
         Some(TOLD_PROMPT) => told(opened),
+        Some(prompt) if prompt.ends_with(HEARD_PROMPT) => prompt.to_owned(),
         Some(prompt) if is_open_prompt(prompt) => open_or_work(prompt),
         Some(prompt) if is_form_prompt(prompt) => talk(prompt),
         Some(prompt) if is_shared_prompt(prompt) => work_on_shared(prompt),

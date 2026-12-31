@@ -1,5 +1,7 @@
 //! Tests for what an agent gets that the project's chat opens.
 
+use serde_json::json;
+
 use super::*;
 use crate::project_chat::PROJECT_CHAT;
 use crate::test_agent::fixture;
@@ -39,4 +41,18 @@ fn no_agent_opens_without_a_message() {
     let asked = serde_json::from_str(r#"{ "task": "a" }"#).unwrap();
     let refused = fx.sup.open_from_chat(&key, &fx.repo, &asked);
     assert_eq!(refused.unwrap_err(), NO_MESSAGE);
+}
+
+/// A goal's work goes by its plan, not beside it.
+#[test]
+fn a_message_about_a_goal_opens_no_agent() {
+    let fx = fixture();
+    let key = ChatKey::new(&fx.repo, PROJECT_CHAT).unwrap();
+    let req = json!({ "repoPath": fx.repo, "id": PROJECT_CHAT, "prompt": "do it" });
+    let about = Some("the goal".to_owned());
+    let message = Message::new(&serde_json::from_value(req).unwrap()).about(about);
+    let _answer = fx.sup.project_chats.answer(&key, Arc::new(message));
+    let asked = serde_json::from_str(r#"{ "task": "a" }"#).unwrap();
+    let refused = fx.sup.open_from_chat(&key, &fx.repo, &asked);
+    assert_eq!(refused.unwrap_err(), ABOUT_A_GOAL);
 }

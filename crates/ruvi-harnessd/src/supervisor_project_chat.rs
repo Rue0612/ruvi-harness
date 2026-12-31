@@ -147,7 +147,9 @@ impl Supervisor {
         let turn = self.project_chats.turn(&key);
         // It guards no data, so a panic elsewhere left nothing half done.
         let _one = turn.lock().unwrap_or_else(PoisonError::into_inner);
-        let message = Arc::new(Message::new(&req));
+        let subject = req.goal.as_deref();
+        let subject = subject.map(|goal| self.subject(store.repo_root(), goal));
+        let message = Arc::new(Message::new(&req).about(subject.transpose()?));
         let answer = self.project_chats.answer(&key, Arc::clone(&message));
         req.message = Some(message);
         // It only reads, whatever the client asks for.

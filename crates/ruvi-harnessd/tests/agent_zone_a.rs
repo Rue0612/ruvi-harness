@@ -141,6 +141,7 @@ fn main() {
     project_chat::it_only_reads_and_takes_no_place();
     project_chat::a_conversation_goes_on_until_a_pause();
     project_chat::a_cancel_ends_the_answer();
+    project_chat::a_message_may_be_about_one_goal();
     project_chat::without_saved_chats_no_text_stays();
     opened::the_projects_chat_opens_agents();
     opened::an_opened_agent_saves_no_message();
