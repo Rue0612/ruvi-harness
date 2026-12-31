@@ -13,6 +13,7 @@ use serde::Serialize;
 
 use crate::agent_confirm::SUMMARY_LIMIT;
 use crate::agent_output::tool_line;
+use crate::agent_reason::Said;
 use crate::backend::AgentEvent;
 use crate::backend::permission::{PermissionRequest, cut_chars};
 use crate::hidden_chars::show_hidden;
@@ -87,6 +88,7 @@ impl Changes {
 #[derive(Debug, Default)]
 pub struct Activity {
     doing: Mutex<Doing>,
+    said: Mutex<Said>,
     changes: Arc<Changes>,
     waits: Arc<TurnWaits>,
 }
@@ -121,6 +123,7 @@ impl Activity {
         };
         Self {
             doing: Mutex::new(doing),
+            said: Mutex::default(),
             changes,
             waits,
         }
@@ -154,6 +157,23 @@ impl Activity {
         }
     }
 
+    fn said(&self) -> MutexGuard<'_, Said> {
+        self.said.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Why the agent makes the call in `request`, as it wrote right before
+    /// it. Empty when it gave no reason. Each reason is told once.
+    #[must_use]
+    pub fn reason_of(&self, request: &PermissionRequest) -> String {
+        self.said().reason_of(request)
+    }
+
+    /// The same for its call to `tool`, one of the harness.
+    #[must_use]
+    pub fn reason_of_tool(&self, tool: &str) -> String {
+        self.said().reason_of_tool(tool)
+    }
+
     /// Its task is `task`, whatever its first message says.
     pub fn name(&self, task: &str) {
         self.change(|doing| doing.task = Some(one_line(task, TASK_LIMIT)));
@@ -162,6 +182,7 @@ impl Activity {
     /// A turn starts with `message`. The agent is idle again once the
     /// returned guard is dropped.
     pub fn turn(&self, message: &str) -> Until<'_> {
+        *self.said() = Said::default();
         self.change(|doing| {
             doing.state = AgentState::Working;
             doing.now = None;
@@ -195,6 +216,7 @@ impl Activity {
 
     /// Keeps what `event` says the agent does.
     pub fn saw(&self, event: &AgentEvent) {
+        self.said().saw(event);
         let now = match event {
             AgentEvent::TextDelta { text } if !text.trim().is_empty() => WRITING.to_owned(),
             AgentEvent::ToolCall { tool, summary } => {

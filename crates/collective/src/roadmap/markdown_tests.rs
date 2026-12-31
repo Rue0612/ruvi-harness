@@ -130,6 +130,7 @@ fn a_long_hostile_line_is_read_at_once() {
     for text in [
         long("["),
         long("[a]("),
+        long("](docs/decisions/"),
         long(". "),
         long("needs "),
         format!("- [ ] a needs {}", needs.join(", ")),

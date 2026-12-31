@@ -36,6 +36,8 @@ use crate::worktrees::WorktreeStore;
 /// Stop reason of a turn ended by `agent/cancel`, in both protocols.
 pub(crate) const STOP_CANCELLED: &str = "cancelled";
 
+const ONLY_THE_PROJECTS_CHAT: &str = "only the project's chat answers about a goal";
+
 /// Longest `agent/list` waits for a change. A client that left meanwhile
 /// holds its connection until then.
 const LIST_WAIT: Duration = Duration::from_secs(30);
@@ -56,6 +58,9 @@ impl Supervisor {
         let req: AgentPromptParams = parse_params(params)?;
         if is_project_chat(&req.id) {
             return self.answer_in_project_chat(req, peer);
+        }
+        if req.goal.is_some() {
+            return Err((INVALID_PARAMS, ONLY_THE_PROJECTS_CHAT.to_owned()));
         }
         let slot = self.agent_slot(&req.repo_path, &req.id)?;
         if req.keep {
@@ -118,7 +123,9 @@ impl Supervisor {
         let images = copies_of(slot, &req.images)?;
         let accepted = slot.accepted.before_turn();
         self.make_ready(slot, &mut **backend)?;
+        let subject = req.message.as_ref().and_then(|m| m.subject.clone());
         let news = accepted.into_iter().chain(self.answers(slot));
+        let news = news.chain(subject);
         // Under the lock, so a queued prompt cannot replace them mid-turn.
         slot.editor_diagnostics.replace(req.diagnostics.as_ref());
         slot.marked.replace(req.marked);
@@ -247,6 +254,7 @@ impl Supervisor {
             "plans": self.list_plans(),
             "access": self.list_access(),
             "opened": self.project_chats.agents.list(&self.agents),
+            "planChanges": self.plan_changes.load(Ordering::Relaxed),
             "seen": seen,
         })
     }
