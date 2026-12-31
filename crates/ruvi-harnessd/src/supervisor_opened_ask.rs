@@ -30,8 +30,8 @@ use crate::team_asks::call_of;
 
 /// What the agent is told after the answers.
 const GO_ON: &str = "(The user answered what you asked. Go on with your part.)";
-/// The `writer` of the blocks that say why it could not.
-const PROBLEM: &str = "go-on";
+/// The `writer` of the blocks that say why it waits or could not.
+const NOTICE: &str = "go-on";
 /// The plan of the agent's AI ran out, as `agent/prompt` says it.
 const PLAN_IS_OUT: &str = "planIsOut";
 
@@ -149,7 +149,7 @@ impl Supervisor {
         if let Err((code, why)) = self.tell_answers(root, key, busy) {
             eprintln!("ruvi-harnessd: agent `{}` does not go on: {why}", key.id());
             if code != RESTARTING {
-                self.show_problem(key, &format!("It could not go on: {why}"));
+                self.show_notice(key, &format!("It could not go on: {why}"));
             }
         }
         // Only what went wrong leaves any.
@@ -161,6 +161,7 @@ impl Supervisor {
     }
 
     fn tell_answers(&self, root: &Path, key: &ChatKey, mut busy: Busy) -> Result<(), RpcError> {
+        let mut waits = false;
         loop {
             if let Some(slot) = self.agents.get(root, key.id()) {
                 // A turn that runs may use a yes by itself.
@@ -171,9 +172,13 @@ impl Supervisor {
             }
             let seen = self.agents.changes().count();
             let slot = match self.open_slot(root, key.id()) {
-                // It waits for a place, and doesn't keep the daemon.
-                Err((NOT_NOW, _)) if self.quotas.may_get_a_place() => {
+                // It waits for a place, also for one that this project has.
+                // Meanwhile it holds nothing, not even the daemon.
+                Err((NOT_NOW, why)) => {
                     drop(busy);
+                    if !std::mem::replace(&mut waits, true) {
+                        self.show_notice(key, &format!("It waits for a place: {why}"));
+                    }
                     self.agents.changes().wait(seen, LONGEST_WAIT);
                     busy = self.life.enter(Kind::Turn).ok_or_else(restarting)?;
                     continue;
@@ -189,14 +194,14 @@ impl Supervisor {
         }
     }
 
-    /// Says in the agent's chat why it could not go on.
-    fn show_problem(&self, key: &ChatKey, problem: &str) {
+    /// Says `text` in the agent's chat: why it waits, or could not go on.
+    fn show_notice(&self, key: &ChatKey, text: &str) {
         let at = now();
         let block = Block {
-            writer: PROBLEM.to_owned(),
+            writer: NOTICE.to_owned(),
             block: at,
             kind: "notice".to_owned(),
-            text: problem.to_owned(),
+            text: text.to_owned(),
             names: None,
             at: Some(at),
         };

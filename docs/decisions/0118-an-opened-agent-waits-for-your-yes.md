@@ -6,7 +6,7 @@ Accepted by Rue, 2026-12-29, as the fourth of the seven steps of [0110](./0110-o
 
 - **It waits with no time limit.** The agent is told that you will answer later, and ends its turn instead of holding its place. Its line says `needs you`. The question is still there after Ruvi or the daemon starts again.
 - **It is asked where you are.** The project's chat shows it at its end, with the agent's name, the whole input and the same answers as anywhere, plus `Open its chat`. While an answer runs there, a new question waits for its end. The agent's own chat asks it too, and one answer settles both.
-- **It goes on by itself.** Your answer starts one more turn of the agent, which hears what you said. When no agent may start then, it waits for a place.
+- **It goes on by itself.** Your answer starts one more turn of the agent, which hears what you said. When no agent may start then, it waits for a place, and its chat says so.
 - **A yes is for that exact call, once.** The daemon keeps the hash of the call that you saw. Another call, or the same one again, asks again.
 - **Requests for a command wait the same way** ([0102](./0102-an-agent-asks-for-a-command.md)). You still write the command. A yes makes the agent go on; a no is never told to it, as before.
 

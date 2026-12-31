@@ -176,6 +176,22 @@ fn answer(sup: &Supervisor, fx: &Fixture, asked: &Value, allow: bool) -> Result<
     call(sup, "agent/allow", &params)
 }
 
+fn take_every_place(sup: &Supervisor) -> Vec<Value> {
+    let params = json!({ "taskId": "other", "kind": "agent" });
+    let place = || call(sup, "quota/acquire", &params).ok();
+    std::iter::from_fn(place)
+        .map(|lease| lease["leaseId"].clone())
+        .collect()
+}
+
+/// Whether a block of the chat `id` starts with `text`.
+fn says(sup: &Supervisor, fx: &Fixture, id: &str, text: &str) -> bool {
+    let read = on(sup, fx, "chat/read", id).unwrap();
+    let blocks = read["blocks"].as_array().unwrap();
+    let starts = |block: &Value| block["text"].as_str().unwrap().starts_with(text);
+    blocks.iter().any(starts)
+}
+
 /// The call of an opened agent waits while nobody runs, also for another
 /// daemon, and the agent goes on by itself with each answer.
 pub fn an_opened_agent_waits_for_a_yes() {
@@ -197,8 +213,18 @@ pub fn an_opened_agent_waits_for_a_yes() {
     // agents of this daemon before.
     drop(sup);
     let sup = fx.supervisor(&exe);
+    // Every place is taken by this project itself, and it waits for one.
+    let leases = take_every_place(&sup);
     answer(&sup, fx, &asked, true).unwrap();
     assert!(answer(&sup, fx, &asked, true).is_err(), "it has its answer");
+    let id = agent.as_str().unwrap();
+    while !says(&sup, fx, id, "It waits for a place: ") {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    one(&sup, "working");
+    for lease in leases {
+        call(&sup, "quota/release", &json!({ "leaseId": lease })).unwrap();
+    }
     let again = one(&sup, "waiting");
     wait_for_no_agent(&sup);
     assert_eq!(again["asks"], asked["asks"]);
