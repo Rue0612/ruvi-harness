@@ -148,7 +148,7 @@ impl Supervisor {
         let _one = turn.lock().unwrap_or_else(PoisonError::into_inner);
         let choice = self.project_chat_ai().ok_or_else(no_agent)?;
         let agent = choice.agent.clone();
-        let answer = self.project_chats.answer(key);
+        let answer = self.project_chats.answer(key, None);
         // A stop from now on ends the answer.
         if request.is_stopped() {
             return Err((CANCELLED, STOPPED.to_owned()));
@@ -210,6 +210,7 @@ impl Supervisor {
                     confirm: false,
                     keep: false,
                     cancelled: Some(Arc::clone(&answer.cancelled)),
+                    message: None,
                     diagnostics: None,
                     marked: Vec::new(),
                     images: Vec::new(),

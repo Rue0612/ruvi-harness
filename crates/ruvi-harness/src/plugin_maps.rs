@@ -5,8 +5,8 @@ use serde_json::Value;
 
 use super::{Plugin, go_to, show};
 use crate::agents_map::{Chosen, OnMap};
-use crate::areas_state;
 use crate::home::About;
+use crate::{areas_state, code_map_screen};
 
 impl Plugin {
     /// Opens the map of agents, or goes to the open one.
@@ -36,6 +36,20 @@ impl Plugin {
         };
         let (screen, host) = (self.teams.clone(), self.host.clone());
         tokio::spawn(async move { screen.open(&host, source, from_map).await });
+    }
+
+    /// Opens the map of the project's code, or goes to the open one.
+    pub(in crate::plugin) fn open_code_map(&self) {
+        let Some((root, session)) = self.project().filter(|_| self.needs_ui("code-map")) else {
+            return;
+        };
+        let source = code_map_screen::Source {
+            root,
+            socket: session.socket(),
+            keys: session.config.keys.clone(),
+        };
+        let (screen, host) = (self.code_map.clone(), self.host.clone());
+        tokio::spawn(async move { screen.open(&host, source).await });
     }
 
     /// Takes a `ui/flow/action`, of a map or of a review's.

@@ -6,13 +6,14 @@ use std::time::Duration;
 use ruvi_harness_sandbox::ExecutionMode;
 use serde_json::{Value, json};
 
-use super::{CHUNK_LIMIT_BYTES, TURN_OUTPUT_LIMIT_BYTES, TurnRelay};
+use super::{CHUNK_LIMIT_BYTES, TURN_OUTPUT_LIMIT_BYTES, TurnRelay, opens_agent};
 use crate::agent_activity::Activity;
 use crate::agent_confirm::{ConfirmContext, INPUT_LIMIT, SUMMARY_LIMIT};
 use crate::agents::AgentInfo;
 use crate::backend::permission::{PermissionDecision, PermissionRequest};
 use crate::backend::{AgentEvent, TurnHooks};
 use crate::peer::{AGENT_OUTPUT, PeerAsk};
+use crate::project_chat::PROJECT_CHAT;
 
 const TURN: u64 = 7;
 
@@ -173,4 +174,13 @@ fn a_call_too_long_to_show_is_refused_with_a_status_line() {
     assert_eq!(peer.notes[0]["kind"], "status");
     let text = peer.notes[0]["text"].as_str().unwrap();
     assert!(text.starts_with("`Write` was refused"), "{text}");
+}
+
+#[test]
+fn only_the_projects_chat_opens_agents() {
+    for tool in ["open_agent", "mcp__ruvi-harness__open_agent"] {
+        assert!(opens_agent(PROJECT_CHAT, tool));
+        assert!(!opens_agent("a-1", tool));
+    }
+    assert!(!opens_agent(PROJECT_CHAT, "read_slice"));
 }

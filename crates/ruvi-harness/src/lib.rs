@@ -35,6 +35,8 @@ mod chat_feed;
 mod chat_history;
 mod chat_marks;
 #[cfg(unix)]
+mod chat_opened;
+#[cfg(unix)]
 mod chat_output;
 mod chat_queue;
 #[cfg(unix)]

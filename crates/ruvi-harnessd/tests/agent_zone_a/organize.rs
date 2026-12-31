@@ -15,6 +15,8 @@ use super::{Fixture, STALL_LIMIT, call, git};
 
 /// How the daemon asks after a wrong answer.
 const AGAIN_START: &str = "That can't be used";
+/// The project chat's tool that opens another agent.
+const TOOL_OPEN_AGENT: &str = "open_agent";
 /// What a tool that isn't there answers.
 const NO_SUCH_TOOL: &str = "unknown tool";
 /// Whether the agent, which is a process of its own, was told to be.
@@ -44,8 +46,10 @@ pub fn answer(prompt: &str) -> Option<String> {
     if can_write || !Path::new("src/disk.rs").exists() {
         return Some("it must read the files and change none".to_owned());
     }
-    let notes = tool_answer(TOOL_MEMORY_SEARCH, &json!({ "query": "disk" }));
-    assert!(notes.contains(NO_SUCH_TOOL), "notes reach it: {notes}");
+    for tool in [TOOL_MEMORY_SEARCH, TOOL_OPEN_AGENT] {
+        let answer = tool_answer(tool, &json!({ "query": "disk" }));
+        assert!(answer.contains(NO_SUCH_TOOL), "it has {tool}: {answer}");
+    }
     IS_NEVER_RIGHT.store(prompt.contains(NEVER_RIGHT), Ordering::Relaxed);
     let wrong = prompt.contains(NEVER_RIGHT) || prompt.contains(RIGHT_AT_LAST);
     Some(if wrong { "saved: disk, web" } else { FOLDERS }.to_owned())

@@ -70,7 +70,7 @@ fn rest(fx: &Fixture) {
 }
 
 /// Every file under `dir`, as text.
-fn texts(dir: &Path) -> Vec<String> {
+pub fn texts(dir: &Path) -> Vec<String> {
     let mut found = Vec::new();
     for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
         let path = entry.path();

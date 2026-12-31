@@ -28,6 +28,7 @@ use super::git::{GIT_PROMPT, look};
 use super::help::HELP_PROMPT;
 use super::models::BARE_ENV;
 use super::models::{REFUSED, capabilities};
+use super::opened::{is_open_prompt, open_or_work};
 use super::organize;
 use super::plan::{self, PLAN_PROMPT};
 use super::project_chat::{CHANGE_PROMPT, change};
@@ -191,6 +192,7 @@ fn answer(msg: &Value, opened: &Value) -> String {
         Some(CHANGE_PROMPT) => change(tool_answer),
         Some(REMEMBER_PROMPT) => remember(opened),
         Some(TOLD_PROMPT) => told(opened),
+        Some(prompt) if is_open_prompt(prompt) => open_or_work(prompt),
         Some(prompt) if is_form_prompt(prompt) => talk(prompt),
         Some(prompt) if is_shared_prompt(prompt) => work_on_shared(prompt),
         Some(prompt) if is_accepted_prompt(prompt) => read_code(prompt),

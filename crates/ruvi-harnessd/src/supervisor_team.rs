@@ -43,6 +43,9 @@ struct TeamStartParams {
     /// The area the user puts it in. The files of the tasks add others.
     #[serde(default)]
     area: Option<String>,
+    /// The id of the task of the project's plan that it does.
+    #[serde(default)]
+    task: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -142,6 +145,7 @@ impl Supervisor {
             .map_err(err_code(WORKTREE_ERROR))?;
         self.check_new_tests(&store, team.plan())?;
         self.check_stubs(&store, team.plan())?;
+        self.check_plan_task(store.repo_root(), req.task.as_deref())?;
         let goal = self.goals.add(NewGoal {
             repo_root: store.repo_root().to_path_buf(),
             backend: req.backend,
@@ -150,6 +154,9 @@ impl Supervisor {
             area: req.area,
         });
         let goal = goal.map_err(|err| refuse(err.to_string()))?;
+        if req.task.is_some() {
+            self.goals.change(&goal, |goal| goal.plan_task = req.task);
+        }
         self.run_goal(&goal);
         Ok(json!({ "goal": goal }))
     }

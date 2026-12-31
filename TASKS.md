@@ -31,7 +31,7 @@ Daemon, three zones, quotas, worktrees, driver agents, tool permission dialog, `
 - [ ] One chat per project: you talk in one place, it starts the agents and brings back their answers. Each new agent shows as one thin line under the reply. Approved. It includes the orchestrator of 1.C part D
   1. A capsule of each chat, written after every turn (1.4). Done
   2. The project chat that answers and renews its conversation. Done
-  3. Agents opened from it, one line each
+  3. Agents opened from it, one line each ([decision 0117](./docs/decisions/0117-the-projects-chat-opens-agents.md)). Done
   4. Their questions in the chat
   5. Team plans
   6. Notes

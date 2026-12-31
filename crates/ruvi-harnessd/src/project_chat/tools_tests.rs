@@ -40,7 +40,7 @@ fn ask(tools: &ReadingTools, method: &str, params: &Value) -> Value {
 }
 
 #[test]
-fn it_has_no_tool_that_changes_or_runs_anything() {
+fn it_reads_and_only_opens_agents() {
     let fx = fixture();
     let chat = ChatKey::new(&fx.repo, PROJECT_CHAT).unwrap();
     let project = ProjectOfChat {
@@ -52,7 +52,7 @@ fn it_has_no_tool_that_changes_or_runs_anything() {
     let list = ask(&tools, TOOLS_LIST, &Value::Null);
     let listed = list["result"]["tools"].as_array().unwrap().iter();
     let listed: Vec<&str> = listed.map(|tool| tool["name"].as_str().unwrap()).collect();
-    let own = [TOOL_CHAT_SEARCH, TOOL_PROJECT_STATUS];
+    let own = [TOOL_CHAT_SEARCH, TOOL_PROJECT_STATUS, TOOL_OPEN_AGENT];
     assert_eq!(
         listed,
         [
@@ -68,6 +68,7 @@ fn it_has_no_tool_that_changes_or_runs_anything() {
             "memory_search",
             own[0],
             own[1],
+            own[2],
         ]
     );
     let call = |name: &str| {

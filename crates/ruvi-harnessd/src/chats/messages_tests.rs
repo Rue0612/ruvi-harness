@@ -34,7 +34,9 @@ fn chat() -> (tempfile::TempDir, Chats, ChatKey) {
         unread: false,
         memory: 0,
         works_for: WorksFor::default(),
+        plan_task: None,
         talk: Talk::default(),
+        opened: None,
     };
     chats.store(&chats.hold(&key).unwrap(), &chat).unwrap();
     (dir, chats, key)

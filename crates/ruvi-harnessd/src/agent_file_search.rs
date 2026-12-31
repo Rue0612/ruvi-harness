@@ -23,6 +23,7 @@ use crate::agent_shell_git::{GIT_ENV, ZoneCGit};
 use crate::agent_surgical::{confined, string_arg};
 use crate::agent_zone_c::{CommandConsole, CommandSetup, ConsoleRun, ZoneCCommand};
 use crate::hidden_chars::is_hidden;
+use crate::quotas::LeaseKind;
 
 /// Tool name: list the worktree's files.
 pub const TOOL_LIST_FILES: &str = "list_files";
@@ -121,6 +122,7 @@ impl CommandConsole for ZoneCSearch {
             fixed: &[],
             env: GIT_ENV,
             timeout: DEFAULT_CONSOLE_TIMEOUT,
+            place: LeaseKind::Small,
         };
         self.zone.run(&setup, args)
     }

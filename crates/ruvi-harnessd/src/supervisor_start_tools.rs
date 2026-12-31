@@ -23,6 +23,33 @@ type Shared<'a> = (
     &'a Arc<AgentStats>,
 );
 
+/// An agent that only reads.
+pub(crate) struct Reads {
+    /// What it hears when its conversation starts.
+    pub(super) told: Option<String>,
+    /// It answers in the project's chat, so it may look at the other agents
+    /// and at the messages there.
+    pub(super) in_project_chat: bool,
+}
+
+impl Reads {
+    /// An agent of the project's chat, which hears `told`.
+    pub(crate) const fn project(told: Option<String>) -> Self {
+        Self {
+            told,
+            in_project_chat: true,
+        }
+    }
+
+    /// An agent that reads nothing but the project's files.
+    pub(crate) const fn files() -> Self {
+        Self {
+            told: None,
+            in_project_chat: false,
+        }
+    }
+}
+
 impl Supervisor {
     /// An agent's own `tools`, with what it shares with others: its requests
     /// for access, accepted code, the talk of its team, Ruvi's help and the

@@ -48,6 +48,8 @@ use crate::team_waits::TeamWaits;
 use crate::worktrees_view::WorktreesView;
 #[cfg(unix)]
 use tabs::Windows;
+#[cfg(unix)]
+pub(crate) use tabs::open_chat;
 
 #[path = "plugin_start.rs"]
 mod start;
@@ -67,8 +69,6 @@ pub(crate) const REQUIRED_GRANTS: &[Capability] = &[
 ];
 
 #[cfg(unix)]
-#[path = "plugin_code_map.rs"]
-mod code_map;
 #[path = "plugin_commands.rs"]
 mod commands_window;
 #[cfg(unix)]
