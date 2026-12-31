@@ -21,7 +21,7 @@ use ruvi_harnessd::join::MarkedSymbol;
 use ruvi_harnessd::review::MAX_REVIEW_BYTES;
 #[cfg(test)]
 use ruvi_harnessd::review::text_sha256;
-use ruvi_harnessd::walkthrough::{MAX_NODE_BODY_CHARS, clip};
+use ruvi_harnessd::walkthrough::{MAX_NODE_BODY_CHARS, clip, file_node_id, symbol_node_id};
 use ruvi_harnessd::worktrees::BRANCH_PREFIX;
 use ruvi_plugin_sdk::tokio::host::{Host, HostError};
 use serde_json::{Value, json};
@@ -343,14 +343,11 @@ pub(crate) fn point_into(flow: &mut Value, id: &Value, review: &Review) {
 /// symbol (or a collapsed file node containing dual-edited symbols).
 fn mark_both_sides(node: &mut Value, file: &str, symbols: &[MarkedSymbol]) {
     let node_id = node["id"].as_str().unwrap_or_default();
-    let detail = if node_id.starts_with("sym:") {
-        let matched = symbols
-            .iter()
-            .any(|sym| format!("sym:{file}:{}:{}", sym.qualname, sym.kind) == node_id);
-        if !matched {
-            return;
-        }
+    let is_node = |symbol: &MarkedSymbol| symbol_node_id(&symbol.key(file)) == node_id;
+    let detail = if symbols.iter().any(is_node) {
         "Both sides changed this symbol.".to_owned()
+    } else if node_id != file_node_id(file) {
+        return;
     } else {
         let names = symbols
             .iter()
