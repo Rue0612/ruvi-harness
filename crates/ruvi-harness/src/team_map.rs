@@ -16,7 +16,7 @@ use crate::roadmap_cards::{Plan, Status};
 use crate::roadmap_keep::Keeps;
 use crate::team_list::{Area, Goal, GoalState, OnTeam, Task, Teams, in_area, uses};
 use crate::team_map_cards::{
-    ALL_TEAMS, Card, OPEN_FOLDER, Spot, action, copy_tasks, goal_card, heading, project_card,
+    ALL_TEAMS, Card, OPEN_FOLDER, Spot, TALK, action, copy_tasks, goal_card, heading, project_card,
     team_card,
 };
 use crate::team_map_tasks::{steps, task_card};
@@ -380,6 +380,10 @@ impl<'a> Drawing<'a> {
         let mut card = goal_card(goal, area.map(|area| &*area.id), &also, keys);
         card.waits = is_first && goal.state == GoalState::Draft;
         let new = self.new_in(&goal.repo_root);
+        // The chat of another project is in its own Ruvi.
+        if new.is_some() && goal.state != GoalState::Draft {
+            card.actions.insert(0, action(TALK, "Talk about it", ""));
+        }
         // From the board, `<CR>` goes to it among its agents.
         let spot = Spot {
             map,

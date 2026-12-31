@@ -149,7 +149,10 @@ impl OnMap {
         let worktree = format!("{}/", self.worktree.display());
         self.now.as_deref().map(|now| match tool(now, &worktree) {
             ChatOut::Tool { text, .. } => text,
-            ChatOut::Block(..) | ChatOut::Stream(_) | ChatOut::Opened { .. } => String::new(),
+            ChatOut::Block(..)
+            | ChatOut::About { .. }
+            | ChatOut::Stream(_)
+            | ChatOut::Opened { .. } => String::new(),
         })
     }
 

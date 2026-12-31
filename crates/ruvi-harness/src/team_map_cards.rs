@@ -38,6 +38,8 @@ pub const DECIDE: &str = "decide";
 pub const READ: &str = "read";
 pub const READ_ALL: &str = "read_all";
 pub const ALL_TEAMS: &str = "all_teams";
+/// Opens the project's chat about a goal.
+pub const TALK: &str = "talk";
 /// Shows what each task of a goal does.
 pub const STEPS: &str = "steps";
 
@@ -318,7 +320,7 @@ pub fn goal_card(goal: &Goal, area: Option<&str>, also: &[&str], keys: &KeysConf
     }
     lines.truncate(MAX_LINES);
     let see = [
-        action(PLAN, "Read the plan", ""),
+        action(PLAN, "Read the plan", &keys.goal_plan),
         action(STEPS, "See all of its tasks", &keys.goal_tasks),
     ];
     Card {

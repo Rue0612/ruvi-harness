@@ -4,7 +4,8 @@ use super::*;
 use crate::agents_map_cards::NEW;
 use crate::roadmap_cards::IMPORT;
 use crate::team_list::TaskState;
-use crate::team_map_cards::{OPEN_FOLDER, STEPS};
+use crate::team_map_cards::{OPEN_FOLDER, STEPS, TALK};
+use crate::team_map_drafts::PLAN;
 
 const ROOT: &str = "/p/ruvi";
 
@@ -246,6 +247,20 @@ fn a_goals_menu_shows_all_of_its_tasks() {
         "waiting: ruby. After: lua",
     ];
     assert_eq!(said.lines().collect::<Vec<_>>(), all);
+}
+
+/// `<CR>` on a goal opens the chat about it, but reads a plan that waits, and
+/// the chat of another project is in its own Ruvi.
+#[test]
+fn a_goals_first_action_is_the_chat_about_it() {
+    let first = |map: &Cards| {
+        let langs = map.nodes.iter().find(|node| name(node) == "GOAL langs");
+        langs.unwrap()["actions"][0]["id"].clone()
+    };
+    let mut teams = teams();
+    assert_eq!(first(&draw(&teams, &[])), TALK);
+    teams.goals[0].state = GoalState::Draft;
+    assert_eq!(first(&draw(&teams, &[])), PLAN);
 }
 
 #[test]

@@ -34,11 +34,11 @@ The project is an open folder ([0136](../decisions/0136-the-project-and-its-team
 
 ### 2. Inside a team
 
-`<CR>` on a team opens it, on the first card that needs you. `k` goes up to a goal, and `T` there says what each of its tasks does. `-` goes out.
+`<CR>` on a team opens it, on the first card that needs you. `k` goes up to a goal. `<CR>` there opens the [project's chat about it](chat.md#about-one-goal), and `T` says what each of its tasks does. `-` goes out.
 
 ![A team, with its goal over its agents](https://raw.githubusercontent.com/Rue0612/ruvi-media/54a209567a563b77da8566a35b4169e9f528447f/ruvi-harness/open-folders/team.png)
 
-![A goal chosen](https://raw.githubusercontent.com/Rue0612/ruvi-media/54a209567a563b77da8566a35b4169e9f528447f/ruvi-harness/open-folders/goal.png)
+![A goal chosen](https://raw.githubusercontent.com/Rue0612/ruvi-media/773e73793b7bc1eb31c64ed9758e242028207d6b/ruvi-harness/chat-about-a-goal/goal.png)
 
 ![What each task of the goal does](https://raw.githubusercontent.com/Rue0612/ruvi-media/54a209567a563b77da8566a35b4169e9f528447f/ruvi-harness/open-folders/tasks.png)
 
@@ -94,6 +94,8 @@ A column for each status: `Waits`, `Can start`, `Working`, `Needs you` and `Done
 | Copy the tasks of `TASKS.md`, on the project's folder, or on any card while the plan is empty | `c` | `copy_tasks` |
 | Keep its work in the plan, or change its task | `K` | `keep_task` |
 | Change its model, change its limit | `M`, `L` | `map_model`, `map_limit` |
+| Open the project's chat about a goal ([0130](../decisions/0130-the-projects-chat-about-one-goal.md)) | `<CR>` on its line | Ruvi |
+| Read the plan of a goal | `o`, or `<CR>` when it waits for your yes | `goal_plan` |
 | What each task of a goal does | `T` | `goal_tasks` |
 | Back to the chat you were in | `m` | Ruvi |
 | Back or close | `-`, `q` | Ruvi |

@@ -254,6 +254,7 @@ write_command = "w"     # writes the command for an agent that asks for access
 show_change = "s"       # shows what changed in a command you allowed
 send_answers = "S"      # sends the marked answers
 keep_task = "K"         # puts the work of the card in the plan, or changes its task
+goal_plan = "o"         # the pages of the goal's plan
 goal_tasks = "T"        # what each task of the goal does
 start_plan = "y"        # a plan that waits: asks first
 refuse_plan = "d"       # asks first
