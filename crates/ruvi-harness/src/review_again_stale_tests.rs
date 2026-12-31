@@ -1,4 +1,5 @@
 use super::*;
+use crate::review_rejoin::REJOIN_STALE_NODE_ID;
 
 fn assert_stale_node(params: &Value) -> &str {
     let node = params["upsertNodes"]

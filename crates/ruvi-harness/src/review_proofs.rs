@@ -76,10 +76,10 @@ pub(crate) struct ProofResult {
     pub errors: Vec<String>,
 }
 
-/// Runs the proofs of `opened`: the nodes to add to its walkthrough, the
-/// counts of their groups, and any full unclipped error entries.
-pub(crate) async fn prove(host: &Host, opened: &OpenedReview) -> ProofResult {
-    let (nodes, groups, errors) = match run(host, opened).await {
+/// Runs the proofs of `opened` as `run`: the nodes to add to its walkthrough,
+/// the counts of their groups, and any full unclipped error entries.
+pub(crate) async fn prove(host: &Host, opened: &OpenedReview, run: &str) -> ProofResult {
+    let (nodes, groups, errors) = match ask(host, opened, run).await {
         Ok(answer) => answer,
         Err(why) => (
             vec![problems_node(std::slice::from_ref(&why))],
@@ -97,26 +97,32 @@ pub(crate) async fn prove(host: &Host, opened: &OpenedReview) -> ProofResult {
     }
 }
 
-/// The nodes `review/proofs` answered, plus one for its errors, if any, the
-/// group counts it asks Ruvi for, and the unclipped errors.
-async fn run(
-    host: &Host,
-    opened: &OpenedReview,
-) -> Result<(Vec<Value>, Vec<Value>, Vec<String>), String> {
+/// What `review/proofs` needs to test `opened` on the files as they are now.
+pub(crate) async fn asks(host: &Host, opened: &OpenedReview) -> Result<Value, String> {
     let work = &opened.work;
-    let open = opened
-        .accepted
-        .unsaved(host, &work.target.project_root)
-        .await
-        .map_err(|err| format!("proofs did not run: {err}"))?;
-    let socket = work.target.socket.clone();
-    let params = json!({
-        "repoPath": work.target.project_root,
+    let root = &work.target.project_root;
+    let open = opened.accepted.unsaved(host, root).await?;
+    Ok(json!({
+        "repoPath": root,
         "id": work.target.id,
         "base": work.base,
         "head": work.head,
         "open": open,
-    });
+    }))
+}
+
+/// The nodes `review/proofs` answered, plus one for its errors, if any, the
+/// group counts it asks Ruvi for, and the unclipped errors.
+async fn ask(
+    host: &Host,
+    opened: &OpenedReview,
+    run: &str,
+) -> Result<(Vec<Value>, Vec<Value>, Vec<String>), String> {
+    let mut params = asks(host, opened)
+        .await
+        .map_err(|err| format!("proofs did not run: {err}"))?;
+    params["run"] = json!(run);
+    let socket = opened.work.target.socket.clone();
     let answer =
         tokio::task::spawn_blocking(move || DaemonClient::new(socket).call(REVIEW_PROOFS, &params))
             .await

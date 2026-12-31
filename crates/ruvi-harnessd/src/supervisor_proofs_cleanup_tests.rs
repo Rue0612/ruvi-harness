@@ -8,7 +8,8 @@ use serde_json::{Value, json};
 
 use crate::config::HarnessConfig;
 use crate::supervisor::Supervisor;
-use crate::supervisor_proofs::{HEAD_DIR, PROOFS_DIR, RED_DIR, RunSlot};
+use crate::supervisor_proof_runs::RunSlot;
+use crate::supervisor_proofs::{HEAD_DIR, PROOFS_DIR, RED_DIR};
 use crate::worktrees::WorktreeStore;
 
 /// A build directory the proofs leave next to the scratch worktrees.

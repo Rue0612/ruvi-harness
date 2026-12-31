@@ -75,7 +75,7 @@ async fn proof_nodes_point_at_the_review() {
         nodes,
         groups,
         errors,
-    } = prove(&Host::new(tx), &opened(dir.path())).await;
+    } = prove(&Host::new(tx), &opened(dir.path()), "r-1").await;
     assert_eq!(groups[0]["countLabel"], "Red→Green");
     assert_eq!(nodes[0]["target"]["review"], 5);
     assert_eq!(nodes[1]["id"], PROOF_PROBLEMS_NODE_ID);
@@ -86,6 +86,7 @@ async fn proof_nodes_point_at_the_review() {
     assert_eq!(errors, vec!["cargo could not start: no lease"]);
     let params = served.join().unwrap();
     assert_eq!(params["id"], "a-1");
+    assert_eq!(params["run"], "r-1");
     assert_eq!(params["base"], "b".repeat(40));
     assert_eq!(params["head"], "h".repeat(40));
     assert_eq!(params["open"], json!([]));
@@ -102,7 +103,7 @@ async fn a_refused_run_shows_why() {
         nodes,
         groups,
         errors,
-    } = prove(&Host::new(tx), &opened(dir.path())).await;
+    } = prove(&Host::new(tx), &opened(dir.path()), "r-1").await;
     assert_eq!(nodes.len(), 1);
     assert_eq!(nodes[0]["id"], PROOF_PROBLEMS_NODE_ID);
     assert_eq!(nodes[0]["kind"], "risk");

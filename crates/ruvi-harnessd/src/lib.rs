@@ -185,6 +185,7 @@ mod supervisor_plan;
 #[cfg(unix)]
 mod supervisor_project_chat;
 #[cfg(unix)]
+mod supervisor_proof_runs;
 mod supervisor_proofs;
 mod supervisor_proofs_cleanup;
 #[cfg(unix)]

@@ -1,12 +1,15 @@
 //! An open review joined again with the user's files, after they changed
 //! (`docs/collective-design.md` §8, Ruvi's decision 0050).
 
+use std::collections::BTreeSet;
+use std::sync::Arc;
+
 use ruvi_harnessd::walkthrough::{MAX_NODE_BODY_CHARS, clip};
 use ruvi_harnessd::worktrees::BRANCH_PREFIX;
 use ruvi_plugin_sdk::tokio::host::Host;
 use serde_json::{Value, json};
 
-use ruvi_plugin_sdk::protocol::{STALE_VERSION, methods};
+use ruvi_plugin_sdk::protocol::{Level, STALE_VERSION, methods};
 
 use crate::review::{assemble_review, nodes_of, point_into};
 use crate::review_proofs::OpenedReview;
@@ -184,6 +187,86 @@ pub(crate) fn stale_warning(opened: &OpenedReview, reason: &StaleReason) -> Stri
             "review {} is stale: all proposed files are now held on {branch}",
             opened.review
         ),
+    }
+}
+
+/// Sends a `ui/flow/update` patch to `flow`, ignoring errors if it was closed.
+pub(crate) async fn flow_update(host: &Host, flow: &Value, change: &Value) {
+    let mut params = change.clone();
+    params["flow"] = flow.clone();
+    // The walkthrough may be closed by now; nothing else to tell.
+    let _ = host
+        .request::<_, Value>(methods::UI_FLOW_UPDATE, &params)
+        .await;
+}
+
+/// Restores the chat review block and removes the stale node once rejoined.
+pub(crate) async fn clear_stale_ui(host: &Host, opened: &OpenedReview, flow: Option<&Value>) {
+    let note = opened.work.note(opened.review, &opened.files);
+    opened.outcomes.updated(opened.review, note);
+    if let Some(flow) = flow {
+        flow_update(
+            host,
+            flow,
+            &json!({ "removeNodes": [REJOIN_STALE_NODE_ID] }),
+        )
+        .await;
+    }
+}
+
+/// Applies `change` to `opened` and returns non-proof nodes that changed.
+pub(crate) fn apply_opened_change(
+    opened: &mut Arc<OpenedReview>,
+    shown: &BTreeSet<String>,
+    change: impl FnOnce(&mut OpenedReview),
+) -> Vec<Value> {
+    let before = opened.nodes.clone();
+    let opened = Arc::make_mut(opened);
+    change(opened);
+    let raw_nodes = std::mem::take(&mut opened.raw_nodes);
+    let mut nodes = changed_nodes(opened, raw_nodes, &before);
+    nodes.retain(|n| !n["id"].as_str().is_some_and(|id| shown.contains(id)));
+    nodes
+}
+
+/// Builds a `ui/flow/update` patch for changed nodes and optional stale-node removal.
+pub(crate) fn nodes_patch(
+    opened: &OpenedReview,
+    flow: &Value,
+    nodes: Vec<Value>,
+    was_stale: bool,
+) -> Option<Value> {
+    if nodes.is_empty() && !was_stale {
+        return None;
+    }
+    let mut patch = json!({});
+    if !nodes.is_empty() {
+        patch["upsertNodes"] = json!(opened.mutations.changed(flow, nodes));
+    }
+    if was_stale {
+        patch["removeNodes"] = json!([REJOIN_STALE_NODE_ID]);
+    }
+    Some(patch)
+}
+
+/// Surfaces a stale review in the chat block and on the map (or via notify).
+pub(crate) async fn show_stale(
+    host: &Host,
+    opened: &OpenedReview,
+    flow: Option<&Value>,
+    mut nodes: Vec<Value>,
+    reason: &StaleReason,
+) {
+    opened
+        .outcomes
+        .updated(opened.review, stale_chat_note(opened, reason));
+    if let Some(flow) = flow {
+        nodes = opened.mutations.changed(flow, nodes);
+        nodes.push(stale_node(opened, reason));
+        flow_update(host, flow, &json!({ "upsertNodes": nodes })).await;
+    } else {
+        let msg = stale_warning(opened, reason);
+        crate::plugin::show(host, true, Level::Warn, msg).await;
     }
 }
 
