@@ -16,6 +16,7 @@ pub mod names;
 mod queue;
 mod saved;
 mod start_map;
+mod steer;
 pub mod suggest;
 mod talk;
 mod talk_answers;
@@ -40,6 +41,8 @@ mod saved_tests;
 #[cfg(test)]
 mod start_map_tests;
 #[cfg(test)]
+mod steer_tests;
+#[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod together_tests;
@@ -50,11 +53,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::plan::{Plan, Problem, Task};
 
-pub use self::asks::{AccessLimits, Asked, Call, MAX_ASKS, TOOL_REQUEST_ACCESS};
+pub use self::asks::{AccessLimits, Asked, Asks, Call, MAX_ASKS, TOOL_REQUEST_ACCESS};
 pub use self::brief::{brief, keep_contracts, try_again};
 pub use self::decide::ChangeError;
 use self::saved::SavedTeam;
 pub use self::start_map::{START_MAP_BYTES, start_map};
+pub use self::steer::MAX_SAID;
 use self::talk::{Agreement, Mail, OPEN_LETTER};
 pub use self::talk::{Answer, TOOL_TEAM_FORM};
 pub use self::talk_answers::{FormError, HelpReason, Question};
@@ -70,7 +74,7 @@ pub enum TaskState {
     Waiting,
     /// It starts as soon as an agent may open.
     Next,
-    /// It could start, but the team is paused.
+    /// It could start, but the user paused it or the whole team.
     Paused,
     /// Its agent works on it.
     Working,
@@ -131,6 +135,15 @@ pub enum TeamError {
     /// The task does not wait for the user's decision.
     #[error("the task is not stuck")]
     NotStuck,
+    /// The task goes on already.
+    #[error("the task is not paused")]
+    NotPaused,
+    /// The user wrote no words.
+    #[error("there is nothing to send")]
+    NothingSaid,
+    /// The user wrote more to all the agents than each new one should read.
+    #[error("you wrote more than {MAX_SAID} characters to the agents of this goal")]
+    SaidTooMuch,
     /// The agent of the task did not ask for that, or not any more.
     #[error("the task does not wait for that answer")]
     NotAsked,
@@ -150,6 +163,8 @@ pub struct Team {
     paused: Option<String>,
     /// What the agents agreed on the contracts since the plan.
     agreements: BTreeMap<String, Agreement>,
+    /// What the user wrote to all the agents.
+    said: Vec<String>,
 }
 
 impl Team {
@@ -169,6 +184,7 @@ impl Team {
             plan,
             paused: None,
             agreements: BTreeMap::new(),
+            said: Vec::new(),
         })
     }
 
@@ -193,7 +209,7 @@ impl Team {
         }
         Some(match work.stage {
             Stage::Open if !self.may_start(task) => TaskState::Waiting,
-            Stage::Open | Stage::Back { .. } if self.paused.is_some() => TaskState::Paused,
+            Stage::Open | Stage::Back { .. } if self.is_held(task) => TaskState::Paused,
             Stage::Open | Stage::Back { .. } => TaskState::Next,
             Stage::Joining { .. } => TaskState::Joining,
             Stage::Working { .. } => TaskState::Working,

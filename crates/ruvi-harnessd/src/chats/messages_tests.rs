@@ -1,7 +1,7 @@
 //! Tests for reading a chat's log while it changes.
 
 use super::*;
-use crate::chats::{Chat, Talk, WorksFor, now};
+use crate::chats::{Chat, Talk, WhyUnread, WorksFor, now};
 
 const PAGES_OF: u64 = 60;
 
@@ -32,6 +32,7 @@ fn chat() -> (tempfile::TempDir, Chats, ChatKey) {
         reviewed_test: false,
         model: None,
         unread: false,
+        why_unread: WhyUnread::default(),
         memory: 0,
         works_for: WorksFor::default(),
         plan_task: None,
@@ -81,8 +82,13 @@ fn a_rewritten_log_starts_the_read_again() {
 #[test]
 fn a_failed_compaction_blocks_neither_saving_nor_opening() {
     let (_dir, chats, key) = chat();
-    // Nothing can be written there.
-    fs::create_dir(chats.dir(&key).join(NEW_MESSAGES_FILE)).unwrap();
+    // Replace the chat directory with a symlink to the real directory: append
+    // and read still follow it, while the atomic private writer refuses to
+    // write into a symlink parent directory.
+    let chat_dir = chats.dir(&key);
+    let real_dir = chat_dir.with_file_name("real-chat-dir");
+    fs::rename(&chat_dir, &real_dir).unwrap();
+    std::os::unix::fs::symlink(&real_dir, &chat_dir).unwrap();
     let many: Vec<Block> = (1..=(MAX_BLOCKS + COMPACT_SLACK) as u64)
         .map(|n| block(n, "x"))
         .collect();
@@ -95,8 +101,8 @@ fn a_failed_compaction_blocks_neither_saving_nor_opening() {
 #[test]
 fn a_compaction_without_its_note_still_opens() {
     let (_dir, chats, key) = chat();
-    let new_compact_meta = format!("{COMPACT_META_FILE}{}", crate::private_store::NEW_SUFFIX);
-    fs::create_dir(chats.dir(&key).join(new_compact_meta)).unwrap();
+    // A directory at the target path causes rename to fail when writing the note.
+    fs::create_dir(chats.dir(&key).join(COMPACT_META_FILE)).unwrap();
     chats
         .save(&key, &[block(1, "one"), block(1, "two")])
         .unwrap();

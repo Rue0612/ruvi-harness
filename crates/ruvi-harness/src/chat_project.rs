@@ -31,6 +31,15 @@ impl Target {
         }
     }
 
+    /// The chat of the agent `id` of the same project.
+    #[must_use]
+    pub fn agent(&self, id: &str) -> Self {
+        Self {
+            id: id.to_owned(),
+            ..self.clone()
+        }
+    }
+
     /// Whether this is the project's chat.
     #[must_use]
     pub fn is_project(&self) -> bool {

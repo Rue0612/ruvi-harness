@@ -34,6 +34,17 @@ impl ToolRunner for Script {
         let ends = (Instant::now() + tool.idle, &[stop][..]);
         LongRun::start(&mut program, ends, ()).map_err(|err| err.to_string())
     }
+
+    /// `none` is the input that can't be drawn, and `plain` has no look.
+    fn draw(&self, _: &InstalledTool, input: &str, _: &RunStop) -> Result<Picture, String> {
+        if input == "none" {
+            return Err("no display".to_owned());
+        }
+        Ok(Picture {
+            png: input.to_owned(),
+            has_look: input != "plain",
+        })
+    }
 }
 
 struct Fixture {
@@ -183,4 +194,34 @@ fn an_agent_gets_it_with_the_other_tools() {
     assert_eq!(result["content"][1]["data"], "iVBORw0KGgo=");
     let other = ask("tools/call", json!({ "name": "other" }));
     assert_eq!(other["error"]["message"], "unknown tool `other`");
+}
+
+#[test]
+fn a_picture_is_drawn_only_for_a_tool_that_may() {
+    const DRAWS: &str = r#"n=0
+        while read -r line; do
+          n=$((n + 1)); text=${line#*\"text\":\"}; text=${text%%\"*}
+          echo "{\"id\":$n,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"seen\"},
+            {\"type\":\"resource\",\"resource\":{\"uri\":\"ruvi-harness:picture\",\"text\":\"$text\"}}]}}" | tr -d '\n'
+          echo
+        done"#;
+    let mut fx = fixture(DRAWS, LONG);
+    let _turn = fx.mode.for_turn(ExecutionMode::Build);
+    let call = |tools: &ToolPlugins, text: &str| {
+        let answer = tools.call("probe", &json!({ "text": text }));
+        answer.unwrap().unwrap()
+    };
+    let refused = call(&fx.tools, "one");
+    assert!(refused.failed && refused.images.is_empty());
+    assert!(refused.text.contains("`picture`"), "{}", refused.text);
+
+    fx.tools.tools[0].rights.push(ToolRight::Picture);
+    let drawn = call(&fx.tools, "one");
+    assert_eq!((drawn.text.as_str(), drawn.failed), ("seen", false));
+    assert_eq!(drawn.images, ["one"]);
+    let plain = call(&fx.tools, "plain");
+    assert!(plain.text.contains("standard look"), "{}", plain.text);
+    let none = call(&fx.tools, "none");
+    assert_eq!(none.text, "seen\nNo picture: no display");
+    assert!(none.failed && none.images.is_empty());
 }

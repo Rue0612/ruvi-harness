@@ -254,7 +254,8 @@ impl Chats {
                 chats.notes.look_aside(&target, &feed);
                 if let Some(held) = ended.held {
                     let place = (&target, &feed, input);
-                    if let Some(again) = chats.after_held(&host, place, sent, held).await {
+                    if let Some(again) = Box::pin(chats.after_held(&host, place, sent, held)).await
+                    {
                         message = again;
                         continue;
                     }
@@ -304,7 +305,7 @@ impl Chats {
         match opens {
             Opens::FailedTurn => chat.feed.settle(p.block),
             Opens::PlanWait => chat.plan_wait.open(p.block),
-            Opens::Agent(agent) => self.open_opened(&host, chat, agent),
+            Opens::Agent(agent) => self.open_opened(&host, chat, &agent),
             Opens::Reasons => drop(tokio::spawn(async move { tell(&host, REASONS_HINT).await })),
             Opens::Notes => self.open_notes(&host, chat),
             Opens::Review(review) => {
@@ -479,6 +480,8 @@ pub(crate) mod project;
 mod reviews;
 #[path = "chat_sign_in.rs"]
 mod sign_in;
+#[path = "chat_start_over.rs"]
+mod start_over;
 #[path = "chat_team.rs"]
 mod team;
 #[path = "chat_unfinished.rs"]
@@ -487,9 +490,10 @@ mod unfinished;
 mod watch;
 
 use asks::InTeam;
-pub use asks::{one_line, team_place};
+pub use asks::{STEP, TEAM_ALLOW, one_line, team_place};
 pub use locate::{is_running, locate};
 use locate::{open_file, tell};
+pub use open_agents::{AGENT_ALLOW, PlanLine};
 
 #[cfg(test)]
 #[path = "chat_tests.rs"]

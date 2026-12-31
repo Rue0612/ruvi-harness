@@ -45,6 +45,7 @@ pub mod agent_memory_propose;
 pub mod agent_memory_search;
 pub mod agent_output;
 pub mod agent_output_read;
+mod agent_reason;
 pub mod agent_rules;
 pub mod agent_shell_cargo;
 pub mod agent_shell_cargo_zone;
@@ -76,14 +77,18 @@ mod agents_launch;
 #[cfg(unix)]
 pub mod allowed;
 pub mod backend;
+mod bare_agent;
 mod bare_zone;
 pub mod cartography;
 #[cfg(unix)]
 pub mod chats;
-#[cfg(unix)]
 pub mod client;
 #[cfg(target_os = "linux")]
 pub mod clients;
+#[cfg(unix)]
+pub mod code_organize;
+mod code_places;
+mod code_titles;
 mod computer;
 pub mod config;
 pub mod config_agents;
@@ -108,6 +113,7 @@ pub mod file_lock;
 pub mod git;
 pub mod git_config;
 pub mod git_reader;
+mod git_run;
 pub mod hidden_chars;
 pub mod join;
 #[cfg(unix)]
@@ -125,6 +131,7 @@ pub mod mutation;
 pub mod notices;
 #[cfg(unix)]
 mod optional_mode;
+mod organizing;
 pub mod peer;
 #[cfg(unix)]
 pub mod places;
@@ -138,6 +145,7 @@ pub mod proofs;
 pub mod quotas;
 pub mod registry;
 pub mod review;
+pub mod search;
 #[cfg(unix)]
 pub mod service_dirs;
 #[cfg(target_os = "linux")]
@@ -166,6 +174,9 @@ mod supervisor_capsule;
 mod supervisor_chats;
 mod supervisor_chats_waiting;
 #[cfg(unix)]
+mod supervisor_code_map;
+mod supervisor_code_organize;
+#[cfg(unix)]
 mod supervisor_drafts;
 #[cfg(unix)]
 mod supervisor_explain;
@@ -186,24 +197,30 @@ mod supervisor_mutants;
 #[cfg(unix)]
 mod supervisor_open_agent;
 #[cfg(unix)]
+mod supervisor_opened_ask;
+#[cfg(unix)]
 mod supervisor_plan;
+mod supervisor_planner;
 #[cfg(unix)]
 mod supervisor_project_chat;
 #[cfg(unix)]
 mod supervisor_proof_runs;
 mod supervisor_proofs;
 mod supervisor_proofs_cleanup;
+mod supervisor_prove;
 #[cfg(unix)]
 mod supervisor_repo_cache;
 mod supervisor_review;
 mod supervisor_review_start;
 #[cfg(unix)]
 mod supervisor_roadmap;
+mod supervisor_search;
 mod supervisor_shared;
 #[cfg(unix)]
 pub mod supervisor_sign_in;
 #[cfg(unix)]
 mod supervisor_start;
+mod supervisor_start_over;
 pub mod supervisor_surgical_map;
 #[cfg(unix)]
 mod supervisor_team;
@@ -218,6 +235,8 @@ mod supervisor_team_decide;
 #[cfg(unix)]
 mod supervisor_team_review;
 mod supervisor_team_run;
+#[cfg(unix)]
+mod supervisor_team_steer;
 #[cfg(unix)]
 mod supervisor_team_suggest;
 #[cfg(unix)]

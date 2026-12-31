@@ -9,11 +9,12 @@ use crate::daemon::DaemonClient;
 use ruvi_harnessd::config::KeysConfig;
 use ruvi_plugin_sdk::protocol::Level;
 use ruvi_plugin_sdk::tokio::host::Host;
-use serde_json::json;
+use serde_json::{Value, json};
 use tokio::sync::oneshot;
 
-use super::{AgentsMap, told};
+use super::AgentsMap;
 use crate::agents_map_cards::Cards;
+use crate::home_facts::told;
 use crate::plugin::show;
 use crate::team_map::Born;
 use crate::team_map_cards::action;
@@ -30,7 +31,11 @@ pub fn keys_on(map: &mut Cards, keys: &KeysConfig, can_undo: bool) {
     }
     let tidy = action(TIDY, "tidy up", &keys.tidy_map);
     let untidy = can_undo.then(|| action(UNTIDY, "put back", &keys.untidy_map));
-    let of_project = map.nodes.iter_mut().filter(|n| n["card"]["map"].is_null());
+    let on_map = |node: &Value| {
+        let card = &node["card"];
+        card["map"].is_null() && !card["place"].is_null()
+    };
+    let of_project = map.nodes.iter_mut().filter(|node| on_map(node));
     for node in of_project {
         if let Some(actions) = node["actions"].as_array_mut() {
             actions.push(tidy.clone());
@@ -56,18 +61,19 @@ async fn move_cards(socket: Daemon, born: Born) -> Result<(), String> {
 }
 
 impl AgentsMap {
-    /// The project's map as drawn now, and the daemon's socket. Taken, so
-    /// that a second press waits for the map to be drawn again.
-    fn drawn(&self) -> Option<(Tidy, Daemon)> {
+    /// The project's map as drawn now, its flow and the daemon's socket.
+    /// Taken, so that a second press waits for the map to be drawn again.
+    fn drawn(&self) -> Option<(u64, Tidy, Daemon)> {
         let mut open = self.lock();
         let open = open.as_mut()?;
-        Some((open.tidy.take()?, open.socket.clone()))
+        Some((open.flow, open.tidy.take()?, open.socket.clone()))
     }
 
     /// Gives `tidy` back when no card moved: the map is not drawn again then,
-    /// and its keys have to go on working.
-    fn not_moved(&self, tidy: Tidy) {
-        if let Some(open) = self.lock().as_mut() {
+    /// and its keys have to go on working. A map opened meanwhile is another
+    /// `flow`, which keeps its own.
+    fn not_moved(&self, flow: u64, tidy: Tidy) {
+        if let Some(open) = self.lock().as_mut().filter(|open| open.flow == flow) {
             open.tidy.get_or_insert(tidy);
         }
     }
@@ -92,7 +98,7 @@ impl AgentsMap {
 
     /// Moves the few cards that make the map read best.
     pub async fn tidy(&self, host: &Host) {
-        let Some((tidy, socket)) = self.drawn() else {
+        let Some((flow, tidy, socket)) = self.drawn() else {
             return;
         };
         let (found, tidy) = match tokio::task::spawn_blocking(move || (tidy.moves(), tidy)).await {
@@ -101,7 +107,7 @@ impl AgentsMap {
             Err(_) => return,
         };
         let Some((moved, back)) = found else {
-            self.not_moved(tidy);
+            self.not_moved(flow, tidy);
             let message = "the map is tidy already".to_owned();
             return show(host, true, Level::Info, message).await;
         };
@@ -109,7 +115,7 @@ impl AgentsMap {
         self.undo().push(back);
         if let Err(err) = move_cards(socket, moved).await {
             self.undo().pop();
-            self.not_moved(tidy);
+            self.not_moved(flow, tidy);
             let message = format!("the map was not tidied: {err}");
             show(host, true, Level::Error, message).await;
         }
@@ -117,14 +123,16 @@ impl AgentsMap {
 
     /// Puts the cards of the last tidy-up back.
     pub async fn untidy(&self, host: &Host) {
-        let Some((tidy, socket)) = self.drawn() else {
+        let Some((flow, tidy, socket)) = self.drawn() else {
             return;
         };
         let Some(back) = self.last(&tidy) else {
-            return self.not_moved(tidy);
+            return self.not_moved(flow, tidy);
         };
-        if let Err(err) = move_cards(socket, back).await {
-            self.not_moved(tidy);
+        if let Err(err) = move_cards(socket, back.clone()).await {
+            // Still to be put back.
+            self.undo().push(back);
+            self.not_moved(flow, tidy);
             let message = format!("the map was not put back: {err}");
             show(host, true, Level::Error, message).await;
         }

@@ -21,7 +21,8 @@ use crate::lifetime::{Busy, Kind};
 use crate::models::ModelUse;
 use crate::shared::say;
 use crate::supervisor::{
-    NOT_NOW, NOT_SIGNED_IN, RESTARTING, RpcError, Supervisor, WORKTREE_ERROR, err_code,
+    CONVERSATION_LOST, NOT_NOW, NOT_SIGNED_IN, RESTARTING, RpcError, Supervisor, WORKTREE_ERROR,
+    err_code,
 };
 use crate::supervisor_agent::{AgentPromptParams, STOP_CANCELLED};
 use crate::supervisor_team_ask::KeptForUser;
@@ -109,6 +110,7 @@ impl Supervisor {
                         }
                     }
                 }
+                supervisor.wake_planner(&goal);
                 supervisor.agents.changes().wait(seen, LONGEST_WAIT);
             }
         });
@@ -124,6 +126,7 @@ impl Supervisor {
             let starting = Starting::of(&goal.team, task)?;
             let mut prompt = brief(&starting.plan, task)?;
             prompt.extend(goal.team.handed_over(task));
+            prompt.extend(goal.team.said_to_all());
             let (root, backend) = (goal.repo_root.clone(), goal.backend.clone());
             Some((root, backend, starting, prompt))
         });
@@ -319,6 +322,7 @@ impl Supervisor {
             message: None,
             diagnostics: None,
             marked: Vec::new(),
+            goal: None,
         };
         let mut user = KeptForUser {
             goals: &self.goals,
@@ -344,6 +348,11 @@ impl Supervisor {
             Err(_) if slot.spend().refusal().is_some() => Turn::Over(Why::Limit),
             // The team goes on once the user signed in.
             Err((NOT_SIGNED_IN, why)) => Turn::Cut(why),
+            // The same message goes out once the user said yes in its chat.
+            Err((CONVERSATION_LOST, why)) => Turn::Refused(format!(
+                "agent `{}`: {why}. Send it a message in its chat to go on in a new one",
+                post.agent
+            )),
             Err((_, why)) if self.check_session_budgets().is_err() => Turn::Cut(why),
             Err(_) => Turn::Over(Why::Ended),
         }

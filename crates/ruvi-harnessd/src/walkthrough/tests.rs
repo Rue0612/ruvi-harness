@@ -18,6 +18,8 @@ mod deleted;
 mod hidden;
 #[path = "layout_tests.rs"]
 mod layout_tests;
+#[path = "node_id_tests.rs"]
+mod node_ids;
 #[path = "runs_tests.rs"]
 mod runs;
 
@@ -157,8 +159,8 @@ fn a_turn_becomes_cohorts_risks_and_links() {
         ]
     );
     let actions = flow["actions"].as_array().unwrap();
-    assert_eq!(actions.len(), 1);
-    assert_eq!(actions[0]["id"], MUTATE_ACTION_ID);
+    let ids: Vec<&Value> = actions.iter().map(|action| &action["id"]).collect();
+    assert_eq!(ids, [MUTATE_ACTION_ID, FIND_ACTION_ID]);
     let disk = node(&flow, "sym:src/store.rs:Disk:struct");
     assert_eq!(disk["group"], "Data / Types");
     assert_eq!(disk["title"], "Disk · L1–3");
@@ -172,7 +174,7 @@ fn a_turn_becomes_cohorts_risks_and_links() {
     let save = &node(&flow, "sym:src/store.rs:save:fn")["card"]["lines"][0];
     assert_eq!(
         *save,
-        json!([shown("~ changed", "warn"), shown(" · no test", "warn")])
+        json!([shown("~ changed", "info"), shown(" · no test", "warn")])
     );
     assert_eq!(
         line("sym:src/store.rs:old:fn"),

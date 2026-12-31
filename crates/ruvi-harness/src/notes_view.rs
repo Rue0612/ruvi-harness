@@ -12,8 +12,7 @@ use ruvi_harnessd::config::KeysConfig;
 use ruvi_harnessd::hidden_chars::show_hidden;
 use ruvi_plugin_sdk::protocol::{
     ConfirmChoice, ConfirmKind, Level, Style, UiConfirmParams, UiConfirmResult,
-    UiFieldSubmitParams, UiKeyParams, UiUpdateParams, View, ViewField, ViewId, ViewKind, ViewRef,
-    methods,
+    UiFieldSubmitParams, UiKeyParams, UiUpdateParams, View, ViewField, ViewId, ViewKind, methods,
 };
 use ruvi_plugin_sdk::tokio::host::Host;
 use serde::Deserialize;
@@ -145,7 +144,6 @@ impl Open {
                 at: Some(0),
             }),
             cursor: at.map(|at| first + at),
-            copy: None,
             selectable: Some((first..first + found.len()).collect()),
             // While the user writes, the room is for the titles.
             details: if self.asks {
@@ -154,6 +152,7 @@ impl Open {
                 details(&found, first)
             },
             keys: shown,
+            ..View::default()
         }
     }
 
@@ -261,7 +260,10 @@ impl NotesView {
 
     /// Takes a `ui/key`. `false` when it isn't of this window.
     pub fn key(&self, host: &Host, params: &Value) -> bool {
-        let Ok(UiKeyParams { view, action, line }) = UiKeyParams::deserialize(params) else {
+        let Ok(UiKeyParams {
+            view, action, line, ..
+        }) = UiKeyParams::deserialize(params)
+        else {
             return false;
         };
         let view = view.0;
@@ -338,8 +340,7 @@ impl NotesView {
             return self.draw(host, view).await;
         }
         self.lock().take_if(|open| open.view == view);
-        let view = ViewRef { view: ViewId(view) };
-        let _ = host.request::<_, Value>(methods::UI_CLOSE, &view).await;
+        singleton_float::close(host, ViewId(view)).await;
     }
 
     /// Takes a `review/resolved`. Returns whether it was about a note that
@@ -350,13 +351,12 @@ impl NotesView {
         };
         let (this, host) = (self.clone(), host.clone());
         tokio::spawn(async move {
-            let Some(Changed { of, id, told }) = finished.send().await else {
-                return;
-            };
+            let Changed { of, id, told } = finished.send().await;
             this.show(&host, of, Some(id)).await;
             match told {
-                Ok(told) => tell(&host, Level::Info, told).await,
-                Err(why) => tell(&host, Level::Warn, why).await,
+                Some(Ok(told)) => tell(&host, Level::Info, told).await,
+                Some(Err(why)) => tell(&host, Level::Warn, why).await,
+                None => {}
             }
         });
         true
@@ -409,7 +409,7 @@ impl NotesView {
 
     /// Takes a `ui/closed`. Whether it was this window.
     pub fn closed(&self, params: &Value) -> bool {
-        singleton_float::closed(&self.open, params)
+        singleton_float::closed(&self.open, params).is_some()
     }
 }
 

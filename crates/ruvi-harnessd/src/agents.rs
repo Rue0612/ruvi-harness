@@ -49,7 +49,8 @@ pub struct AgentInfo {
     pub worktree: PathBuf,
     /// The worktree's branch.
     pub branch: String,
-    /// Provider session id.
+    /// Provider session id it started with; `AgentSlot::session` is the one
+    /// it has now.
     pub session_id: String,
     /// The agent's stderr log.
     pub log: PathBuf,
@@ -177,6 +178,11 @@ impl AgentSlot {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// The provider's session that its turns run in.
+    pub(crate) fn session(&self) -> String {
+        self.cancel.session()
+    }
+
     /// Numbers the agent's turns from 1.
     pub fn next_turn(&self) -> u64 {
         self.turns.fetch_add(1, Ordering::Relaxed) + 1
@@ -290,7 +296,10 @@ impl AgentTable {
     #[must_use]
     pub fn list(&self) -> Vec<ListedAgent> {
         let listed = |slot: &Arc<AgentSlot>| ListedAgent {
-            info: slot.info.clone(),
+            info: AgentInfo {
+                session_id: slot.session(),
+                ..slot.info.clone()
+            },
             model: slot.model().next.clone(),
             supports_images: slot.images_dir.is_some(),
             plan_task: slot.plan_task().clone(),

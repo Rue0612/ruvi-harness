@@ -171,12 +171,7 @@ impl Feed {
             let task = self.task(kind, opens.as_ref());
             state.tasks.extend(task.clone().map(|task| (id, task)));
             state.opens.extend(opens.map(|opens| (id, opens)));
-            shown.push(ChatBlock {
-                id,
-                kind,
-                text,
-                task,
-            });
+            shown.push(plain(id, kind, text, task));
         }
         drop(state);
         let tab = TabRef(self.tab);
@@ -472,15 +467,21 @@ impl Feed {
         state.tasks = state.tasks.split_off(&oldest);
         state.shown.insert(id, (kind, text.clone()));
         state.tasks.extend(task.clone().map(|task| (id, task)));
-        let blocks = vec![ChatBlock {
-            id,
-            kind,
-            text,
-            task,
-        }];
+        let blocks = vec![plain(id, kind, text, task)];
         let tab = TabRef(self.tab);
         self.call(methods::CHAT_APPEND, &ChatAppendParams { tab, blocks });
         id
+    }
+}
+
+/// A block whose message is about nothing in particular.
+const fn plain(id: u64, kind: ChatBlockKind, text: String, task: Option<ChatTask>) -> ChatBlock {
+    ChatBlock {
+        id,
+        kind,
+        text,
+        task,
+        subject: None,
     }
 }
 

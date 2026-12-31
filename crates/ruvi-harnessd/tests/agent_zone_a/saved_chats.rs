@@ -3,6 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
+use ruvi_harnessd::agent_rules::SAY_WHY;
 use ruvi_harnessd::chats::CHATS_DIR;
 use ruvi_harnessd::supervisor::Supervisor;
 use serde_json::{Value, json};
@@ -29,7 +30,7 @@ pub fn remember(opened: &Value) -> String {
     json!({
         "model": opened["model"],
         "resumed": opened["resumeSessionId"],
-        "told": opened["capsuleContext"].is_string(),
+        "told": opened["capsuleContext"].as_str().is_some_and(|told| told != SAY_WHY),
         "memory": before,
         "sees_chats": std::fs::read_dir(chats).is_ok(),
     })

@@ -75,6 +75,7 @@ impl Supervisor {
             "chat/place" => self.handle_chat_place(params),
             "chat/delete" => self.handle_chat_delete(params),
             "chat/continue" => self.handle_chat_continue(params),
+            "chat/start_over" => self.handle_chat_start_over(params),
             _ => Err((METHOD_NOT_FOUND, format!("unknown method `{method}`"))),
         }
     }
@@ -290,7 +291,11 @@ impl Supervisor {
             .chats
             .load(&slot.chat)
             .is_ok_and(|chat| chat.works_for == WorksFor::Team);
-        let opened = self.config.saved_chats_days > 0 && self.project_chats.agents.has(&slot.chat);
+        let agents = &self.project_chats.agents;
+        // An answer that comes meanwhile finds it either open or closed.
+        let _closing = agents.has(&slot.chat).then(|| agents.closing());
+        let rests = agents.has(&slot.chat) && !agents.has_news(&slot.chat);
+        let opened = self.config.saved_chats_days > 0 && rests;
         let rests = opened || team && !self.goals.at_work(&info.repo_root, &info.id);
         if rests && !slot.proxy_killed() {
             self.close_agent(&info.repo_root, &info.id);

@@ -1,0 +1,239 @@
+use std::time::Duration;
+
+use ruvi_harnessd::socket::DEFAULT_SOCKET_NAME;
+use serde_json::json;
+
+use super::*;
+use crate::agents_map_cards::Running;
+use crate::test_daemon::{Ruvi, fake_calls};
+
+const VIEW: u64 = 4;
+/// The window draws well before this.
+const SOON: Duration = Duration::from_secs(5);
+
+/// Agents of a team that wait: each has one call.
+fn listed(tasks: &[(&str, &str)]) -> Value {
+    let task = |(agent, hash): &(&str, &str)| {
+        json!({
+            "id": format!("t-{agent}"), "goal": "g", "state": "needs_yes", "agent": agent,
+            "asks": [{ "tool": "Bash", "summary": "ls", "input": "{}", "hash": hash, "reason": "Look." }],
+        })
+    };
+    json!({ "agents": [], "seen": 1, "areas": [], "goals": [{
+        "id": "g-1", "name": "Save", "repoRoot": "/p", "state": "running", "done": 0,
+        "tasks": tasks.iter().map(task).collect::<Vec<_>>(),
+    }] })
+}
+
+struct Rig {
+    ruvi: Ruvi,
+    view: WaitsView,
+    waits: TeamWaits,
+    calls: Arc<Mutex<Vec<Value>>>,
+    drawn: Value,
+    _dir: tempfile::TempDir,
+}
+
+impl Rig {
+    /// The window, open on `tasks`, with a daemon that takes `answers`.
+    async fn new(tasks: &[(&str, &str)], answers: &[(&str, Value)]) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let calls = fake_calls(dir.path(), answers);
+        let mut ruvi = Ruvi::new();
+        let (view, waits) = (WaitsView::default(), TeamWaits::default());
+        waits.told(
+            serde_json::from_value::<Running>(listed(tasks))
+                .unwrap()
+                .teams,
+        );
+        let about = About {
+            scope: Scope {
+                root: "/p".into(),
+                team: None,
+            },
+            name: "p".to_owned(),
+            keys: KeysConfig::default(),
+            waits: waits.clone(),
+            chats: Chats::default(),
+            socket: dir.path().join(DEFAULT_SOCKET_NAME).into(),
+        };
+        let (opening, host) = (view.clone(), ruvi.host.clone());
+        let opens = tokio::spawn(async move { opening.show(&host, about).await });
+        let opened = json!({ "view": VIEW, "cols": 80 });
+        ruvi.take(methods::UI_OPEN, &opened).await;
+        let drawn = ruvi.take(methods::UI_UPDATE, &Value::Null).await;
+        opens.await.unwrap();
+        Self {
+            ruvi,
+            view,
+            waits,
+            calls,
+            drawn,
+            _dir: dir,
+        }
+    }
+
+    fn id(&self, at: usize) -> String {
+        self.drawn["cards"][at]["id"].as_str().unwrap().to_owned()
+    }
+
+    fn press(&self, action: &str, card: &str) -> Option<Pressed> {
+        let key = json!({ "view": VIEW, "action": action, "line": 1, "card": card });
+        self.view.key(&self.ruvi.host, &key)
+    }
+
+    async fn drawn(&mut self) -> Value {
+        let drawn = self.ruvi.take(methods::UI_UPDATE, &Value::Null);
+        tokio::time::timeout(SOON, drawn).await.unwrap()
+    }
+
+    /// Draws until `has` says that it is there.
+    async fn until(&mut self, has: impl Fn(&str) -> bool) -> Value {
+        loop {
+            let drawn = self.drawn().await;
+            if has(&drawn["lines"].to_string()) {
+                return drawn;
+            }
+        }
+    }
+
+    fn sent(&self) -> Vec<Value> {
+        let calls = self.calls.lock().unwrap();
+        let answers = calls.iter().filter(|call| call["method"] != "agent/list");
+        answers.map(|call| call["params"].clone()).collect()
+    }
+}
+
+#[tokio::test]
+async fn only_what_was_marked_goes_and_only_with_its_key() {
+    let mut rig = Rig::new(
+        &[("c-1", "h1"), ("c-2", "h2"), ("c-3", "h3")],
+        &[
+            ("team/allow", json!({})),
+            ("agent/list", listed(&[("c-3", "h3")])),
+        ],
+    )
+    .await;
+    // Another window's key, and one that names no card.
+    let other = json!({ "view": 9, "action": ALLOW, "card": rig.id(0) });
+    assert!(rig.view.key(&rig.ruvi.host, &other).is_none());
+    assert_eq!(rig.press(ALLOW, "gone"), Some(Pressed::Handled));
+    assert_eq!(rig.press(SEND, &rig.id(0)), Some(Pressed::Handled));
+    assert_eq!(rig.sent(), [] as [Value; 0]);
+
+    rig.press(ALLOW, &rig.id(0));
+    rig.until(|text| text.contains("1 of 3")).await;
+    rig.press(DENY, &rig.id(1));
+    rig.until(|text| text.contains("2 of 3")).await;
+    assert_eq!(rig.sent(), [] as [Value; 0], "a mark sends nothing");
+
+    rig.press(SEND, &rig.id(2));
+    let left = rig
+        .until(|text| text.contains("0 of 1") && !text.contains("c-2"))
+        .await;
+    assert_eq!(left["cards"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        rig.sent(),
+        [
+            json!({ "goal": "g-1", "task": "t-c-1", "hash": "h1", "allow": true }),
+            json!({ "goal": "g-1", "task": "t-c-2", "hash": "h2", "allow": false }),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn the_same_key_again_takes_the_mark_off() {
+    let mut rig = Rig::new(&[("c-1", "h1")], &[]).await;
+    rig.press(ALLOW, &rig.id(0));
+    rig.until(|text| text.contains("1 of 1")).await;
+    rig.press(DENY, &rig.id(0));
+    rig.until(|text| text.contains("✗ Deny")).await;
+    rig.press(DENY, &rig.id(0));
+    rig.until(|text| text.contains("0 of 1")).await;
+}
+
+/// A call that changed is another request: the answer to the old one is gone.
+#[tokio::test]
+async fn a_mark_falls_with_its_request() {
+    let mut rig = Rig::new(&[("c-1", "h1")], &[]).await;
+    rig.press(ALLOW, &rig.id(0));
+    rig.until(|text| text.contains("1 of 1")).await;
+    let now = |hash: &str| {
+        let listed = listed(&[("c-1", hash)]);
+        serde_json::from_value::<Running>(listed).unwrap().teams
+    };
+    rig.waits.told(now("h9"));
+    rig.until(|text| text.contains("0 of 1")).await;
+    // Nor does it come back with the old one.
+    rig.waits.told(now("h1"));
+    rig.until(|text| text.contains("0 of 1")).await;
+    rig.press(SEND, &rig.id(0));
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    assert_eq!(rig.sent(), [] as [Value; 0]);
+}
+
+#[tokio::test]
+async fn one_that_fails_stays_with_the_reason() {
+    let asks = [("c-1", "h1"), ("c-2", "h2")];
+    let mut rig = Rig::new(&asks, &[("agent/list", listed(&asks))]).await;
+    rig.press(ALLOW, &rig.id(0));
+    rig.until(|text| text.contains("1 of 2")).await;
+    rig.press(SEND, &rig.id(0));
+    let drawn = rig.until(|text| text.contains("did not arrive")).await;
+    assert!(drawn["lines"].to_string().contains("no team/allow here"));
+    assert_eq!(drawn["cards"][0]["waits"], true);
+}
+
+#[tokio::test]
+async fn one_too_long_to_show_is_never_marked_to_be_allowed() {
+    let mut rig = Rig::new(&[("c-1", "h1")], &[]).await;
+    let mut long = listed(&[("c-1", "h2")]);
+    long["goals"][0]["tasks"][0]["asks"][0]["input"] = json!("x".repeat(100_000));
+    let long = serde_json::from_value::<Running>(long).unwrap();
+    rig.waits.told(long.teams);
+    let drawn = rig.until(|text| text.contains("too long")).await;
+    let id = drawn["cards"][0]["id"].as_str().unwrap().to_owned();
+    rig.press(ALLOW, &id);
+    let open = |view: &WaitsView| view.lock().as_ref().unwrap().answers.clone();
+    assert_eq!(open(&rig.view), Answers::new());
+    rig.press(DENY, &id);
+    let denied = Answers::from([(id, Answer::Marked(Choice::Deny))]);
+    assert_eq!(open(&rig.view), denied);
+}
+
+#[tokio::test]
+async fn closing_it_forgets_the_marks_and_sends_nothing() {
+    let mut rig = Rig::new(&[("c-1", "h1")], &[("team/allow", json!({}))]).await;
+    rig.press(ALLOW, &rig.id(0));
+    rig.until(|text| text.contains("1 of 1")).await;
+    rig.view.closed(&json!({ "view": VIEW }));
+    assert!(rig.press(SEND, &rig.id(0)).is_none());
+    assert_eq!(rig.sent(), [] as [Value; 0]);
+}
+
+#[tokio::test]
+async fn enter_closes_it_and_says_where_to_go() {
+    let mut rig = Rig::new(&[("c-1", "h1")], &[]).await;
+    let id = rig.id(0);
+    let goes = rig.press(OPEN, &id);
+    assert_eq!(goes, Some(Pressed::Open(id.clone(), Goes::Pending)));
+    let closed = rig.ruvi.take(methods::UI_CLOSE, &Value::Null).await;
+    assert_eq!(closed["view"], VIEW);
+    assert!(rig.press(OPEN, &id).is_none());
+}
+
+#[test]
+fn only_a_ruvi_that_waits_for_the_reading_opens_it() {
+    for (version, can) in [
+        ("0.5.0", false),
+        ("0.4.9", false),
+        ("0.5.1", true),
+        ("0.6.0", true),
+        ("1.0.0", true),
+        ("0.5.1-dev", false),
+        ("new", false),
+        ("", false),
+    ] {
+        assert_eq!(waits_for_reading(version), can, "{version}");
+    }
+}

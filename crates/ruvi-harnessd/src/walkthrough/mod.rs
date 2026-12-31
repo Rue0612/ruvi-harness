@@ -6,21 +6,26 @@
 //! first and writes its id into every `review` target before opening the
 //! flow.
 
-mod access;
+pub(crate) mod access;
 mod change_line;
-mod cohort;
+pub(crate) mod cohort;
 mod deleted;
 mod hidden;
 mod layout;
+mod map_keys;
 mod moves;
+mod node_id;
 mod runs;
-mod test_reach;
+pub(crate) mod test_reach;
 
 use self::access::new_access;
 pub(crate) use self::change_line::card;
 use self::change_line::{counted, verb};
 pub use self::cohort::{Cohort, UI_PATH_SEGMENTS, file_cohort, is_risk_path, symbol_cohort};
+pub use self::map_keys::{FIND_ACTION_ID, FIND_HINT, MUTATE_ACTION_ID, MUTATE_HINT};
 use self::moves::Moves;
+pub(crate) use self::node_id::names_file;
+pub use self::node_id::{MAX_NODE_ID_CHARS, file_node_id, symbol_node_id};
 pub use self::runs::{Runs, runs_by_path};
 use self::test_reach::{NO_TEST_FOUND, TestReach};
 
@@ -73,15 +78,6 @@ impl Status {
             Self::Removed => "removed",
         }
     }
-
-    /// The theme color of the change, as `ui/flow` names it.
-    pub(crate) const fn style(self) -> &'static str {
-        match self {
-            Self::Added => "ok",
-            Self::Changed => "warn",
-            Self::Removed => "risk",
-        }
-    }
 }
 
 /// One changed file of the turn.
@@ -101,14 +97,6 @@ pub struct ChangedFile {
     /// text of a new file was, or where that of a removed one is now.
     pub same_text: Option<String>,
 }
-
-/// Id of the map's action that runs mutation testing, as `ui/flow/action`
-/// names it.
-pub const MUTATE_ACTION_ID: &str = "mutate";
-/// What the bar under the map says that it does.
-pub const MUTATE_HINT: &str = "test the tests";
-/// Its key.
-const MUTATE_KEY: &str = "t";
 
 /// What a walkthrough is built from.
 pub struct WalkthroughInput<'a> {
@@ -158,13 +146,6 @@ pub(crate) struct Item {
     pub key: Option<SymbolKey>,
     /// Statuses of the changes a collapsed node holds besides `status`.
     pub also: BTreeSet<Status>,
-}
-
-/// The id of a symbol's node, so later updates (such as test proofs) can
-/// replace that node.
-#[must_use]
-pub fn symbol_node_id(key: &SymbolKey) -> String {
-    format!("sym:{}:{}:{}", key.path, key.qualname, key.kind)
 }
 
 /// The title of a symbol's node: its qualname and line range.
@@ -448,10 +429,6 @@ pub(crate) fn add_line(text: &mut String, line: &str) {
         text.push('\n');
     }
     text.push_str(line);
-}
-
-fn file_node_id(path: &str) -> String {
-    format!("file:{path}")
 }
 
 fn file_item(input: &WalkthroughInput<'_>, file: &ChangedFile) -> Item {

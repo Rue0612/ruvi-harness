@@ -5,6 +5,8 @@ use ruvi_harnessd::walkthrough::MAX_NODE_BODY_CHARS;
 use serde_json::json;
 
 use super::*;
+use crate::review_words::with_fact;
+use ruvi_harnessd::walkthrough::{MUTATE_HINT, SUMMARY_NODE_ID};
 
 fn target() -> Target {
     Target {
@@ -20,14 +22,19 @@ fn function(id: &str) -> Value {
 }
 
 /// An open walkthrough of two functions, with id 1.
-fn open() -> Mutations {
-    let mutations = Mutations::default();
+fn open() -> Checks {
+    let checks = Checks::default();
     let flow = json!({
         "nodes": [{ "id": SUMMARY_NODE_ID, "body": "All of it." }, function("sym:a"), function("sym:b")],
         "actions": [{ "id": MUTATE_ACTION_ID, "key": "t" }],
     });
-    mutations.opened(&json!(1), &target(), ("b", "h"), &flow);
-    mutations
+    checks.opened(&json!(1), &target(), ("b", "h"), &flow);
+    checks
+}
+
+/// A mutation run answers `answer`.
+fn ended(checks: &Checks, answer: Value) -> Option<Value> {
+    checks.change(&json!(1), |open| open.mutants = Some(answer))
 }
 
 fn node<'a>(update: &'a Value, id: &str) -> &'a Value {
@@ -48,7 +55,7 @@ fn both() -> Value {
 
 #[test]
 fn each_function_says_its_result_and_the_first_box_the_rest() {
-    let ended = open().ended(&json!(1), both()).unwrap();
+    let ended = ended(&open(), both()).unwrap();
 
     let a = node(&ended, "sym:a");
     assert_eq!(a["body"], "Changed.\nNo test notices.");
@@ -66,27 +73,55 @@ fn each_function_says_its_result_and_the_first_box_the_rest() {
 
 #[test]
 fn another_run_replaces_what_the_one_before_said() {
-    let mutations = open();
-    let _ = mutations.ended(&json!(1), both()).unwrap();
-    let ended = mutations
-        .ended(&json!(1), json!({ "errors": ["No."] }))
-        .unwrap();
+    let checks = open();
+    let _ = ended(&checks, both()).unwrap();
+    let ended = ended(&checks, json!({ "errors": ["No."] })).unwrap();
 
     assert_eq!(node(&ended, "sym:a"), &function("sym:a"));
     assert_eq!(node(&ended, SUMMARY_NODE_ID)["body"], "All of it.\nNo.");
-    assert_eq!(ended["actions"][0]["hint"], NOTHING_HINT);
+    assert_eq!(
+        ended["actions"][0]["hint"],
+        "test the tests (nothing ran: see the first box)"
+    );
+}
+
+/// What else the map offers stays while and after the tests are tested.
+#[test]
+fn a_run_keeps_the_other_action_of_the_map() {
+    let (checks, retry) = (
+        open(),
+        json!({ "id": "proof-retry", "label": "Retry", "key": "r" }),
+    );
+    let ids = |actions: &Value| -> Vec<String> {
+        let actions = actions.as_array().unwrap().iter();
+        actions
+            .map(|a| a["id"].as_str().unwrap().to_owned())
+            .collect()
+    };
+
+    let offered = checks.offering(&json!(1), Some(retry.clone()));
+    assert_eq!(ids(&offered), [MUTATE_ACTION_ID, "proof-retry"]);
+    let ended = ended(&checks, both()).unwrap();
+    assert_eq!(ids(&ended["actions"]), [MUTATE_ACTION_ID, "proof-retry"]);
+    let offered = checks.offering(&json!(1), None);
+    assert_eq!(ids(&offered), [MUTATE_ACTION_ID]);
+    assert_eq!(offered[0]["hint"], MUTATE_HINT);
+
+    let alone = checks.offering(&json!(2), Some(retry));
+    assert_eq!(ids(&alone), ["proof-retry"]);
+    assert_eq!(alone[0]["hint"], "retry", "as the bar writes the others");
 }
 
 /// The agent's explanations can come after the results.
 #[test]
 fn a_node_that_changes_later_keeps_its_result() {
-    let mutations = open();
-    let _ = mutations.ended(&json!(1), both()).unwrap();
+    let checks = open();
+    let _ = ended(&checks, both()).unwrap();
     let mut explained = function("sym:a");
     explained["body"] = json!("The agent says: Why.\n\nChecked:\nChanged.");
     let other = json!({ "id": "file:b" });
 
-    let shown = mutations.changed(&json!(1), vec![explained, other.clone()]);
+    let shown = checks.changed(&json!(1), vec![explained, other.clone()]);
 
     let body = "The agent says: Why.\n\nChecked:\nChanged.\nNo test notices.";
     assert_eq!(shown[0]["body"], body);
@@ -104,32 +139,64 @@ fn a_full_box_cuts_the_agents_words_and_not_the_result() {
 
 #[test]
 fn only_a_map_with_the_key_is_kept_and_closing_drops_it() {
-    let mutations = open();
+    let checks = open();
     let without = json!({ "nodes": [function("sym:a")], "actions": [] });
-    mutations.opened(&json!(2), &target(), ("b", "h"), &without);
-    let kept: Vec<String> = mutations.lock().keys().cloned().collect();
+    checks.opened(&json!(2), &target(), ("b", "h"), &without);
+    let kept: Vec<String> = lock(&checks.0).keys().cloned().collect();
     assert_eq!(kept, ["1"]);
 
-    mutations.closed(&json!({ "flow": 1 }));
-    assert!(mutations.lock().is_empty());
-    assert!(mutations.ended(&json!(1), both()).is_none());
+    checks.closed(&json!({ "flow": 1 }));
+    assert!(lock(&checks.0).is_empty());
+    assert!(ended(&checks, both()).is_none());
+}
+
+/// Both checks speak on the same box, in any order.
+#[test]
+fn what_an_ai_found_stands_apart_from_what_was_checked() {
+    let checks = open();
+    let mut explained = function("sym:a");
+    explained["body"] = json!("The agent says: Why.\n\nChecked, not from the agent:\nChanged.");
+    let _ = checks.changed(&json!(1), vec![explained]);
+    let _ = ended(&checks, both()).unwrap();
+    let shown = checks
+        .change(&json!(1), |open| open.problems = Problems::example("sym:a"))
+        .unwrap();
+
+    let a = node(&shown, "sym:a");
+    assert_eq!(
+        a["body"],
+        "The agent says: Why.\n\nsmart found, not proven: Wrong.\n\n\
+         Checked, not from an AI:\nChanged.\nNo test notices."
+    );
+    assert_eq!(a["tags"], json!(["changed", "risk", "ai"]));
+    assert_eq!(a["card"]["lines"][0][2]["text"], " · AI: maybe a problem");
+    assert_eq!(shown["filters"][0]["label"], "AI found 1");
 }
 
 /// Without the map no one can read what the run finds.
 #[tokio::test]
-async fn closing_the_map_stops_its_run() {
+async fn closing_the_map_stops_the_tests_of_both_checks() {
+    for id in [MUTATE_ACTION_ID, FIND_ACTION_ID] {
+        closing_stops(id).await;
+    }
+}
+
+async fn closing_stops(id: &'static str) {
     let dir = tempfile::tempdir().unwrap();
     let socket = dir.path().join(DEFAULT_SOCKET_NAME);
     let listener = DaemonSocket::bind(&socket).unwrap();
-    let mutations = open();
+    let checks = open();
     {
-        let mut open = mutations.lock();
+        let mut open = lock(&checks.0);
         let open = open.get_mut("1").unwrap();
-        open.target.socket = socket.into();
-        open.running = Some("r-1".to_owned());
+        open.work.target.socket = socket.into();
+        open.running = vec![Running {
+            id,
+            run: "r-1".to_owned(),
+        }];
     }
 
-    mutations.closed(&json!({ "flow": 1 }));
+    checks.closed(&json!({ "flow": 1 }));
 
     let asked = tokio::task::spawn_blocking(move || {
         let mut line = String::new();

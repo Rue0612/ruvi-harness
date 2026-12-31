@@ -24,7 +24,9 @@ use crate::models_rows::Choice;
 use crate::models_view::{Asked, For, ModelsView, Who, ask};
 use crate::notes_view::{NOTES, NotesView};
 use crate::notices_view::{NOTICES, NoticesView};
+use crate::roadmap_keep::KeepView;
 use crate::team_waits::TeamWaits;
+use crate::waits_view::WaitsView;
 
 /// The windows that change what the harness remembers.
 #[derive(Default)]
@@ -33,8 +35,12 @@ pub(super) struct Windows {
     limits: LimitsView,
     notices: NoticesView,
     pub(super) commands: CommandsView,
+    /// Everything that waits in a project or a team.
+    pub(super) waits: WaitsView,
     /// The notes that the project keeps.
     pub(super) notes: NotesView,
+    /// Where work goes in the plan.
+    pub(super) keep: KeepView,
 }
 
 impl Plugin {
@@ -51,7 +57,7 @@ impl Plugin {
     pub(super) fn home_action(&self, params: Value) {
         match self.home.action(params).as_deref() {
             Some(home::NEW_AGENT) => self.open_home(About::Agent, false),
-            Some(home::MAP) => self.open_map(),
+            Some(home::MAP) => self.open_project_map(),
             Some(home::WORKTREES) => self.list_worktrees(),
             Some(home::CHATS) => self.list_chats(),
             Some(home::MODELS) => self.show_models(None),
@@ -81,16 +87,19 @@ impl Plugin {
     }
 
     /// Takes a `ui/closed`, of whichever list or window it was.
-    pub(super) fn view_closed(&self, params: Value) {
-        self.map.plans.closed(&params);
-        self.chats.access.closed(&params);
-        self.saved.closed(&params);
-        self.home.sign_ins.closed(&params);
-        self.windows.models.closed(&params);
-        self.windows.limits.closed(&params);
-        self.windows.notices.closed(&params);
-        self.commands_closed(&params);
-        self.teams.view_closed(&params);
+    pub(super) fn view_closed(&self, params: &Value) {
+        self.map.plans.closed(params);
+        self.chats.access.closed(params);
+        self.saved.closed(params);
+        self.home.sign_ins.closed(params);
+        self.windows.models.closed(params);
+        self.windows.limits.closed(params);
+        self.windows.notices.closed(params);
+        self.windows.waits.closed(params);
+        self.windows.keep.closed(params);
+        self.commands_closed(params);
+        self.teams.view_closed(params);
+        self.code_map.view_closed(params);
         self.worktrees.closed(params);
     }
 
@@ -99,6 +108,7 @@ impl Plugin {
         self.windows.models.resized(&self.host, params);
         self.windows.limits.resized(&self.host, params);
         self.windows.notices.resized(&self.host, params);
+        self.windows.waits.resized(&self.host, params);
         self.windows.commands.resized(&self.host, params);
         self.windows.notes.resized(&self.host, params);
         self.saved.resized(&self.host, params);
@@ -126,6 +136,15 @@ impl Plugin {
     pub(super) fn view_key(&self, params: Value) {
         if self.teams.key(&self.host, &params) || self.chats.access.key(&self.host, &params) {
             return;
+        }
+        if self.code_map.key(&self.host, &params) {
+            return;
+        }
+        if let Some(pressed) = self.windows.waits.key(&self.host, &params) {
+            return self.waits_pressed(pressed);
+        }
+        if let Some(picked) = self.windows.keep.key(&self.host, &params) {
+            return self.save_in_plan(picked);
         }
         let commands = &self.windows.commands;
         if self.windows.notes.key(&self.host, &params) {
@@ -368,28 +387,51 @@ pub(super) async fn open_asking(
     host: Host,
     (chats, waits): (Chats, TeamWaits),
     target: Target,
-    mut start: chat::Start,
+    start: chat::Start,
     hash: &str,
 ) {
-    if chats.asking(&target, hash).is_none() {
-        let worktree = match look(&target, place).await {
-            Ok(worktree) => worktree,
-            Err(problem) => return show(&host, true, Level::Warn, problem).await,
-        };
-        start.asleep = true;
-        let opened = chat::open(&host, &chats, target.clone(), worktree, start);
-        if let Err(err) = opened.await {
-            let message = format!("cannot open the chat: {}", err.message);
-            return show(&host, true, Level::Error, message).await;
-        }
+    if open_asleep(&host, &chats, &target, start).await {
+        waits.refresh(&host, &chats, &target.socket).await;
+        go_to_asking(&host, &chats, &target, hash).await;
     }
-    waits.refresh(&host, &chats, &target.socket).await;
-    let Some((chat, block)) = chats.asking(&target, hash) else {
+}
+
+/// Opens the chat with `target` without starting its agent. `false` when it
+/// can't.
+pub(crate) async fn open_asleep(
+    host: &Host,
+    chats: &Chats,
+    target: &Target,
+    mut start: chat::Start,
+) -> bool {
+    if chats.has(target) {
+        return true;
+    }
+    let worktree = match look(target, place).await {
+        Ok(worktree) => worktree,
+        Err(problem) => {
+            show(host, true, Level::Warn, problem).await;
+            return false;
+        }
+    };
+    start.asleep = true;
+    let opened = chat::open(host, chats, target.clone(), worktree, start);
+    if let Err(err) = opened.await {
+        let message = format!("cannot open the chat: {}", err.message);
+        show(host, true, Level::Error, message).await;
+        return false;
+    }
+    true
+}
+
+/// Goes to the open chat with `target`, on what it asks about `hash`.
+pub(crate) async fn go_to_asking(host: &Host, chats: &Chats, target: &Target, hash: &str) {
+    let Some((chat, block)) = chats.asking(target, hash) else {
         return;
     };
     let feed = chat.clone();
     let _ = tokio::task::spawn_blocking(move || feed.wait_shown()).await;
-    go_to(&host, &chat, block).await;
+    go_to(host, &chat, block).await;
 }
 
 /// Changes the model of an agent with no open chat, and says so.

@@ -76,6 +76,6 @@ async fn showing_twice_reuses_existing_float_and_records_read_page() {
     );
     assert_eq!(updated["view"], 7);
     assert_eq!(updated["title"], "Inline hints › keep  3 of 4");
-    assert!(view.lock().read.contains("h-ask"));
-    assert!(view.lock().read.contains("h-keep"));
+    assert!(view.is_read("h-ask"));
+    assert!(view.is_read("h-keep"));
 }

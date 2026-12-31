@@ -54,7 +54,7 @@ impl Supervisor {
         let now = current_epoch_secs();
         let update = TurnUpdate {
             provider_id: Some(slot.info.backend.clone()),
-            provider_session_id: Some(slot.info.session_id.clone()),
+            provider_session_id: Some(slot.session()),
             touched_symbols: facts.symbols,
             checks: facts.checks,
             changed_files: files.as_ref().map(|(_, work)| work.changed.clone()),

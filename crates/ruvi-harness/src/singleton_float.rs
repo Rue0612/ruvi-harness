@@ -40,10 +40,6 @@ pub(crate) trait FloatState {
     fn set_cols(&mut self, _cols: Option<u16>) {}
     /// Renders the view content for the current state.
     fn render(&mut self) -> View;
-    /// Renders the view content after a resize (defaults to [`Self::render`]).
-    fn render_resized(&mut self) -> View {
-        self.render()
-    }
 }
 
 /// Result of showing a singleton float.
@@ -124,10 +120,10 @@ pub(crate) fn lock<T>(slot: &Mutex<T>) -> MutexGuard<'_, T> {
     slot.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Handles a `ui/closed` notification for a `Mutex<Option<T>>` float slot.
-/// Returns `true` when the closed view belonged to `slot`.
-pub(crate) fn closed<T: FloatState>(slot: &Mutex<Option<T>>, params: &Value) -> bool {
-    closed_in(slot, |s| Some(s), FloatState::view_id, params).is_some()
+/// Takes a `ui/closed`, and answers the state of the window when it was this
+/// one.
+pub(crate) fn closed<T: FloatState>(slot: &Mutex<Option<T>>, params: &Value) -> Option<T> {
+    closed_in(slot, |s| Some(s), FloatState::view_id, params)
 }
 
 /// Handles a `ui/closed` notification for a float slot projected out of `Mutex<S>`.
@@ -143,40 +139,43 @@ pub(crate) fn closed_in<S, T>(
     project(&mut guard)?.take_if(|open| view_id(open) == view)
 }
 
-/// Handles a `ui/resized` notification for a `Mutex<Option<T>>` float slot.
+/// Takes a `ui/resized`.
 pub(crate) fn resized<T: FloatState>(slot: &Mutex<Option<T>>, host: &Host, params: &Value) {
-    if let Ok(params) = UiResizedParams::deserialize(params) {
-        lay_out(slot, host, params.view, params.cols);
+    if let Ok(UiResizedParams { view, cols, .. }) = UiResizedParams::deserialize(params) {
+        lay_out(slot, host, view, cols);
     }
 }
 
-/// Re-renders `slot` for `cols` columns when `view` matches and the lines change.
+/// Draws the window again for `cols` columns, when it is `view` and that
+/// changes a line. The cursor stays where the user moved it.
 pub(crate) fn lay_out<T: FloatState>(
     slot: &Mutex<Option<T>>,
     host: &Host,
     view: ViewId,
     cols: u16,
 ) {
-    let update = {
-        let mut guard = lock(slot);
-        let Some(shown) = guard.as_mut().filter(|o| o.view_id() == view) else {
+    let content = {
+        let mut open = lock(slot);
+        let Some(shown) = open.as_mut().filter(|open| open.view_id() == view) else {
             return;
         };
-        let before = shown.render_resized().lines;
+        let before = shown.render().lines;
         shown.set_cols(Some(cols));
-        let content = shown.render_resized();
+        let content = View {
+            cursor: None,
+            ..shown.render()
+        };
         if content.lines == before {
             return;
         }
-        UiUpdateParams { view, content }
+        content
     };
     let host = host.clone();
-    tokio::spawn(async move {
-        let _ = host.request::<_, Value>(methods::UI_UPDATE, &update).await;
-    });
+    tokio::spawn(async move { update_existing(&host, view, content).await });
 }
 
-async fn close(host: &Host, view: ViewId) {
+/// Closes `view`.
+pub(crate) async fn close(host: &Host, view: ViewId) {
     let _ = host
         .request::<_, Value>(methods::UI_CLOSE, &ViewRef { view })
         .await;

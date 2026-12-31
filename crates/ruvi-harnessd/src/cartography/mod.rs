@@ -16,6 +16,7 @@ mod batch;
 mod build_code;
 mod cache;
 mod helper;
+mod links_cache;
 mod lru;
 mod manifest;
 pub mod stubs;
@@ -28,13 +29,16 @@ pub use self::cache::{BlobCache, BlobKey, DEFAULT_CACHE_BYTES, SharedBlobCache};
 pub use self::helper::{
     INDEXER_CPU_SECS, INDEXER_NOFILE, INDEXER_PROGRAM_NAME, IndexerSandbox, find_indexer,
 };
-#[cfg(test)]
-pub(crate) use self::tree::TreeReader;
+pub use self::links_cache::{
+    CommittedLinks, DEFAULT_LINKS_CACHE_BYTES, RepoTreeLinksCaches, SharedTreeLinksCache,
+    TreeLinksCache,
+};
+pub(crate) use self::lru::lock_or_recover;
 pub use self::tree::{
     FileIndex, Indexer, MAX_BATCH_BYTES, RUST_SOURCE_SUFFIX, TreeIndex, TreeIndexError,
     TreeSymbols, index_tree,
 };
-pub(crate) use self::tree::{file_index, graph_of, index_tree_symbols, index_tree_with};
+pub(crate) use self::tree::{TreeReader, file_index, index_tree_symbols, index_tree_with};
 pub use self::tree_cache::{
     DEFAULT_TREE_CACHE_BYTES, RepoTreeSymbolCaches, SharedTreeSymbolCache, TreeSymbolCache,
 };
@@ -47,6 +51,8 @@ pub(crate) struct CartographyState {
     pub(crate) blobs: SharedBlobCache,
     /// Bounded per-repository LRU caches of symbols-only committed trees.
     pub(crate) trees: RepoTreeSymbolCaches,
+    /// Bounded per-repository LRU caches of committed tree links and graphs.
+    pub(crate) links: RepoTreeLinksCaches,
     /// Shared confined git readers, one per repository.
     pub(crate) readers: crate::git_reader::SharedGitReaders,
 }

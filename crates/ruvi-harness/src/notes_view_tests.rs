@@ -99,10 +99,6 @@ impl Rig {
         page
     }
 
-    fn last_call(&self) -> Value {
-        self.calls.lock().unwrap().last().unwrap().clone()
-    }
-
     /// Presses the key that opens the first note as text, and returns its
     /// file and the text that Ruvi shows.
     async fn edit(&mut self) -> (PathBuf, String) {
@@ -251,17 +247,53 @@ async fn a_refused_change_opens_again_with_what_the_user_wrote() {
     assert!(text.contains("Mine\n\nWords."), "{text}");
 }
 
-/// The user finished without a yes: nothing goes to the daemon.
+/// The user finished without a yes: nothing goes to the daemon, and the window
+/// comes back on that note with no change notice.
 #[tokio::test]
 async fn a_change_left_out_changes_nothing() {
     let mut rig = Rig::new(&[("memory/notes", three())]);
     rig.open().await;
     let (file, _) = rig.edit().await;
     rig.finish(&json!([{ "rejectionReasons": [{ "baseLine": 2 }] }]));
-    while file.exists() {
-        tokio::task::yield_now().await;
-    }
-    assert_eq!(rig.last_call()["method"], "memory/notes");
+    let page = rig.opened().await;
+    assert_eq!(page["cursor"], 0);
+    assert!(!file.exists());
+    let calls = rig.calls.lock().unwrap();
+    assert!(calls.iter().all(|c| c["method"] == "memory/notes"));
+    assert!(rig.ruvi.is_quiet());
+}
+
+/// Closing an edit without changing text skips `memory/change` and reopens
+/// Notes on that note with no notice.
+#[tokio::test]
+async fn an_unchanged_edit_reopens_notes_without_changing() {
+    let mut rig = Rig::new(&[("memory/notes", three())]);
+    rig.open().await;
+    let (file, _) = rig.edit().await;
+    rig.finish(&json!([]));
+    let page = rig.opened().await;
+    assert_eq!(page["cursor"], 0);
+    assert!(!file.exists());
+    let calls = rig.calls.lock().unwrap();
+    assert!(calls.iter().all(|c| c["method"] == "memory/notes"));
+    assert!(rig.ruvi.is_quiet());
+}
+
+#[tokio::test]
+async fn reopening_notes_while_open_updates_the_existing_float() {
+    let mut rig = Rig::new(&[("memory/notes", three())]);
+    rig.open().await;
+    let (view, host) = (rig.view.clone(), rig.ruvi.host.clone());
+    let of = Project {
+        root: "/p".into(),
+        socket: rig.dir.path().join("daemon.sock").into(),
+        keys: KeysConfig::default(),
+    };
+    tokio::spawn(async move { view.show(&host, of, Some("n2".to_owned())).await });
+    let updated = rig.ruvi.take(methods::UI_UPDATE, &Value::Null).await;
+    assert_eq!(updated["view"], VIEW);
+    assert_eq!(updated["cursor"], 1);
+    assert_eq!(rig.view.lock().as_ref().unwrap().view, VIEW);
 }
 
 #[tokio::test]

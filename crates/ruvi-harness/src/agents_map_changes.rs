@@ -11,32 +11,28 @@ use serde_json::{Value, json};
 pub struct Shown {
     /// The whole map, as an update.
     update: Value,
-    /// Its cards say where they go.
-    placed: bool,
     /// Ruvi did not take it, so it still shows an older one.
     refused: bool,
 }
 
 impl Shown {
     /// The map as it opened.
-    pub fn new(update: Value, placed: bool) -> Self {
+    pub fn new(update: Value) -> Self {
         Self {
             update,
-            placed,
             refused: false,
         }
     }
 
     /// Sends the map `now`, unless Ruvi shows it already. One that Ruvi
     /// refuses goes again with the next news.
-    pub async fn send(&mut self, host: &Host, now: Value, placed: bool) {
+    pub async fn send(&mut self, host: &Host, now: Value) {
         let known = now == self.update;
         if known && !self.refused {
             return;
         }
-        // The cards of the older map have no place of their own, so it goes
-        // whole. So does one that doesn't fit what Ruvi has.
-        let part = self.placed && placed && !self.refused;
+        // One that doesn't fit what Ruvi has goes whole.
+        let part = !self.refused;
         let mut sent = Ok(());
         if part {
             sent = update(host, &changes(&self.update, &now)).await;
@@ -51,7 +47,6 @@ impl Shown {
         }
         *self = Self {
             update: now,
-            placed,
             refused: sent.is_err(),
         };
     }
@@ -101,6 +96,7 @@ fn changes(was: &Value, now: &Value) -> Value {
         "upsertEdges": edges,
         "removeEdges": unlinked.collect::<Vec<_>>(),
         "summary": now["summary"],
+        "folders": now["folders"],
     })
 }
 
@@ -112,10 +108,10 @@ mod tests {
     fn only_what_changed_is_sent() {
         let node = |id: &str, title: &str| json!({ "id": id, "title": title });
         let edge = |to: &str, style: &str| json!({ "from": "a", "to": to, "style": style });
-        let was = json!({ "flow": 1, "summary": [],
+        let was = json!({ "flow": 1, "summary": [], "folders": [],
             "nodes": [node("a", "A"), node("b", "B"), node("c", "C")],
             "edges": [edge("b", "ok"), edge("c", "ok")] });
-        let now = json!({ "flow": 1, "summary": ["x"],
+        let now = json!({ "flow": 1, "summary": ["x"], "folders": ["a"],
             "nodes": [node("a", "A"), node("b", "new"), node("d", "D")],
             "edges": [edge("b", "warn"), edge("d", "ok")] });
         let update = changes(&was, &now);
@@ -130,5 +126,6 @@ mod tests {
         );
         assert_eq!(update["removeEdges"], json!([{ "from": "a", "to": "c" }]));
         assert_eq!(update["summary"], json!(["x"]));
+        assert_eq!(update["folders"], json!(["a"]));
     }
 }

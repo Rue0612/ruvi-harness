@@ -102,13 +102,6 @@ impl FloatState for Open {
     fn render(&mut self) -> View {
         self.view()
     }
-
-    fn render_resized(&mut self) -> View {
-        let mut content = self.view();
-        // The user's line stays theirs.
-        content.cursor = None;
-        content
-    }
 }
 
 /// The window, when it is open.
@@ -212,6 +205,7 @@ impl SignInView {
             view: ViewId(view),
             action,
             line,
+            ..
         } = serde_json::from_value(params.clone()).ok()?;
         let open = self.lock();
         let open = open.as_ref().filter(|o| o.view == view)?;
@@ -388,10 +382,7 @@ impl SignInView {
 }
 
 async fn close_open(host: &Host, open: &Open) {
-    let params = ViewRef {
-        view: ViewId(open.view),
-    };
-    let _ = host.request::<_, Value>(methods::UI_CLOSE, &params).await;
+    singleton_float::close(host, ViewId(open.view)).await;
     cancel(open).await;
 }
 

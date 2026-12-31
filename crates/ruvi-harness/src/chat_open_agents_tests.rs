@@ -50,18 +50,7 @@ impl Rig {
     }
 
     fn add(&self, input: u64, target: Target, feed: Feed) {
-        let chat = Chat {
-            daemons_gone: 0,
-            target,
-            worktree: "/w".into(),
-            feed,
-            outbox: Outbox::default(),
-            mode: Mode::Plan,
-            ai: None,
-            keys: KeysConfig::default(),
-            team: InTeam::new(false),
-            plan_wait: ai_plan::PlanWait::default(),
-        };
+        let chat = chat_in(feed, target);
         self.chats.lock().insert(input, chat);
     }
 
@@ -73,7 +62,7 @@ impl Rig {
     fn is(&self, state: &str, files: usize) {
         let one = json!([{ "id": "a-1", "repoRoot": "/p", "state": state, "files": files }]);
         self.chats.opened.set(serde_json::from_value(one).unwrap());
-        self.chats.show_opened();
+        self.chats.show_opened(&self.host);
     }
 
     fn opens_one(&self) {
@@ -96,6 +85,21 @@ impl Rig {
         self.feed().show(note("t", "last"));
         let (_, params) = self.next().await;
         assert_eq!(params["blocks"][0]["text"], "t: last");
+    }
+}
+
+fn chat_in(feed: Feed, target: Target) -> Chat {
+    Chat {
+        daemons_gone: 0,
+        target,
+        worktree: "/w".into(),
+        feed,
+        outbox: Outbox::default(),
+        mode: Mode::Plan,
+        ai: None,
+        keys: KeysConfig::default(),
+        team: InTeam::new(false),
+        plan_wait: ai_plan::PlanWait::default(),
     }
 }
 
@@ -143,7 +147,7 @@ async fn a_line_follows_its_agent_and_its_end_comes_after_the_answer() {
             .is_none()
     );
     assert!(heard.has_changed().unwrap(), "the chat is looked at again");
-    rig.chats.show_opened();
+    rig.chats.show_opened(&rig.host);
     let ended = line("done", "finished · 2 files", "open the review");
     assert_eq!(rig.next().await, appended(3, "task", &ended));
     assert_eq!(rig.next().await, pending(&[3]));
@@ -153,7 +157,7 @@ async fn a_line_follows_its_agent_and_its_end_comes_after_the_answer() {
     assert!(!has_line(&rig.chats, "/p", "a-2") && !has_line(&rig.chats, "/q", "a-1"));
 
     // Once only, until the user is done with the review.
-    rig.chats.show_opened();
+    rig.chats.show_opened(&rig.host);
     rig.is_quiet().await;
     rig.is("done", 0);
     let over = line("done", "finished", "open its chat");
@@ -174,7 +178,7 @@ async fn an_open_chat_has_the_review_itself() {
     rig.add(INPUT + 1, target, feed);
     rig.is("done", 1);
     rig.opens_one();
-    rig.chats.show_opened();
+    rig.chats.show_opened(&rig.host);
     let done = line("done", "review ready", "open the review");
     assert_eq!(rig.next().await, appended(1, "subtask", &done));
     let ended = line("done", "finished · 1 file", "open the review");
@@ -208,7 +212,7 @@ async fn a_saved_line_knows_its_agent() {
         Some(("/p".into(), "a-1".to_owned()))
     );
     // The line about its end is there.
-    rig.chats.show_opened();
+    rig.chats.show_opened(&rig.host);
     rig.is_quiet().await;
 }
 
@@ -237,3 +241,67 @@ async fn the_review_is_found_once_the_chat_opened_it() {
     outbox.next(TurnEnd::Finished, &rig.host, INPUT, &feed);
     assert_eq!(rig.chats.review_of(&target).await, None);
 }
+
+/// The daemon says that a goal planned here is in `state`.
+fn planned(rig: &Rig, state: &str) {
+    let goal = json!([{ "id": "goal-1", "name": "n", "repoRoot": "/p", "state": state,
+        "done": 0, "tasks": [] }]);
+    let goals = serde_json::from_value(goal).unwrap();
+    rig.chats.opened.set(Vec::new());
+    rig.chats.opened.set_plans(goals, Vec::new());
+    rig.chats.show_opened(&rig.host);
+}
+
+#[tokio::test]
+async fn a_plan_has_a_line_until_its_work_ended() {
+    let mut rig = Rig::new();
+    let line = |state: &str, note: &str, open: &str| json!({ "state": state, "name": "plan", "note": note, "open": open });
+    planned(&rig, "draft");
+    let (agent, task) = ("plan:goal-1".to_owned(), TASK.to_owned());
+    rig.feed().show(ChatOut::Opened { agent, task });
+    let waits = line("waiting", "needs you", "read the plan");
+    assert_eq!(rig.next().await, appended(1, "subtask", &waits));
+    assert!(matches!(rig.chats.plan_at(TAB, 1), Some(PlanLine::Of(_))));
+    planned(&rig, "done");
+    let done = line("done", "finished", "show it on the map");
+    assert_eq!(rig.next().await, updated(1, &done));
+    assert_eq!(rig.next().await, appended(2, "task", &done));
+    rig.is_quiet().await;
+    rig.chats.opened.set_plans(Vec::new(), Vec::new());
+    assert!(matches!(rig.chats.plan_at(TAB, 1), Some(PlanLine::Gone)));
+    assert!(rig.chats.plan_at(TAB, 3).is_none(), "no line of a plan");
+}
+
+/// The user wrote nothing, so no turn of this Ruvi shows that answer.
+#[tokio::test]
+async fn an_answer_to_no_message_is_looked_for_in_the_open_chat() {
+    let rig = Rig::new();
+    let looks = |rig: &Rig| rig.chats.lock()[&INPUT].team.looks;
+    rig.chats.show_opened(&rig.host);
+    assert!(!looks(&rig));
+    rig.chats
+        .opened
+        .set_plans(Vec::new(), vec!["/other".into()]);
+    rig.chats.show_opened(&rig.host);
+    assert!(!looks(&rig), "it is of another project");
+    rig.chats.opened.set_plans(Vec::new(), vec!["/p".into()]);
+    let outbox = rig.chats.lock()[&INPUT].outbox.clone();
+    outbox.hold();
+    rig.chats.show_opened(&rig.host);
+    assert!(!looks(&rig), "a turn has the end of the chat");
+    outbox.next(TurnEnd::Finished, &rig.host, INPUT, &rig.feed());
+    rig.chats.show_opened(&rig.host);
+    assert!(looks(&rig));
+}
+
+/// The AI of this chat only reads. It hears the choice in its turn, and opens
+/// that agent itself.
+#[tokio::test]
+async fn one_agent_for_the_plan_is_not_this_one() {
+    let rig = Rig::new();
+    assert!(rig.chats.work_alone(&rig.host, INPUT).is_none());
+    assert_eq!(rig.chats.lock()[&INPUT].mode, Mode::Plan);
+}
+
+#[path = "chat_open_asks_tests.rs"]
+mod asks;

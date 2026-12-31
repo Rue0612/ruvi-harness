@@ -3,10 +3,11 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use ruvi_plugin_sdk::protocol::{View, ViewId, ViewKind, methods as host_methods};
+use ruvi_plugin_sdk::protocol::{Style, View, ViewId, ViewKind, methods as host_methods};
 use serde_json::{Value, json};
 
 use super::*;
+use crate::mode::span;
 use crate::test_daemon::Ruvi;
 
 struct Dummy {
@@ -22,6 +23,12 @@ impl Dummy {
             cols: None,
             title,
         }
+    }
+
+    /// The title, cut to the columns it has.
+    fn text(&self) -> String {
+        let cols = self.cols.map_or(usize::MAX, usize::from);
+        self.title.chars().take(cols).collect()
     }
 }
 
@@ -46,7 +53,7 @@ impl FloatState for Dummy {
         View {
             kind: ViewKind::Float,
             title: Some(self.title.to_owned()),
-            lines: Vec::new(),
+            lines: vec![vec![span(self.text(), Style::Normal)]],
             width: Some(60),
             height: Some(50),
             list: true,
@@ -290,4 +297,27 @@ async fn replace_closes_prior_and_concurrently_displaced_views() {
     assert!(second.await.unwrap().is_some());
     let active = lock(&slot).as_ref().unwrap().view;
     assert_ne!(active, ViewId(displaced["view"].as_u64().unwrap()));
+}
+
+#[tokio::test]
+async fn a_new_width_draws_again_only_when_a_line_changes() {
+    let mut ruvi = Ruvi::new();
+    let slot = Mutex::new(Some(Dummy::new("First")));
+    let size = |view: u64, cols: u16| json!({ "view": view, "cols": cols, "rows": 9 });
+    resized(&slot, &ruvi.host, &size(1, 3));
+    resized(&slot, &ruvi.host, &size(0, 40));
+    resized(&slot, &ruvi.host, &size(0, 3));
+    let drawn = ruvi.take(host_methods::UI_UPDATE, &Value::Null).await;
+    assert_eq!(drawn["lines"][0][0]["text"], "Fir");
+    assert!(drawn.get("cursor").is_none(), "{drawn}");
+    assert!(ruvi.is_quiet());
+}
+
+#[test]
+fn only_its_own_window_is_closed() {
+    let slot = Mutex::new(Some(Dummy::new("First")));
+    assert!(closed(&slot, &json!({ "view": 1 })).is_none());
+    assert!(lock(&slot).is_some());
+    assert!(closed(&slot, &json!({ "view": 0 })).is_some());
+    assert!(lock(&slot).is_none());
 }

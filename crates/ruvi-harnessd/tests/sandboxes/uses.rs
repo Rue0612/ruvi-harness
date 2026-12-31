@@ -131,6 +131,19 @@ fn open_tool(place: &Place, name: &str, rights: &[ToolRight]) {
     assert!(answer.unwrap_err().contains("gave no answer"));
 }
 
+/// What a tool draws in: the look of the user's terminal, and no project.
+pub fn picture(place: &Place) {
+    let program = place.dir("picture/program").join("tool");
+    script(&program, "");
+    let home = place.dir("picture/home");
+    for dir in [".config/alacritty", ".local/share/fonts", ".ssh"] {
+        fs::create_dir_all(home.join(dir)).unwrap();
+    }
+    let zone = console(place, "picture");
+    let drawn = zone.draw(&program, Some(&home), "x", &RunStop::default());
+    drawn.unwrap();
+}
+
 /// Every other command: Git, searches and edits of files get nothing kept and
 /// no home.
 pub fn plain_command(place: &Place) {

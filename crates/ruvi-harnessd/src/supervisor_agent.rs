@@ -36,6 +36,8 @@ use crate::worktrees::WorktreeStore;
 /// Stop reason of a turn ended by `agent/cancel`, in both protocols.
 pub(crate) const STOP_CANCELLED: &str = "cancelled";
 
+const ONLY_THE_PROJECTS_CHAT: &str = "only the project's chat answers about a goal";
+
 /// Longest `agent/list` waits for a change. A client that left meanwhile
 /// holds its connection until then.
 const LIST_WAIT: Duration = Duration::from_secs(30);
@@ -56,6 +58,9 @@ impl Supervisor {
         let req: AgentPromptParams = parse_params(params)?;
         if is_project_chat(&req.id) {
             return self.answer_in_project_chat(req, peer);
+        }
+        if req.goal.is_some() {
+            return Err((INVALID_PARAMS, ONLY_THE_PROJECTS_CHAT.to_owned()));
         }
         let slot = self.agent_slot(&req.repo_path, &req.id)?;
         if req.keep {
@@ -87,12 +92,7 @@ impl Supervisor {
         // From here on, a cancel is for this turn.
         let _starting = slot.cancel.turn_starts();
         // A prompt queued behind the last turn must not start the agent again.
-        if slot.is_stopped() {
-            return Err(stopped_agent(&req.id));
-        }
-        if slot.proxy_killed() {
-            return Err(killed_agent(&req.id));
-        }
+        refuse_ended(slot)?;
         if !self.life.takes_turns() {
             return Err(restarting());
         }
@@ -118,7 +118,9 @@ impl Supervisor {
         let images = copies_of(slot, &req.images)?;
         let accepted = slot.accepted.before_turn();
         self.make_ready(slot, &mut **backend)?;
-        let news = accepted.into_iter().chain(self.access_news(slot));
+        let subject = req.message.as_ref().and_then(|m| m.subject.clone());
+        let news = accepted.into_iter().chain(self.answers(slot));
+        let news = news.chain(subject);
         // Under the lock, so a queued prompt cannot replace them mid-turn.
         slot.editor_diagnostics.replace(req.diagnostics.as_ref());
         slot.marked.replace(req.marked);
@@ -132,7 +134,9 @@ impl Supervisor {
         let message = self.with_notes(slot, req.prompt);
         let turn = slot.next_turn();
         slot.stats.set_turn(turn);
-        let relay = TurnRelay::new(ctx, turn, peer, req.confirm);
+        let mut relay = TurnRelay::new(ctx, turn, peer, req.confirm);
+        let woke = req.message.as_ref().and_then(|msg| msg.woke.as_deref());
+        relay.woke(woke);
         let relay = Mutex::new(relay);
         let metered = Metered::new(&relay, |amount| {
             // A tripped global cap is reported once the turn ends.
@@ -140,7 +144,7 @@ impl Supervisor {
         });
         let mut recorded = Recorded::new(metered, &slot.info.id, turn);
         let prompt = PromptRequest {
-            session_id: slot.info.session_id.clone(),
+            session_id: slot.session(),
             prompt: news.chain([message]).collect::<Vec<_>>().join("\n"),
             mode,
             images,
@@ -175,7 +179,7 @@ impl Supervisor {
             }
         })?;
         let quota_problem = self.turn_quota_problem(agent_problem);
-        let plan_is_out = self.note_plan(slot, &report, &paid);
+        let plan_is_out = self.note_plan(&slot.info.backend, &report, &paid);
         Ok(TurnOutcome {
             images: agent_images::made(&before, self.images_of(slot)),
             report,
@@ -247,6 +251,8 @@ impl Supervisor {
             "plans": self.list_plans(),
             "access": self.list_access(),
             "opened": self.project_chats.agents.list(&self.agents),
+            "planChanges": self.plan_changes.load(Ordering::Relaxed),
+            "woken": self.list_woken(),
             "seen": seen,
         })
     }
@@ -270,6 +276,17 @@ impl Supervisor {
 /// Whether the turn ran to its own end, so it should have reported its spend.
 fn ended_normally(report: &TurnReport) -> bool {
     report.quota_exhausted.is_none() && report.stop_reason.as_deref() != Some(STOP_CANCELLED)
+}
+
+/// Refuses an agent that can take no more turns.
+pub(crate) fn refuse_ended(slot: &AgentSlot) -> Result<(), RpcError> {
+    if slot.is_stopped() {
+        return Err(stopped_agent(&slot.info.id));
+    }
+    if slot.proxy_killed() {
+        return Err(killed_agent(&slot.info.id));
+    }
+    Ok(())
 }
 
 fn killed_agent(id: &str) -> RpcError {

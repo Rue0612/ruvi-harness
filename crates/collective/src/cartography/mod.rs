@@ -15,6 +15,7 @@
 //! - [`join_check`]: pure `sha256-ast1` symbol verification for 3-way joins.
 //! - [`names`]: qualname segments, the crate and module a path implies, and
 //!   reference paths reduced to matchable keys.
+//! - [`places`]: where each part of a program is on its map.
 //! - [`reach`]: what a set of symbols may call, forward reachability.
 //! - [`refs`]: the raw, unresolved names each symbol uses and the file's
 //!   `use` imports, validated as untrusted helper output (design §4, Graph).
@@ -34,6 +35,8 @@ mod index;
 pub mod join_check;
 mod lookup;
 pub mod names;
+pub mod parts;
+pub mod places;
 pub mod reach;
 mod reexports;
 pub mod refs;
@@ -58,6 +61,8 @@ mod join_check_tests;
 mod lookup_tests;
 #[cfg(test)]
 mod names_tests;
+#[cfg(test)]
+mod parts_tests;
 #[cfg(test)]
 mod reexports_tests;
 #[cfg(test)]

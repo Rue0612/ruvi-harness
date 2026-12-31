@@ -53,8 +53,14 @@ fn has(page: &Value, text: &str) -> bool {
     page["lines"].to_string().contains(text)
 }
 
+fn has_key(page: &Value, action: &str) -> bool {
+    page["keys"]
+        .as_array()
+        .is_some_and(|keys| keys.iter().any(|k| k["action"] == action))
+}
+
 #[tokio::test]
-async fn the_command_under_the_cursor_is_removed() {
+async fn the_command_under_the_cursor_is_removed_only_after_confirmation() {
     let dir = tempfile::tempdir().unwrap();
     let answers = [
         ("access/list", list(&["./gen.sh", "typos docs"])),
@@ -63,6 +69,7 @@ async fn the_command_under_the_cursor_is_removed() {
     let calls = fake_calls(dir.path(), &answers);
     let mut ruvi = Ruvi::new();
     let (view, opened) = open(dir.path(), &mut ruvi).await;
+    assert!(has_key(&opened, REMOVE));
     let rows: Vec<u64> = serde_json::from_value(opened["selectable"].clone()).unwrap();
     assert_eq!(rows.len(), 2, "only the commands take the cursor");
     let last = usize::try_from(rows[1]).unwrap();
@@ -70,6 +77,25 @@ async fn the_command_under_the_cursor_is_removed() {
     assert!(view.key(&ruvi.host, &key(REMOVE, last)));
     // Ruvi still shows the old lines, so a second key would hit another one.
     assert!(view.key(&ruvi.host, &key(REMOVE, last - 1)));
+    let asked_cancel = ruvi.take(methods::UI_CONFIRM, &json!({})).await;
+    assert_eq!(asked_cancel["kind"], "caution");
+    assert_eq!(asked_cancel["defaultId"], KEEP);
+    assert_eq!(asked_cancel["cancelId"], KEEP);
+    assert!(asked_cancel["approveId"].is_null());
+    assert!(
+        asked_cancel["message"]
+            .as_str()
+            .unwrap()
+            .contains("typos docs")
+    );
+    assert_eq!(asked_cancel["choices"][1]["id"], REMOVE);
+    assert!(asked_cancel["choices"][1]["shortcut"].is_null());
+    drawn(&view, &mut ruvi).await;
+    assert!(asked(&calls).is_empty(), "no answer keeps the command");
+
+    assert!(view.key(&ruvi.host, &key(REMOVE, last)));
+    ruvi.take(methods::UI_CONFIRM, &json!({ "choice": REMOVE }))
+        .await;
     let page = drawn(&view, &mut ruvi).await;
     assert!(!has(&page, "typos"));
     let removed = ("access/remove".to_owned(), "typos docs".to_owned());
@@ -84,6 +110,8 @@ async fn the_user_adds_a_command_in_the_field() {
     let mut ruvi = Ruvi::new();
     let (view, opened) = open(dir.path(), &mut ruvi).await;
     assert!(has(&opened, NONE_YET));
+    assert!(has_key(&opened, ADD));
+    assert!(!has_key(&opened, REMOVE), "empty list hides remove");
     let text = json!({ "view": VIEW, "text": "make" });
     assert!(view.submitted(&ruvi.host, &text), "no field yet");
     view.key(&ruvi.host, &key(ADD, 0));
@@ -93,10 +121,33 @@ async fn the_user_adds_a_command_in_the_field() {
     let page = drawn(&view, &mut ruvi).await;
     assert_eq!(page.get("field"), None);
     assert!(has(&page, "make"));
+    assert!(has_key(&page, REMOVE));
     assert_eq!(
         asked(&calls),
         [("access/add".to_owned(), "make".to_owned())]
     );
+}
+
+#[tokio::test]
+async fn reopening_commands_while_open_updates_the_existing_float() {
+    let dir = tempfile::tempdir().unwrap();
+    fake_calls(dir.path(), &[("access/list", list(&["make"]))]);
+    let mut ruvi = Ruvi::new();
+    let (view, _) = open(dir.path(), &mut ruvi).await;
+    let (shown, host, socket) = (
+        view.clone(),
+        ruvi.host.clone(),
+        dir.path().join("daemon.sock"),
+    );
+    tokio::spawn(async move {
+        shown
+            .show(&host, socket.into(), "/p".into(), KeysConfig::default())
+            .await;
+    });
+    let updated = ruvi.take(methods::UI_UPDATE, &Value::Null).await;
+    assert_eq!(updated["view"], VIEW);
+    assert_eq!(updated["title"], TITLE);
+    assert_eq!(view.lock().as_ref().unwrap().view, VIEW);
 }
 
 #[tokio::test]

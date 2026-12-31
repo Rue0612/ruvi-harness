@@ -11,6 +11,7 @@ use ruvi_harnessd::config::KeysConfig;
 use serde_json::{Value, json};
 
 use crate::agents_map_cards::{DEFAULT, INFO, MAX_TEXT, MUTED, OK, SEPARATOR, WARN, count, span};
+use crate::roadmap_cards::{IMPORT, Plan, Status};
 use crate::team_list::{Area, Goal, GoalState, Task, TaskState};
 use crate::team_map_clashes::clash_line;
 use crate::team_map_drafts::{PLAN, draft_actions, draft_goal_lines};
@@ -24,6 +25,15 @@ pub const PAUSE: &str = "pause";
 pub const GO_ON: &str = "go_on";
 pub const STOP: &str = "stop";
 pub const ACCEPT: &str = "accept";
+/// What the card of one agent sends.
+pub const PAUSE_AGENT: &str = "pause_agent";
+pub const GO_ON_AGENT: &str = "go_on_agent";
+pub const STOP_AGENT: &str = "stop_agent";
+pub const REPLACE: &str = "replace_agent";
+/// What the user writes to every agent of a goal.
+pub const WRITE: &str = "write";
+/// In that box. Ruvi takes 48 characters.
+const WRITE_HINT: &str = "They read it before their next turn";
 pub const RETRY: &str = "retry";
 pub const DECIDE: &str = "decide";
 pub const READ: &str = "read";
@@ -44,6 +54,9 @@ pub struct Card {
     pub border: &'static str,
     pub style: &'static str,
     pub status: Option<Value>,
+    /// Whether it is the card to answer. Ruvi counts these over all the maps,
+    /// so each thing to answer is on one of them.
+    pub waits: bool,
     pub lines: Vec<Vec<Value>>,
     pub actions: Vec<Value>,
 }
@@ -82,16 +95,27 @@ pub fn labelled(label: &str, text: &str, style: &str) -> Vec<Value> {
 }
 
 /// The project in the middle of its map, or beside this Ruvi's own.
-pub fn project_card(name: &str, goals: &[&Goal], agents: usize, needs: usize) -> Card {
+pub fn project_card(
+    name: &str,
+    goals: &[&Goal],
+    plan: Option<&Plan>,
+    agents: usize,
+    needs: usize,
+) -> Card {
     let (done, all) = goals.iter().fold((0, 0), |(done, all), goal| {
         (done + goal.done, all + goal.total())
     });
-    let running = count(agents, "agent");
-    let mut lines = vec![vec![span(
-        &format!("{}{SEPARATOR}{running}", count(goals.len(), "goal")),
-        MUTED,
-    )]];
-    if all > 0 {
+    let mut running = match agents {
+        0 => "no agents yet".to_owned(),
+        agents => count(agents, "agent"),
+    };
+    if !goals.is_empty() {
+        running = format!("{}{SEPARATOR}{running}", count(goals.len(), "goal"));
+    }
+    let mut lines = vec![vec![span(&running, MUTED)]];
+    if let Some(plan) = plan {
+        lines.push(tasks_bar(plan.count(Status::Done), plan.rows().len()));
+    } else if all > 0 {
         lines.push(vec![span(&format!("{done} of {all} tasks done"), MUTED)]);
     }
     if needs > 0 {
@@ -103,9 +127,33 @@ pub fn project_card(name: &str, goals: &[&Goal], agents: usize, needs: usize) ->
         border: "double",
         style: INFO,
         status: None,
+        waits: false,
         lines,
         actions: Vec::new(),
     }
+}
+
+/// What copies the tasks of `TASKS.md` to the plan.
+pub fn copy_tasks(keys: &KeysConfig) -> Value {
+    action(IMPORT, "copy TASKS.md", &keys.copy_tasks)
+}
+
+/// How many of `all` tasks are `done`, as a bar.
+pub fn tasks_bar(done: usize, all: usize) -> Vec<Value> {
+    let mut bar = span(&format!(" {done} of {all}"), MUTED);
+    bar["progress"] = json!({ "done": done, "total": all });
+    vec![bar]
+}
+
+/// What a team has besides its goals: agents and tasks of the plan.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Besides {
+    /// Its agents that work on no goal.
+    pub agents: usize,
+    /// The tasks of the plan that are left, those of its agents too.
+    pub tasks: usize,
+    /// How many of them wait for the user.
+    pub needs: usize,
 }
 
 /// How many agents work on `goal` in the team `area`, or in all of them.
@@ -126,11 +174,21 @@ pub enum On {
     Narrow,
 }
 
-/// A team with a goal: a folder.
-pub fn team_card(area: &Area, goals: &[&Goal], on: On) -> Card {
+/// A team with something to do: a folder.
+pub fn team_card(area: &Area, goals: &[&Goal], besides: &Besides, on: On) -> Card {
     let agents: usize = goals.iter().map(|g| working_in(g, Some(&area.id))).sum();
+    let agents = agents + besides.agents;
     let needs: usize = goals.iter().map(|goal| goal.needs()).sum();
-    let number = count(goals.len(), "goal");
+    let needs = needs + besides.needs;
+    let number = match (goals.len(), besides.tasks) {
+        (goals, 0) => count(goals, "goal"),
+        (0, tasks) => count(tasks, "task"),
+        (goals, tasks) => format!(
+            "{}{SEPARATOR}{}",
+            count(goals, "goal"),
+            count(tasks, "task")
+        ),
+    };
     let mut lines = Vec::new();
     let mut status = None;
     if on == On::Own {
@@ -167,6 +225,7 @@ pub fn team_card(area: &Area, goals: &[&Goal], on: On) -> Card {
         // Ruvi gives a folder of no style the theme's colour for teams.
         style: DEFAULT,
         status,
+        waits: false,
         lines,
         actions: Vec::new(),
     }
@@ -265,6 +324,7 @@ pub fn goal_card(goal: &Goal, area: Option<&str>, middle: bool, keys: &KeysConfi
         },
         style: goal_style(goal),
         status: None,
+        waits: false,
         lines,
         actions: iter::once(action(PLAN, "Read the plan", ""))
             .chain(goal_actions(goal, keys))
@@ -281,6 +341,14 @@ fn goal_style(goal: &Goal) -> &'static str {
     }
 }
 
+/// The box where the user writes to every agent of a goal.
+fn write_action(keys: &KeysConfig) -> Value {
+    let mut write = action(WRITE, "Write to all its agents", &keys.write_all);
+    write["input"] = json!(true);
+    write["placeholder"] = json!(WRITE_HINT);
+    write
+}
+
 pub fn goal_actions(goal: &Goal, keys: &KeysConfig) -> Vec<Value> {
     match goal.state {
         GoalState::Draft => goal
@@ -292,6 +360,7 @@ pub fn goal_actions(goal: &Goal, keys: &KeysConfig) -> Vec<Value> {
             action(READ_ALL, "Mark every finished goal as read", &keys.read_all),
         ],
         state => vec![
+            write_action(keys),
             if state == GoalState::Paused {
                 action(GO_ON, "Go on with the goal", &keys.pause_goal)
             } else {
@@ -321,6 +390,7 @@ impl Card {
                 "border": self.border,
                 "style": self.style,
                 "status": self.status,
+                "waits": self.waits,
                 "lines": self.lines,
                 "map": map,
                 "place": { "column": column, "row": row },
