@@ -14,14 +14,15 @@ use serde_json::Value;
 use crate::agent_shell_cargo_zone::ZoneCCargo;
 use crate::agent_zone_c::{CommandConsole, ConsoleRun};
 use crate::cartography::stubs::file_stubs;
-use crate::git_reader::{BlobRead, GitReader, ObjectId, TreeListing};
+use crate::git_reader::{BlobRead, GitReader, TreeListing};
 use crate::mutation::run::{MutationTree, Phase, Source, run_mutation};
 use crate::mutation::{Target, answer, plan_mutation};
 use crate::supervisor::{
-    INVALID_PARAMS, REVIEW_ERROR, RpcResult, Supervisor, WORKTREE_ERROR, err_code, parse_params,
+    REVIEW_ERROR, RpcResult, Supervisor, WORKTREE_ERROR, err_code, parse_params,
 };
+use crate::supervisor_proof_runs::RunSlot;
 use crate::supervisor_proofs::{
-    Builds, PROOF_RUN_TIMEOUT, PROOFS_DIR, ReviewProofsParams, RunSlot, crate_infos,
+    Builds, PROOF_RUN_TIMEOUT, PROOFS_DIR, ReviewProofsParams, crate_infos,
 };
 use crate::supervisor_proofs_cleanup::remove_proofs;
 use crate::worktrees::WorktreeStore;
@@ -74,15 +75,13 @@ impl Supervisor {
     /// for, and answers `{ results, summary, errors }`.
     pub(crate) fn handle_review_mutants(&self, params: Value) -> RpcResult {
         let req: ReviewProofsParams = parse_params(params)?;
-        let base =
-            ObjectId::parse(&req.base).map_err(|e| (INVALID_PARAMS, format!("base: {e}")))?;
-        let head =
-            ObjectId::parse(&req.head).map_err(|e| (INVALID_PARAMS, format!("head: {e}")))?;
+        let [base, head] = req.commits()?;
         let store = self.open_store(&req.repo_path)?;
         // Also checks that `id` names an agent, so it is safe in a path.
         let agent = store.get(&req.id).map_err(err_code(WORKTREE_ERROR))?;
         let dir = self.agents_dir(&store).join(&agent.id).join(PROOFS_DIR);
-        let _slot = RunSlot::take(&dir.join(MUTANT_DIR)).ok_or_else(|| {
+        let slot = RunSlot::take_for(&dir.join(MUTANT_DIR), req.run.as_deref());
+        let slot = slot.ok_or_else(|| {
             (
                 REVIEW_ERROR,
                 format!("mutation testing of `{}` is already running", agent.id),
@@ -107,7 +106,7 @@ impl Supervisor {
         // Many builds, each of one small change.
         let console = |timeout| {
             let dirs = (MUTANT_DIR, MUTANT_TARGET_DIR);
-            let cargo = self.zone_cargo(&agent.id, &dir, dirs, timeout)?;
+            let cargo = self.zone_cargo(&agent.id, &dir, dirs, (timeout, slot.stop()))?;
             Ok(ZoneCCargo {
                 incremental: true,
                 ..cargo
@@ -126,6 +125,7 @@ impl Supervisor {
         if store.get(&agent.id).is_err() {
             let _ = remove_proofs(&store, &dir);
         }
+        slot.check()?;
         serde_json::to_value(answer(report, &targets, limit))
             .map_err(|e| (REVIEW_ERROR, e.to_string()))
     }

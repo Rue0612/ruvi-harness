@@ -393,9 +393,7 @@ impl Goals {
     /// for others or for the review.
     #[must_use]
     pub fn have_agent(&self, root: &Path, agent: &str) -> bool {
-        let kept = self.lock();
-        let mut goals = kept.goals_of(root);
-        goals.any(|goal| !goal.is_over() && goal.team.has_agent(agent))
+        self.lock().has_task(root, agent)
     }
 
     /// Whether the agent of chat `key` has a task of a goal, so the goal goes

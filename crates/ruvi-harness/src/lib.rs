@@ -107,6 +107,7 @@ mod review_mutants;
 mod review_proofs;
 mod review_rejoin;
 mod review_share;
+mod review_stop;
 #[cfg(unix)]
 mod review_wire;
 mod review_words;

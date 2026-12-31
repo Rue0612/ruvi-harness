@@ -35,6 +35,7 @@ use crate::sign_in_start::SigningIn;
 use crate::supervisor_access::ACCESS_METHODS;
 use crate::supervisor_chats::CHAT_METHODS;
 use crate::supervisor_project_chat::PROJECT_CHAT_METHODS;
+use crate::supervisor_proof_runs::Proven;
 use crate::supervisor_repo_cache::RepoRootCache;
 use crate::supervisor_roadmap::ROADMAP_METHODS;
 use crate::supervisor_sign_in::SIGN_IN_METHODS;
@@ -104,6 +105,8 @@ pub struct Supervisor {
     pub(crate) cartography: CartographyState,
     /// Explanations waiting for their agent's turn.
     pub(crate) explains: PendingExplains,
+    /// What open reviews showed on files that may come again.
+    pub(crate) proven: Proven,
     /// The chats kept on disk.
     pub(crate) chats: Chats,
     /// The project's chat, and its answers that run.
@@ -204,6 +207,7 @@ impl Supervisor {
             sidecars_dir: default_sidecars_dir(),
             cartography: CartographyState::default(),
             explains: PendingExplains::default(),
+            proven: Proven::default(),
             signing_in: Arc::default(),
             help: HelpStore::default(),
         }
@@ -321,6 +325,7 @@ impl Supervisor {
             "review/prepare" => self.handle_review_prepare(params),
             "review/join" => self.handle_review_join(params),
             "review/proofs" => self.handle_review_proofs(params),
+            "review/proofs_stop" => self.handle_proofs_stop(params),
             "review/mutants" => self.handle_review_mutants(params),
             "review/explain" => self.handle_review_explain(params),
             "review/words" => self.handle_review_words(params),
