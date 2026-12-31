@@ -46,6 +46,8 @@ use crate::team_waits::TeamWaits;
 use crate::worktrees_view::WorktreesView;
 #[cfg(unix)]
 use tabs::Windows;
+#[cfg(unix)]
+pub(crate) use tabs::open_chat;
 
 #[path = "plugin_start.rs"]
 mod start;

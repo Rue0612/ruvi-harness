@@ -148,6 +148,7 @@ impl Supervisor {
         let config = HarnessConfig {
             max_global_agents: quotas.max_global_agents,
             max_global_commands: quotas.max_global_commands,
+            max_global_small_commands: quotas.max_global_small_commands,
             max_disk_bytes: quotas.max_disk_bytes,
             max_session_tokens: quotas.max_session_tokens,
             max_session_cost_micros: quotas.max_session_cost_micros,

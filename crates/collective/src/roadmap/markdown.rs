@@ -159,14 +159,11 @@ impl Item {
             stage.is_some_and(|stage| stage.eq_ignore_ascii_case(DONE_STAGE))
         });
         (!name.is_empty()).then(|| Task {
-            id: None,
             number,
-            name,
             stage: self.stage,
             needs: needs(&self.text),
-            owner: None,
             state: done.then_some(State::Done),
-            source: None,
+            ..Task::new(name)
         })
     }
 }

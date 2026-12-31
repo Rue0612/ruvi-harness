@@ -57,3 +57,37 @@ fn an_agent_waits_for_a_review_only_between_turns() {
     drop(turn);
     assert_eq!(waiting(&fx).len(), 1);
 }
+
+/// The line of an agent that the project's chat opened says "review ready"
+/// exactly while `chat/waiting` has its chat.
+#[test]
+fn the_line_of_an_opened_agent_agrees() {
+    let fx = fixture();
+    let key = ChatKey::new(&fx.repo, ID).unwrap();
+    fx.sup.project_chats.agents.add(&key, &fx.repo, "part");
+    let own = worktree(&fx);
+    let fork = git(&own.path, &["rev-parse", "HEAD"]);
+    std::fs::write(own.path.join("new.rs"), "fn new() {}\n").unwrap();
+    std::fs::write(own.path.join("two.rs"), "fn two() {}\n").unwrap();
+    fx.call("worktree/checkpoint", &Value::Null).unwrap();
+    let reviewed = |head: &str| {
+        fx.call("chat/reviewed", &json!({ "head": head.trim() }))
+            .unwrap();
+        let line = fx.sup.project_chats.agents.list(&fx.sup.agents)[0].clone();
+        (line["files"].as_u64().unwrap(), waiting(&fx).len())
+    };
+    // Ruvi says so when the review opens.
+    assert_eq!(reviewed(&fork), (2, 1));
+    let head = git(&own.path, &["rev-parse", "HEAD"]);
+    assert_eq!(reviewed(&head), (0, 0));
+
+    // After a no to all of it, a turn that changes nothing brings nothing back.
+    let slot = fx.attach_running_agent();
+    fx.sup.note_opened(&slot, &Err((-1, "x".to_owned())));
+    let line = &fx.sup.project_chats.agents.list(&fx.sup.agents)[0];
+    assert_eq!((line["files"].as_u64(), waiting(&fx).len()), (Some(0), 0));
+    std::fs::write(own.path.join("two.rs"), "fn other() {}\n").unwrap();
+    fx.sup.note_opened(&slot, &Err((-1, "x".to_owned())));
+    let line = &fx.sup.project_chats.agents.list(&fx.sup.agents)[0];
+    assert_eq!((line["files"].as_u64(), waiting(&fx).len()), (Some(1), 1));
+}

@@ -66,6 +66,8 @@ pub struct ListedAgent {
     pub model: Option<String>,
     /// Whether the agent's backend accepts image attachments.
     pub supports_images: bool,
+    /// The id of the plan's task it works on.
+    pub plan_task: Option<String>,
     /// What it does.
     #[serde(flatten)]
     pub doing: Doing,
@@ -152,6 +154,8 @@ pub struct AgentSlot {
     pub(crate) turns: AtomicU64,
     pub(crate) spend: Mutex<AgentSpend>,
     pub(crate) model: Mutex<RunningModel>,
+    /// The id of the plan's task it works on, as its chat keeps it.
+    pub(crate) plan_task: Mutex<Option<String>>,
     pub(crate) resources: Mutex<Option<ZoneResources>>,
 }
 
@@ -164,6 +168,13 @@ impl AgentSlot {
     /// The model this agent runs, and the one it runs next.
     pub(crate) fn model(&self) -> std::sync::MutexGuard<'_, RunningModel> {
         self.model.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The id of the plan's task it works on.
+    pub(crate) fn plan_task(&self) -> std::sync::MutexGuard<'_, Option<String>> {
+        self.plan_task
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Numbers the agent's turns from 1.
@@ -282,6 +293,7 @@ impl AgentTable {
             info: slot.info.clone(),
             model: slot.model().next.clone(),
             supports_images: slot.images_dir.is_some(),
+            plan_task: slot.plan_task().clone(),
             doing: slot.activity.doing(),
         };
         self.lock().values().map(listed).collect()

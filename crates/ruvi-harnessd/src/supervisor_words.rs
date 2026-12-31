@@ -81,6 +81,7 @@ impl Supervisor {
                 confirm: false,
                 keep: false,
                 cancelled: None,
+                message: None,
                 diagnostics: None,
                 marked: Vec::new(),
                 images: Vec::new(),

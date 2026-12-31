@@ -100,6 +100,7 @@ impl TeamWaits {
             };
             pause = if let Ok(now) = answer {
                 seen = Some(now.seen);
+                chats.opened.set(now.opened);
                 {
                     let mut state = self.lock();
                     state.up = true;
@@ -164,11 +165,14 @@ impl TeamWaits {
         let not_open = |(_, access): &(_, Access)| {
             !open.contains(&(access.repo_root.clone(), access.id.clone()))
         };
+        // The project's chat lists the work of the agents that it opened.
+        let in_line =
+            |item: &UiPendingItem| own.is_some_and(|root| chats.has_line_of(root, &item.place));
         let mut items: Vec<UiPendingItem> = not_in_chats(all, chats)
             .into_iter()
             .map(|waits| waits.item)
             .chain(access.into_iter().filter(not_open).map(|(item, _)| item))
-            .chain(reviews)
+            .chain(reviews.into_iter().filter(|item| !in_line(item)))
             .chain(elsewhere)
             .collect();
         items.truncate(MAX_ITEMS);
@@ -301,6 +305,7 @@ impl TeamWaits {
         let teams = self.lock().teams.clone();
         chats.show_team(host, &teams);
         chats.show_access(host, &teams);
+        chats.show_opened();
         teams
     }
 }
