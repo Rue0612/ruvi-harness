@@ -28,5 +28,5 @@ Accepted by Rue, 2026-12-29, as the third of the seven steps of [0110](./0110-on
 
 **Limits:**
 - An AI tricked by a file it read could open an agent for a wrong part while it answers you. The line shows it at once, the part is one short line, and the agent has no more rights than one you open.
-- A permission that nobody sees is still a no. Answer it in the agent's own chat, while that is open. Waiting for you without a time limit comes in the next step.
+- What an agent asks of you waits in the project's chat ([0118](./0118-an-opened-agent-waits-for-your-yes.md)).
 - You can't talk to an open agent from the project's chat, only in its own.

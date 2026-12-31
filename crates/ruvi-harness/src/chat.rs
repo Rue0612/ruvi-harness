@@ -304,7 +304,7 @@ impl Chats {
         match opens {
             Opens::FailedTurn => chat.feed.settle(p.block),
             Opens::PlanWait => chat.plan_wait.open(p.block),
-            Opens::Agent(agent) => self.open_opened(&host, chat, agent),
+            Opens::Agent(agent) => self.open_opened(&host, chat, &agent),
             Opens::Reasons => drop(tokio::spawn(async move { tell(&host, REASONS_HINT).await })),
             Opens::Notes => self.open_notes(&host, chat),
             Opens::Review(review) => {
