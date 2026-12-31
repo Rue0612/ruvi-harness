@@ -60,6 +60,8 @@ pub enum SavedText {
 /// How git lists a link and a file.
 const LINK_MODE: &str = "120000";
 const BLOB: &str = "blob";
+/// How git lists a folder.
+const TREE: &str = "tree";
 
 impl WorktreeStore {
     /// The file `name` at the top of `commit`, up to `most` bytes. A link is
@@ -86,6 +88,23 @@ impl WorktreeStore {
         }
         let text = self.repo().run_raw_bytes(&["cat-file", BLOB, id])?;
         Ok(SavedText::Text(String::from_utf8_lossy(&text).into_owned()))
+    }
+
+    /// Whether `commit` has `path`: a file, a link or a folder, and only a
+    /// folder with a `/` at the end.
+    ///
+    /// # Errors
+    /// When git fails.
+    pub(crate) fn has_at(&self, commit: &str, path: &str) -> Result<bool, WorktreeError> {
+        let name = path.strip_suffix('/').unwrap_or(path);
+        let list = ["ls-tree", "-z", "--full-tree", commit, "--", name];
+        let listed = self.repo().run(&list)?;
+        // Git also takes patterns: only the path itself counts.
+        let its = |entry: &str| {
+            let (fields, found) = entry.split_once('\t')?;
+            (found == name).then(|| name == path || fields.split(' ').nth(1) == Some(TREE))
+        };
+        Ok(listed.split('\0').find_map(its) == Some(true))
     }
 }
 
