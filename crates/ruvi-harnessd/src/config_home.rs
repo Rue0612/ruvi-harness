@@ -76,6 +76,8 @@ pub struct KeysConfig {
     pub remove_command: String,
     /// The home's menu: the notes that the project keeps for its agents.
     pub notes: String,
+    /// Opens the note under the cursor to read in full, in that list.
+    pub read_note: String,
     /// Opens the note under the cursor as text, in that list.
     pub edit_note: String,
     /// Deletes the note under the cursor, after a question.
@@ -211,6 +213,7 @@ impl Default for KeysConfig {
             add_command: "a".to_owned(),
             remove_command: "d".to_owned(),
             notes: "t".to_owned(),
+            read_note: "<CR>".to_owned(),
             edit_note: "e".to_owned(),
             delete_note: "d".to_owned(),
             find_note: "/".to_owned(),
@@ -281,7 +284,14 @@ mod tests {
         let home: HomeConfig = serde_json::from_value(json!({ "blinks": 0 })).unwrap();
         assert_eq!((home.blinks, home.type_ms, home.animation), (0, 140, true));
         let keys: KeysConfig = serde_json::from_value(json!({ "pending": "e" })).unwrap();
-        assert_eq!((keys.pending.as_str(), keys.worktrees.as_str()), ("e", "w"));
+        assert_eq!(
+            (
+                keys.pending.as_str(),
+                keys.worktrees.as_str(),
+                keys.read_note.as_str()
+            ),
+            ("e", "w", "<CR>")
+        );
     }
 
     #[test]

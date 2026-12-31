@@ -141,9 +141,11 @@ async fn each_title_has_its_text_under_the_list() {
     assert!(has_text(&page, "not used"));
     let details = page["details"].as_array().unwrap();
     assert_eq!(details.len(), 3);
-    assert_eq!(details[0]["lines"][0][0]["text"], "Text of n3.");
-    assert_eq!(details[0]["lines"][1][0]["text"], "at src/a.rs open");
-    assert_eq!(details[2]["lines"][0][0]["text"], WHY);
+    assert_eq!(details[0]["lines"][0][0]["text"], "The picker");
+    assert_eq!(details[0]["lines"][1][0]["text"], "Text of n3.");
+    assert_eq!(details[0]["lines"][2][0]["text"], "at src/a.rs open");
+    assert_eq!(details[2]["lines"][0][0]["text"], "A bad one");
+    assert_eq!(details[2]["lines"][1][0]["text"], WHY);
 }
 
 const WHY: &str = "No agent gets this note: the one that wrote it broke a rule.";
@@ -274,4 +276,101 @@ async fn a_note_of_the_harness_or_a_stopped_agent_does_not_open() {
         assert_eq!(told["message"], why);
         rig.drawn().await;
     }
+}
+
+#[tokio::test]
+async fn full_title_appears_in_details_even_when_list_truncates_it() {
+    let long = "A very long note title that gets cut in the narrow list column\x07";
+    let mut item = note("n9", long, Some("claude-1"));
+    item["text"] = json!("Body line.");
+    let mut rig = Rig::new(&[("memory/notes", json!({ "notes": [item] }))]);
+    rig.open().await;
+    let resized = json!({ "view": VIEW, "cols": 40, "rows": 20 });
+    rig.view.resized(&rig.ruvi.host, &resized);
+    let page = rig.drawn().await;
+    let list_title = page["lines"][0][0]["text"].as_str().unwrap();
+    assert!(list_title.contains('…'), "{list_title}");
+    let detail_title = page["details"][0]["lines"][0][0]["text"].as_str().unwrap();
+    assert_eq!(
+        detail_title,
+        "A very long note title that gets cut in the narrow list column\\u0007"
+    );
+}
+
+#[tokio::test]
+async fn read_opens_scrollable_viewer_for_all_notes_and_closing_keeps_list() {
+    let mut empty = note("n4", "Empty\x1b[31m body", None);
+    empty["text"] = json!("");
+    empty["at"] = json!([]);
+    let mut notes = three()["notes"].as_array().unwrap().clone();
+    notes.push(empty);
+    let mut rig = Rig::new(&[("memory/notes", json!({ "notes": notes }))]);
+    let page = rig.open().await;
+    let keys = page["keys"].as_array().unwrap();
+    assert!(
+        keys.iter()
+            .any(|k| k["action"] == READ && k["key"] == "<CR>"),
+        "{keys:#?}"
+    );
+
+    // Filter to verify closing the reader keeps search state intact.
+    rig.key(FIND, 0);
+    rig.drawn().await;
+    let submit = json!({ "view": VIEW, "text": "e" });
+    assert!(rig.view.submitted(&rig.ruvi.host, &submit));
+    rig.drawn().await;
+
+    let cases = [
+        (
+            2,
+            "The picker",
+            "claude-1",
+            "Text of n3.",
+            "at src/a.rs open",
+        ),
+        (
+            3,
+            "A test failed",
+            "the harness",
+            "Written by the harness",
+            "Text of n2.",
+        ),
+        (4, "A bad one", "not used", WHY, "Text of n1."),
+        (
+            5,
+            "Empty\\\\u001b[31m body",
+            "the harness",
+            "Written by the harness",
+            "",
+        ),
+    ];
+    for (idx, (line, title, meta, status_or_body, extra)) in cases.into_iter().enumerate() {
+        let reader_id = 40 + u64::try_from(idx).unwrap();
+        rig.key(READ, line);
+        let opened = rig
+            .ruvi
+            .take(methods::UI_OPEN, &json!({ "view": reader_id }))
+            .await;
+        while rig.view.lock().as_ref().is_some_and(|open| open.busy) {
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(opened["kind"], "float");
+        assert_eq!(opened["list"], false);
+        assert!(has_text(&opened, title), "{opened}");
+        assert!(has_text(&opened, meta), "{opened}");
+        assert!(has_text(&opened, status_or_body), "{opened}");
+        if !extra.is_empty() {
+            assert!(has_text(&opened, extra), "{opened}");
+        }
+        // Closing the reader closes only the reader and preserves NotesView.
+        assert!(rig.view.closed(&json!({ "view": reader_id })));
+        let open = rig.view.lock();
+        let open = open.as_ref().expect("NotesView stays open");
+        assert_eq!(open.reader, None);
+        assert_eq!(open.words, "e");
+    }
+
+    // Closing the notes view itself drops it.
+    assert!(rig.view.closed(&json!({ "view": VIEW })));
+    assert!(rig.view.lock().is_none());
 }

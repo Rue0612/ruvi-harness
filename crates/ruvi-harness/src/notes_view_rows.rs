@@ -70,11 +70,26 @@ pub(crate) fn titles(notes: &[&KeptNote], now: u64, cols: Option<u16>) -> Vec<Ve
     notes.iter().map(line).collect()
 }
 
+/// Status shown in the reader for a note written by the harness.
+const BY_HARNESS: &str = "Written by the harness from a test run.";
+
+fn author(note: &KeptNote) -> String {
+    show_hidden(note.agent.as_deref().unwrap_or(HARNESS))
+}
+
+fn when_text(note: &KeptNote, now: u64) -> String {
+    if note.quarantined {
+        NOT_USED.to_owned()
+    } else {
+        age(note.at_ms / MILLIS, now)
+    }
+}
+
 /// What shows about each note while the cursor is on its title, which is on
 /// line `first` for the first one.
 pub(crate) fn details(notes: &[&KeptNote], first: usize) -> Vec<ViewDetail> {
     let detail = |(line, note): (usize, &&KeptNote)| {
-        let mut lines = Vec::new();
+        let mut lines = vec![vec![span(show_hidden(&note.note.title), Style::Title)]];
         if note.quarantined {
             lines.push(vec![span(WHY_NOT_USED, Style::Warn)]);
         }
@@ -85,4 +100,45 @@ pub(crate) fn details(notes: &[&KeptNote], first: usize) -> Vec<ViewDetail> {
         ViewDetail { line, lines }
     };
     (first..).zip(notes).map(detail).collect()
+}
+
+/// All of `note` formatted for a scrollable read-only window: full title,
+/// author, status, body lines, and places.
+pub(crate) fn reader(note: &KeptNote, now: u64) -> Vec<Vec<Span>> {
+    let mut lines = vec![vec![span(show_hidden(&note.note.title), Style::Title)]];
+    let when_style = if note.quarantined {
+        Style::Warn
+    } else {
+        Style::Muted
+    };
+    lines.push(vec![
+        span(author(note), Style::Muted),
+        span("   ", Style::Muted),
+        span(when_text(note, now), when_style),
+    ]);
+    if note.quarantined {
+        lines.push(vec![span(WHY_NOT_USED, Style::Warn)]);
+    } else if note.agent.is_none() {
+        lines.push(vec![span(BY_HARNESS, Style::Muted)]);
+    }
+    let body: Vec<_> = note
+        .note
+        .text
+        .lines()
+        .map(|line| vec![span(show_hidden(line), Style::Normal)])
+        .collect();
+    if !body.is_empty() {
+        lines.push(Vec::new());
+        lines.extend(body);
+    }
+    if !note.note.at.is_empty() {
+        lines.push(Vec::new());
+        lines.extend(
+            note.note
+                .at
+                .iter()
+                .map(|at| vec![span(format!("{AT}{}", show_hidden(at)), Style::Muted)]),
+        );
+    }
+    lines
 }

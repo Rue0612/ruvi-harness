@@ -25,15 +25,17 @@ use crate::mode::{span, view_key};
 use crate::models_view::ask;
 use crate::notes_edit::{Changed, Edits};
 use crate::notes_review::NoteFiles;
-use crate::notes_view_rows::{details, has, titles};
+use crate::notes_view_rows::{details, has, reader, titles};
 
 /// What the menu sends for its line.
 pub const NOTES: &str = "notes";
 const TITLE: &str = "Notes of this project";
+const READER_TITLE: &str = "Note";
 const NONE_YET: &str = "No notes yet. Agents write them while they work, and you say which stay.";
 const NONE_FOUND: &str = "No note has these words.";
 const LABEL: &str = "Words to look for";
 /// What the window sends for its keys.
+const READ: &str = "read";
 const EDIT: &str = "edit";
 const DELETE: &str = "delete";
 const FIND: &str = "find";
@@ -67,6 +69,8 @@ async fn fetch(of: &Project) -> Result<Vec<KeptNote>, String> {
 
 struct Open {
     view: u64,
+    /// Stacked read-only view of a single note, while it is open.
+    reader: Option<u64>,
     /// The columns of the window, when Ruvi says them.
     cols: Option<u16>,
     of: Project,
@@ -120,6 +124,7 @@ impl Open {
         let keys = &self.of.keys;
         let mut shown = Vec::new();
         if !found.is_empty() {
+            shown.push(view_key(&keys.read_note, READ, "read"));
             shown.push(view_key(&keys.edit_note, EDIT, "edit as text"));
             shown.push(view_key(&keys.delete_note, DELETE, "delete"));
         }
@@ -219,6 +224,7 @@ impl NotesView {
         };
         let mut open = Open {
             view: 0,
+            reader: None,
             cols: None,
             of,
             notes,
@@ -279,6 +285,7 @@ impl NotesView {
                     open.words.clear();
                     open.asks = action == FIND;
                 }
+                READ if note.is_some() && open.reader.is_none() => {}
                 EDIT | DELETE if note.is_some() => {}
                 _ => return None,
             }
@@ -294,12 +301,50 @@ impl NotesView {
         let (this, host) = (self.clone(), host.clone());
         tokio::spawn(async move {
             match (action.as_str(), note) {
+                (READ, Some(note)) => this.read(&host, view, note).await,
                 (EDIT, Some(note)) => this.edit(&host, view, of, note).await,
                 (DELETE, Some(note)) => this.delete(&host, view, &of, &note).await,
                 _ => this.draw(&host, view).await,
             }
         });
         true
+    }
+
+    /// Opens `note` in a stacked scrollable read-only window.
+    async fn read(&self, host: &Host, view: u64, note: KeptNote) {
+        let shown = View {
+            kind: ViewKind::Float,
+            title: Some(READER_TITLE.to_owned()),
+            lines: reader(&note, now()),
+            width: Some(WIDTH),
+            height: Some(HEIGHT),
+            list: false,
+            field: None,
+            cursor: None,
+            copy: None,
+            selectable: None,
+            details: Vec::new(),
+            keys: Vec::new(),
+        };
+        match host
+            .request::<_, UiOpenResult>(methods::UI_OPEN, &shown)
+            .await
+        {
+            Ok(UiOpenResult { view: reader, .. }) => {
+                let kept = self.on(view, |open| {
+                    open.reader = Some(reader.0);
+                    open.busy = false;
+                });
+                if kept.is_none() {
+                    let view = ViewRef { view: reader };
+                    let _ = host.request::<_, Value>(methods::UI_CLOSE, &view).await;
+                }
+            }
+            Err(err) => {
+                tell(host, Level::Error, err.message).await;
+                self.on(view, |open| open.busy = false);
+            }
+        }
     }
 
     /// Takes the text of the field. `false` when it isn't of this window.
@@ -410,11 +455,19 @@ impl NotesView {
         self.on(view, |open| open.busy = false);
     }
 
-    /// Takes a `ui/closed`. Whether it was this window.
+    /// Takes a `ui/closed`. Whether it was this window or its stacked reader.
     pub fn closed(&self, params: &Value) -> bool {
-        let closed = ViewRef::deserialize(params);
-        closed
-            .is_ok_and(|ViewRef { view }| self.lock().take_if(|open| open.view == view.0).is_some())
+        let Ok(ViewRef { view }) = ViewRef::deserialize(params) else {
+            return false;
+        };
+        let mut guard = self.lock();
+        if let Some(open) = guard.as_mut()
+            && open.reader == Some(view.0)
+        {
+            open.reader = None;
+            return true;
+        }
+        guard.take_if(|open| open.view == view.0).is_some()
     }
 }
 

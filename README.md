@@ -227,6 +227,7 @@ delete_chat = "d"       # in the list
 add_command = "a"
 remove_command = "d"
 # The notes of the project.
+read_note = "<CR>"      # read in full
 edit_note = "e"         # as text
 delete_note = "d"       # asks first
 find_note = "/"

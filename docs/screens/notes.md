@@ -50,6 +50,7 @@ A note that the harness wrote from a test run can't be changed, only deleted: it
 
 | Action | Default key | Set in |
 | --- | --- | --- |
+| Read the selected note in full | `<CR>` | `read_note` |
 | Open the selected note as text | `e` | `edit_note` |
 | Delete it, after a question | `d` | `delete_note` |
 | Search | `/` | `find_note` |
