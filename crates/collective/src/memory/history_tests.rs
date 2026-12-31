@@ -4,7 +4,7 @@ use std::path::Path;
 
 use super::*;
 use crate::memory::anchor::Anchor;
-use crate::memory::events::Evidence;
+use crate::memory::events::{EventKind, Evidence, replay};
 use crate::memory::scoring::is_promotable;
 use crate::memory::store::{NewNote, Observed};
 
@@ -143,4 +143,29 @@ fn a_note_that_is_read_lasts_longer() {
     let mut memory = open(tmp.path());
     assert!((of(&memory, &read) - before).abs() < 1e-9);
     assert_eq!(memory.forget_faded(20 * DAY_MS).unwrap(), [unread]);
+}
+
+/// An agent that reads a note again and again makes it no stronger than one
+/// that read it once, and leaves one line in the log.
+#[test]
+fn a_note_is_read_once_a_day() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut memory = open(tmp.path());
+    let (often, once) = (
+        note(&mut memory, derived(), None),
+        note(&mut memory, derived(), None),
+    );
+    for _ in 0..20 {
+        memory.serve(DAY_MS, &often, "t").unwrap();
+    }
+    memory.serve(DAY_MS, &once, "t").unwrap();
+    let of = |memory: &Memory, id: &str| memory.strength(memory.note(id).unwrap());
+    assert!((of(&memory, &often) - of(&memory, &once)).abs() < f64::EPSILON);
+    memory.serve(2 * DAY_MS, &often, "t").unwrap();
+    assert!(of(&memory, &often) > of(&memory, &once));
+    assert!(memory.serve(DAY_MS, "n99", "t").is_err());
+    drop(memory);
+    let served = replay(tmp.path()).unwrap().into_iter();
+    let served = served.filter(|event| matches!(event.kind, EventKind::Served { .. }));
+    assert_eq!(served.count(), 3);
 }

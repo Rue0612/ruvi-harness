@@ -185,3 +185,18 @@ fn a_run_without_a_result_says_why() {
         assert!(!text.contains(MISSING_CRATE), "{text}");
     }
 }
+
+/// Only the start of a very long output is kept, so what comes last is not
+/// known.
+#[test]
+fn a_cut_error_tells_no_missing_crate() {
+    let missing = "note: offline mode (via `--offline`) can\n";
+    let ran = |stderr: String| ConsoleRun {
+        exit_code: Some(101),
+        stderr,
+        ..ConsoleRun::default()
+    };
+    assert!(stopped_without_crate(&ran(missing.to_owned())));
+    let filled = missing.to_owned() + &"x".repeat(MAX_ZONE_C_OUTPUT_BYTES - missing.len());
+    assert!(!stopped_without_crate(&ran(filled)));
+}
