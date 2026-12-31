@@ -5,15 +5,9 @@ use super::*;
 impl Fixture {
     /// The next stop, before any other run starts.
     async fn stopped(&mut self) -> Value {
-        self.stopping().await.0
-    }
-
-    /// Like [`Self::stopped`], but the daemon answers the stop only once the
-    /// sender is dropped.
-    async fn stopping(&mut self) -> (Value, std::sync::mpsc::Sender<()>) {
         loop {
             match self.calls.recv().await.unwrap() {
-                Call::Stop(params, answer) => return (params, answer),
+                Call::Stop(params) => return params,
                 Call::Saved => {}
                 Call::Proofs(_) | Call::Words(_) => panic!("nothing was stopped"),
             }
@@ -117,19 +111,20 @@ async fn changed_files_stop_what_tests_the_old_ones() {
     fx.quiet().await;
 }
 
-/// The daemon may answer the stop after the next run ended, which tested the
-/// files as they are.
+/// A run that starts before the join ends would test the files from before,
+/// and show that as the result of the ones from now.
 #[tokio::test]
-async fn a_late_answer_to_a_stop_tests_nothing_twice() {
+async fn nothing_is_tested_until_the_review_is_joined() {
     let mut fx = Fixture::new();
-    fx.open("b", 1).await;
+    fx.open("a", 1).await;
     let going = fx.asked(1).await;
-    fx.open_ready(&[("a", 2)]).await;
-    fx.end(2, 1);
-    let (_, answer) = fx.stopping().await;
+    std::fs::write(fx.dir.path().join("a.rs"), MOVED).unwrap();
+    fx.reviews.tests.again(&fx.host, &[1]);
+    let update = fx.joined(1).await;
     going.answer.send(cut_short()).unwrap();
-    fx.prove_green(1).await;
     fx.quiet().await;
-    drop(answer);
+    fx.reply_ok(&update);
+    fx.updated(1).await;
+    fx.prove_green(1).await;
     fx.quiet().await;
 }

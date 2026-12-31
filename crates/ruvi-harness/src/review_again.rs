@@ -51,9 +51,11 @@ impl Waiting {
         }
     }
 
-    /// Returns the open map while tests may run; otherwise ends testing.
+    /// Returns the open map while tests may run; otherwise ends testing. A
+    /// join has the review tested when it ends, with the files it found.
     fn active_flow(&mut self) -> Option<Value> {
         if !self.stale
+            && !self.joining
             && let Some(flow) = self.flow.clone()
         {
             return Some(flow);
@@ -241,7 +243,7 @@ impl Tests {
     /// Joins `review` until it is up to date, and has it tested unless rejoin
     /// failed or left all proposed files held.
     async fn join(&self, host: &Host, review: u64) {
-        loop {
+        let stale = loop {
             let Some((opened, wanted)) = self.current(review) else {
                 return;
             };
@@ -268,22 +270,19 @@ impl Tests {
                     true
                 }
             };
-            let outdated = self.outdated(review).filter(|_| !stale);
+            if !stale && let Some((opened, run)) = self.outdated(review) {
+                stop_if_outdated(host, &opened, &run).await;
+            }
             let done = lock(&self.0).open.get_mut(&review).is_none_or(|waiting| {
                 waiting.joining = waiting.wanted != wanted;
                 !waiting.joining
             });
-            // Before the stop: its answer may come after the next run ended,
-            // which would then be done again.
-            if done && !stale {
-                self.test(host, review);
-            }
-            if let Some((opened, run)) = outdated {
-                stop_if_outdated(host, &opened, &run).await;
-            }
             if done {
-                return;
+                break stale;
             }
+        };
+        if !stale {
+            self.test(host, review);
         }
     }
 
@@ -401,7 +400,8 @@ impl Tests {
     }
 
     /// The map of `review`, its agent's turn, and whether the map has
-    /// results. Without a map or when stale, its tests end.
+    /// results. Without a map, when stale or while it is joined, its
+    /// tests end.
     fn next(&self, review: u64) -> Option<(Value, Arc<Turn<()>>, bool)> {
         let mut state = lock(&self.0);
         let waiting = state.open.get_mut(&review)?;
@@ -413,7 +413,7 @@ impl Tests {
 
     /// Notes that the tests of `review` start: the review as it is now, its
     /// map, the name of the run and which state of the files it is of.
-    /// Without a map or when stale its tests end.
+    /// Without a map, when stale or while it is joined, its tests end.
     fn begin(&self, review: u64) -> Option<(Arc<OpenedReview>, Value, String, u64)> {
         let mut state = lock(&self.0);
         let waiting = state.open.get_mut(&review)?;

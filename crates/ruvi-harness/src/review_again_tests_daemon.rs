@@ -22,9 +22,8 @@ pub(super) enum Call {
     Proofs(Asked),
     /// `review/words`.
     Words(Asked),
-    /// `review/proofs_stop`, with its params. It is answered once the sender
-    /// is dropped.
-    Stop(Value, std::sync::mpsc::Sender<()>),
+    /// `review/proofs_stop`, with its params.
+    Stop(Value),
     /// `chat/reviewed`.
     Saved,
 }
@@ -88,9 +87,7 @@ pub(super) fn daemon(dir: &Path) -> UnboundedReceiver<Call> {
                     let _ = tx.send(Call::Words(Asked { head, run, answer }));
                     wait.recv().unwrap_or_default()
                 } else if request["method"] == "review/proofs_stop" {
-                    let (answer, wait) = std::sync::mpsc::channel();
-                    let _ = tx.send(Call::Stop(params.clone(), answer));
-                    let _ = wait.recv();
+                    let _ = tx.send(Call::Stop(params.clone()));
                     json!({ "stopped": true })
                 } else {
                     let _ = tx.send(Call::Saved);

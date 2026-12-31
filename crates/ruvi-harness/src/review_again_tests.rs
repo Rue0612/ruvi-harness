@@ -162,7 +162,7 @@ impl Fixture {
                     return asked;
                 }
                 Call::Words(_) => panic!("asked the agent"),
-                Call::Stop(..) | Call::Saved => {}
+                Call::Stop(_) | Call::Saved => {}
             }
         }
     }
