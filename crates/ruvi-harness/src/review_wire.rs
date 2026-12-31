@@ -172,6 +172,7 @@ impl Before {
         }
     }
 }
+
 /// What one turn's review holds, built file by file.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Review {
@@ -198,51 +199,16 @@ pub(crate) struct Review {
 }
 
 impl Review {
-    /// Adds the written file `change`: proposed when the user's `current` text is still the
-    /// base text and the review has room, held otherwise.
-    #[cfg(test)]
-    pub fn add(&mut self, root: &Path, change: Change, current: Current) {
-        let Change {
-            path,
-            base_sha256,
-            text,
-            delete: _,
-        } = change;
-        let Some(text) = text else {
-            self.hold(path, "left out");
-            return;
-        };
-        self.befores.push(Before::new(&path, &current));
-        let (old, buffer) = match (base_sha256, current) {
-            (None, Current::Missing) => (String::new(), None),
-            (Some(base), Current::Text { text, buffer }) if text_sha256(&text) == base => {
-                (text, buffer)
-            }
-            _ => {
-                self.hold(path, "changed on both sides");
-                return;
-            }
-        };
-        self.push_proposal(root, path, &old, buffer, &text, Vec::new());
-    }
-
     /// Classifies a written file `change` against `current` with a single
-    /// SHA-256 hash: records already-matching files as gone, adds clean
-    /// changes directly to the review, holds unreadable/missing-text files,
-    /// and returns diverged files for `review/join`.
+    /// SHA-256 hash: adds clean changes directly to the review, holds
+    /// unreadable/missing-text files, and returns diverged files for
+    /// `review/join`.
     pub(crate) fn classify_change(
         &mut self,
         root: &Path,
         change: Change,
         current: Current,
     ) -> Option<(Change, Current)> {
-        if change
-            .text
-            .as_deref()
-            .is_some_and(|text| self.has_already(&change.path, &current, text))
-        {
-            return None;
-        }
         if change.text.is_none() {
             self.hold(change.path, "left out");
             return None;
@@ -370,9 +336,9 @@ impl Review {
     pub fn summary(&self, branch: &str, skipped: &Skipped) -> Option<String> {
         let mut sections = Vec::new();
         if !self.held.is_empty() || skipped.total() > 0 {
-            let id = branch.strip_prefix(BRANCH_PREFIX).unwrap_or(branch);
             let mut text = format!(
-                "Not in the review. Copy them by hand from the worktree (`:harness open {id}`):"
+                "Not in the review. Copy them by hand from {}:",
+                worktree(branch)
             );
             for (path, why) in &self.held {
                 let _ = write!(text, "\n- {path}: {why}");
@@ -415,6 +381,13 @@ fn proposal(root: &Path, path: &str, old: &str, buffer: Option<(u64, u64)>, new:
         Some((buffer, version)) => json!({ "buffer": buffer, "version": version, "edits": edits }),
         None => json!({ "path": root.join(path), "edits": edits }),
     }
+}
+
+/// How a text for the user names the worktree of `branch`: what stays there
+/// is in the harness's own Git repository, so no `git merge` reaches it.
+pub(crate) fn worktree(branch: &str) -> String {
+    let id = branch.strip_prefix(BRANCH_PREFIX).unwrap_or(branch);
+    format!("the worktree (`:harness open {id}`)")
 }
 
 /// Counts serialized bytes written by `serde_json::to_writer` without

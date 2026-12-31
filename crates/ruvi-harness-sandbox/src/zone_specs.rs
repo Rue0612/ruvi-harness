@@ -175,7 +175,7 @@ impl Sandboxes {
     }
 
     /// Fail-closed: nothing is prepared for a sandbox that nobody would make.
-    fn check(&self) -> Result<(), SandboxError> {
+    pub(crate) fn check(&self) -> Result<(), SandboxError> {
         if !cfg!(target_os = "linux") {
             return Err(SandboxError::UnsupportedPlatform);
         }

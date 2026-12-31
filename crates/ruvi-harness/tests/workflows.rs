@@ -149,6 +149,9 @@ fn strings(list: &toml::Value) -> Vec<String> {
     words.map(|w| w.as_str().unwrap().to_owned()).collect()
 }
 
+/// The only word that the daemon starts without (Ruvi decision 0113).
+const OPTIONAL: &str = "terminal-look";
+
 /// Ruvi starts neither the plugin nor its daemon while a word is missing, so
 /// the lines that the README tells users to copy have what both ask for.
 #[test]
@@ -161,8 +164,12 @@ fn the_readme_allows_what_the_manifest_asks_for() {
         words_after(&readme, "\n[plugin.ruvi-harness]\n"),
         strings(&manifest["permissions"]["request"])
     );
-    assert_eq!(
-        words_after(&readme, "\n[plugin.ruvi-harness.service]"),
-        strings(&manifest["service"]["request"])
-    );
+    let allowed = words_after(&readme, "\n[plugin.ruvi-harness.service]");
+    let (optional, needed): (Vec<_>, Vec<_>) = strings(&manifest["service"]["request"])
+        .into_iter()
+        .partition(|word| word == OPTIONAL);
+    assert_eq!(allowed, needed);
+    // The user opens a part of their home folder only if they choose to.
+    assert_eq!(optional, [OPTIONAL]);
+    assert!(readme.contains(&format!("Add `\"{OPTIONAL}\"` to the `allow`")));
 }

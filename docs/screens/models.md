@@ -2,7 +2,7 @@
 
 A window where you choose the AI and model of each role ([0042](../decisions/0042-choosing-the-ai-model.md)).
 
-Pictures: Ruvi at `1175f11`, default theme, 100×28 cells, with a scripted test agent.
+Pictures: Ruvi at `1175f11` (the newest at `2d420bb`), default theme, 100×28 cells, with a scripted test agent.
 
 ## What it is for
 
@@ -22,7 +22,15 @@ The agents of the config, each with the models it listed, and `now` on the one i
 
 ![The models to choose for the default role](https://raw.githubusercontent.com/Rue0612/ruvi-media/8980a0f755eff6431bed7e95a4a989840bc80f34/ruvi-harness/screens-other-2/models-ai.png)
 
+![The cursor on another model](https://raw.githubusercontent.com/Rue0612/ruvi-media/f07a2502af28189bc0618d4f6ad19809467e4311/ruvi-harness/stitch-harness-fixes/models-cursor-stays.png)
+
 From a chat, the roles are tabs on top of the models and `This chat` comes first. From a card, the window is for that agent. A choice for a role counts for agents that start later. From the project's chat, the window opens on the models of `Orchestrator`, which answers there, and the choice counts from your next message.
+
+### 3. Asking the agents
+
+The window opens at once with what is known, and says `Checking agents for available models...` while an agent is still asked for its models. The answer goes in without moving the cursor, unless the choices moved to other lines. An agent that can't be asked is told as a warning.
+
+![Asking the agents for their models](https://raw.githubusercontent.com/Rue0612/ruvi-media/f07a2502af28189bc0618d4f6ad19809467e4311/ruvi-harness/stitch-harness-fixes/models-checking.png)
 
 ## Actions
 

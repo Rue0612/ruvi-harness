@@ -251,12 +251,12 @@ impl Supervisor {
             task_id: slot.info.id.clone(),
             cwd: slot.info.worktree.clone(),
             model: wanted.next.clone(),
-            resume_session_id: Some(slot.info.session_id.clone()),
+            resume_session_id: Some(slot.session()),
             capsule_context: None,
             mcp_servers: slot.mcp_servers.clone(),
         });
         let problem = match opened {
-            Ok(session) if session.session_id == slot.info.session_id => {
+            Ok(session) if session.session_id == slot.session() => {
                 slot.model().now = wanted.next;
                 return Ok(());
             }

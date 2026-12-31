@@ -4,16 +4,50 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use ruvi_harnessd::project_chat::opened::PLAN_LINE;
 use ruvi_plugin_sdk::protocol::{ChatTask, ChatTaskState};
 use serde::Deserialize;
 
-use crate::team_list::Ask;
+use crate::team_list::{Ask, Goal, GoalState};
 
 /// What `<CR>` does on the line of an agent.
 const OPEN_REVIEW: &str = "open the review";
 const OPEN_CHAT: &str = "open its chat";
 /// Shown for an agent whose chat is gone.
 const DELETED: &str = "chat deleted";
+/// Shown for what waits for the user.
+const NEEDS_YOU: &str = "needs you";
+
+/// How the line of a plan calls it, and what `<CR>` does there.
+const PLAN: &str = "plan";
+const READ_PLAN: &str = "read the plan";
+const DECIDE: &str = "decide what to do";
+const SHOW_CARD: &str = "show it on the map";
+/// Shown for a plan that the user refused, or took off the map.
+const NO_PLAN: &str = "not on the map any more";
+
+/// Whether `id` is of the line of a plan.
+pub fn is_plan(id: &str) -> bool {
+    id.starts_with(PLAN_LINE)
+}
+
+/// What the line of the plan of `goal` says.
+fn plan_task(goal: &Goal) -> ChatTask {
+    let (state, note, open) = match goal.state {
+        GoalState::Draft => (ChatTaskState::Waiting, NEEDS_YOU, READ_PLAN),
+        GoalState::Done => (ChatTaskState::Done, "finished", SHOW_CARD),
+        GoalState::Stopped => (ChatTaskState::Stopped, "stopped", SHOW_CARD),
+        _ if goal.needs() > 0 => (ChatTaskState::Waiting, NEEDS_YOU, DECIDE),
+        GoalState::Paused => (ChatTaskState::Stopped, "paused", SHOW_CARD),
+        _ => (ChatTaskState::Working, "working", SHOW_CARD),
+    };
+    ChatTask {
+        state,
+        name: PLAN.to_owned(),
+        note: note.to_owned(),
+        open: open.to_owned(),
+    }
+}
 
 /// How such an agent is doing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
@@ -57,7 +91,7 @@ impl OpenedAgent {
     fn task(&self) -> ChatTask {
         let (state, note) = match self.state {
             OpenedState::Working => (ChatTaskState::Working, "working"),
-            OpenedState::Waiting => (ChatTaskState::Waiting, "needs you"),
+            OpenedState::Waiting => (ChatTaskState::Waiting, NEEDS_YOU),
             OpenedState::Done if self.files > 0 => (ChatTaskState::Done, "review ready"),
             OpenedState::Done => (ChatTaskState::Done, "finished"),
             OpenedState::Failed => (ChatTaskState::Failed, "failed"),
@@ -77,18 +111,35 @@ impl OpenedAgent {
     }
 }
 
-/// All of them, as the daemon said last. `None` until it did.
+/// What the daemon said last.
+#[derive(Debug, Default)]
+struct Known {
+    /// `None` until it said something.
+    agents: Option<Vec<OpenedAgent>>,
+    /// The goals of teams, some of which such a chat planned.
+    goals: Vec<Goal>,
+    /// The projects whose chat answered although the user wrote nothing.
+    woken: Vec<PathBuf>,
+}
+
+/// All of them, and the plans of those chats (decision `0139`).
 #[derive(Clone, Debug, Default)]
-pub struct OpenedAgents(Arc<Mutex<Option<Vec<OpenedAgent>>>>);
+pub struct OpenedAgents(Arc<Mutex<Known>>);
 
 impl OpenedAgents {
-    fn lock(&self) -> MutexGuard<'_, Option<Vec<OpenedAgent>>> {
-        // A panic while holding the lock leaves the list usable.
+    fn lock(&self) -> MutexGuard<'_, Known> {
+        // A panic while holding the lock leaves the lists usable.
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     pub fn set(&self, agents: Vec<OpenedAgent>) {
-        *self.lock() = Some(agents);
+        self.lock().agents = Some(agents);
+    }
+
+    /// The goals of teams, and the projects whose chat was `woken`.
+    pub fn set_plans(&self, goals: Vec<Goal>, woken: Vec<PathBuf>) {
+        let mut known = self.lock();
+        (known.goals, known.woken) = (goals, woken);
     }
 
     /// Those of the project at `root`.
@@ -109,16 +160,31 @@ pub struct OpenedHere {
 
 impl OpenedHere {
     fn find(&self, id: &str) -> Option<OpenedAgent> {
-        let agents = self.all.lock();
-        let mut agents = agents.iter().flatten();
+        let known = self.all.lock();
+        let mut agents = known.agents.iter().flatten();
         let agent = agents.find(|agent| agent.id == id && agent.repo_root == self.root);
         agent.cloned()
     }
 
+    /// The goal of the plan whose line has `id`.
+    pub fn plan(&self, id: &str) -> Option<Goal> {
+        let id = id.strip_prefix(PLAN_LINE)?;
+        let known = self.all.lock();
+        let mut goals = known.goals.iter();
+        let goal = goals.find(|goal| goal.id == id && goal.repo_root == self.root);
+        goal.cloned()
+    }
+
+    /// Whether the project's chat has an answer to no message of the user,
+    /// which no Ruvi showed yet.
+    pub fn is_woken(&self) -> bool {
+        self.all.lock().woken.contains(&self.root)
+    }
+
     /// All of them.
     pub fn agents(&self) -> Vec<OpenedAgent> {
-        let agents = self.all.lock();
-        let here = agents.iter().flatten();
+        let known = self.all.lock();
+        let here = known.agents.iter().flatten();
         let here = here.filter(|agent| agent.repo_root == self.root);
         here.cloned().collect()
     }
@@ -145,8 +211,11 @@ impl OpenedHere {
         self.find(id).is_some()
     }
 
-    /// Whether the turn of `id` ended.
+    /// Whether the turn of `id` ended, or all the work of that plan.
     pub fn has_ended(&self, id: &str) -> bool {
+        if is_plan(id) {
+            return self.plan(id).is_some_and(|goal| goal.is_over());
+        }
         self.find(id).is_some_and(|agent| agent.has_ended())
     }
 
@@ -172,11 +241,19 @@ impl OpenedHere {
         if let Some(agent) = self.find(id) {
             return agent.task();
         }
-        let is_known = self.all.lock().is_some();
+        if let Some(goal) = self.plan(id) {
+            return plan_task(&goal);
+        }
+        let is_known = self.all.lock().agents.is_some();
+        let (name, gone) = if is_plan(id) {
+            (PLAN, NO_PLAN)
+        } else {
+            (id, DELETED)
+        };
         ChatTask {
             state: ChatTaskState::Stopped,
-            name: id.to_owned(),
-            note: if is_known { DELETED } else { "" }.to_owned(),
+            name: name.to_owned(),
+            note: if is_known { gone } else { "" }.to_owned(),
             open: String::new(),
         }
     }

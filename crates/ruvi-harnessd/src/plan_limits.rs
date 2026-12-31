@@ -7,20 +7,17 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::io::{self, Write as _};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use collective::private_fs::private_options;
-use ruvi_harness_sandbox::private_fs::ensure_private_dir;
+use collective::private_fs::write_atomic_private;
 use serde::{Deserialize, Serialize};
 
 use crate::backend::QuotaExhaustedEvent;
 
 /// The file, under the data directory.
 const PLANS_FILE: &str = "plan-limits.json";
-/// A new one, before it takes the place of the old one.
-const NEW_PLANS_FILE: &str = "plan-limits.json.new";
 
 /// Seconds after a plan renews before it is used again: the clocks of the
 /// provider and of this computer differ.
@@ -331,13 +328,7 @@ fn read(path: &Path) -> io::Result<Saved> {
 
 /// Writes the file whole or not at all.
 fn write(dir: &Path, saved: &Saved) -> io::Result<()> {
-    ensure_private_dir(dir)?;
-    let new = dir.join(NEW_PLANS_FILE);
-    let mut options = private_options();
-    let mut file = options.create(true).write(true).truncate(true).open(&new)?;
-    file.write_all(&serde_json::to_vec(saved)?)?;
-    file.sync_all()?;
-    fs::rename(new, dir.join(PLANS_FILE))
+    write_atomic_private(&dir.join(PLANS_FILE), &serde_json::to_vec(saved)?)
 }
 
 #[cfg(test)]

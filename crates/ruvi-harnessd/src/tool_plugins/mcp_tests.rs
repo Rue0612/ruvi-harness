@@ -41,8 +41,26 @@ fn texts_and_images_are_passed_on() {
         text: "one\ntwo\\u001b[2J".to_owned(),
         images: vec![PNG_DATA.to_owned()],
         failed: true,
+        to_draw: None,
     };
     assert_eq!(answer(&result), Ok(Some(expected)));
+}
+
+#[test]
+fn a_tool_can_ask_for_one_picture() {
+    let ask = |uri: &str| json!({ "type": "resource", "resource": { "uri": uri, "text": "x" } });
+    let content = json!([{ "type": "text", "text": "one" }, ask(PICTURE_URI)]);
+    let given = answer(&json!({ "content": content })).unwrap().unwrap();
+    assert_eq!(given.to_draw.as_deref(), Some("x"));
+    assert_eq!(given.text, "one");
+    for content in [
+        json!([ask("file:///etc/passwd")]),
+        json!([ask(PICTURE_URI), ask(PICTURE_URI)]),
+        json!([{ "type": "resource", "resource": { "uri": PICTURE_URI, "blob": "eA==" } }]),
+    ] {
+        let refused = answer(&json!({ "content": content })).unwrap_err();
+        assert!(refused.contains("something else"), "{refused}");
+    }
 }
 
 #[test]

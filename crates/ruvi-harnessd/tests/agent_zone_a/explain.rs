@@ -95,7 +95,7 @@ pub fn explanations_wait_for_the_turn_and_are_cached(fx: &Fixture) {
     println!("test explanations_wait_for_the_turn_and_are_cached ... ok");
 }
 
-fn worktree_of(sup: &Supervisor, fx: &Fixture, id: &str) -> PathBuf {
+pub fn worktree_of(sup: &Supervisor, fx: &Fixture, id: &str) -> PathBuf {
     let list = call(sup, "agent/list", &Value::Null).unwrap();
     let agent = list["agents"]
         .as_array()
@@ -116,7 +116,7 @@ pub fn assert_unavailable(why: &str) {
     );
 }
 
-fn skip(sup: &Supervisor, fx: &Fixture, id: &str, why: &str) {
+pub fn skip(sup: &Supervisor, fx: &Fixture, id: &str, why: &str) {
     assert_unavailable(why);
     println!("skipped explanations_wait_for_the_turn_and_are_cached: {why}");
     stop(sup, fx, id);

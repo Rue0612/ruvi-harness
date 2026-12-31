@@ -1,6 +1,6 @@
 # Reviewer design
 
-Decided, 2026-12-23 ([decision 0010](./decisions/0010-reviewer-proves-findings.md), and [0109](./decisions/0109-keys-that-look-for-problems.md) for how it looks). Built: the signals of §1, except the rows marked "later", the pairing of §2, and §3.
+Decided, 2026-12-23 ([decision 0010](./decisions/0010-reviewer-proves-findings.md), and [0135](./decisions/0135-keys-that-look-for-problems.md) for how it looks). Built: the signals of §1, except the rows marked "later", the pairing of §2, and §3 to §5.
 
 ## 1. Signals, at 0 tokens
 
@@ -69,10 +69,16 @@ Other references, pointers, `!` and `impl Trait` get none, and neither does a bo
 
 ## 4. The model
 
+Press `f` anywhere on the review map, or choose **Find problems with another AI** in its right-click menu. A question lists the agents, with their models and sites. Nothing is sent before you pick one, and "Not now" is selected.
+
 Each part is one turn, with no tools:
 - **It gets** your goal, the signals, the diff without tests, and the lines that call the changed code. It never gets the author agent's summary, which could argue for its own change.
-- **It answers** with up to five findings: file, line, one sentence and, if possible, a test.
+- **It isn't sent** a part with a secret: a text that looks like one, or a value that the `.env` or `.envrc` of the project or of the agent's worktree keeps secret. The question and the first box say how many were left out. When one of these files can't be read with certainty, there is no search.
+- **Nor is it sent** tests, documents, code that only moved, and lock files such as `Cargo.lock`, which nobody writes.
+- **It answers** with up to five findings: file, line and one sentence. With it comes a short test, if the AI can write one (§5).
 - **Before each part,** you see the estimated tokens and the hosts the agent can reach.
+- **A long change** is read in parts, the riskiest functions first. `max_search_tokens` limits each part, a long piece of code is split to fit, and `f` then goes on with what was not read.
+- **It can't be stopped** once it began: it is a single turn, with a time limit.
 - **The limit** on what it reads and the single turn bound the cost. The agent's own spend cap (decision 0008) is only checked between turns.
 
 Estimated tokens to read, at 3.5 bytes each, give or take 30%:
@@ -84,23 +90,25 @@ Estimated tokens to read, at 3.5 bytes each, give or take 30%:
 | harness #93 | 3,800 | 8,100 | 26,000 |
 | ruvi #160 | 7,000 | 19,500 | 128,000 |
 
-The agent's own prompt and its answer come on top. Measure them on a real run before building this part.
+The agent's own prompt and its answer come on top, and the question says so. They were not measured with a real model yet.
 
 ## 5. Proof
 
-The harness runs each finding's test twice on the old code and twice on the new code.
+When the search ends, the harness runs the tests by itself, at 0 tokens (`review/prove`). The findings show before it, as "not proven". Each test goes in a module at the end of its finding's file, in a scratch worktree of its own.
+
+The harness runs each finding's test twice on the new code and, only if it fails there, twice on the old code.
 
 | Old code | New code | Shows as |
 |---|---|---|
-| Passes | Fails at an assertion or a panic | **Green→Red**: the change altered this behavior |
-| Doesn't build | Fails at an assertion or a panic | **Fails on new code**, weaker: only the model says what was expected |
-| Fails | Fails | **Not from this change** |
-| Any | Passes | Dropped, and counted in the summary |
-| Any | Doesn't build, or stopped by the time limit | **Suspicion** |
+| Passes | Fails at an assertion or a panic | **AI: a test fails now**: the change altered this behavior |
+| Doesn't build | Fails at an assertion or a panic | **AI: a test fails**, weaker: only the model says what was expected |
+| Fails | Fails | **AI: not from this change** |
+| Any | Passes | Left out, and counted on the first box |
+| Any | Doesn't build, or stopped by the time limit | **AI: maybe a problem** |
 
 A finding without a test, or with two different results on the same code, is a suspicion too.
 
-**A failing test isn't a bug yet.** At Meta, 8 of 41 reported ones were real ([arXiv:2601.22832](https://arxiv.org/abs/2601.22832)). You read the test and decide. If you agree, the test goes to the author agent like a reject reason, and once fixed it becomes a Red→Green proof.
+**A failing test isn't a bug yet.** At Meta, 8 of 41 reported ones were real ([arXiv:2601.22832](https://arxiv.org/abs/2601.22832)). The box shows the line of the test that fails, and you decide. Not built yet: `n` offering it as the reject reason, which needs a new part of Ruvi's plugin protocol.
 
 ## 6. Security
 
@@ -110,6 +118,6 @@ A finding without a test, or with two different results on the same code, is a s
 
 ## 7. Where findings show
 
-- **Map:** on the box of its function, with a filter for them. A finding outside the changed functions goes on the box of its file, or on the first one.
-- **Code:** a comment on the line (Ruvi decision 0031).
-- **The test** opens read-only. Still to check: whether Ruvi can open a file outside the project.
+- **Map:** on the box of its function, after what the author agent says and before what the harness checked, with a filter for them (`AI found 2`). A finding outside the changed functions goes on the box of its file, or on the first one.
+- **Code:** in the note of its function, above the changed lines (Ruvi decision 0031).
+- **The test:** only its line that fails shows, with what it compared.

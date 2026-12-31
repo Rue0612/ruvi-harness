@@ -1,21 +1,16 @@
-//! Event-loop responsiveness, parity, and benchmark tests for [`crate::review`].
+//! Event-loop responsiveness and parity tests for [`crate::review`].
 
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use ruvi_harnessd::socket::{DEFAULT_SOCKET_NAME, DaemonSocket};
 use tokio::sync::mpsc;
 
 use super::*;
 use crate::review_io::{BufferIndex, MAX_EDITOR_TEXT_IN_FLIGHT};
-
-const BENCH_FILES: usize = 200;
-const BENCH_OPEN_BUFFERS: usize = 50;
-const BENCH_MATCHED_BUFFERS: usize = 25;
-const BENCH_FILE_BYTES: usize = 30 * 1024;
 
 fn test_target(id: &str, root: &Path, sock_dir: &Path) -> Target {
     Target {
@@ -355,7 +350,7 @@ fn streaming_byte_counter_matches_to_string_and_enforces_exact_budget() {
     let exact_text = "x".repeat(PROPOSE_BUDGET_BYTES - overhead);
 
     let mut fits = Review::default();
-    fits.add(
+    let _ = fits.classify_change(
         Path::new("/p"),
         Change {
             path: "exact.rs".to_owned(),
@@ -370,7 +365,7 @@ fn streaming_byte_counter_matches_to_string_and_enforces_exact_budget() {
     assert_eq!(fits.proposed[0].to_string().len(), PROPOSE_BUDGET_BYTES);
 
     let mut over = Review::default();
-    over.add(
+    let _ = over.classify_change(
         Path::new("/p"),
         Change {
             path: "exact.rs".to_owned(),
@@ -384,113 +379,5 @@ fn streaming_byte_counter_matches_to_string_and_enforces_exact_budget() {
     assert_eq!(
         over.held,
         vec![("exact.rs".to_owned(), "the review is full".to_owned())]
-    );
-}
-
-#[tokio::test(flavor = "current_thread")]
-#[ignore = "manual performance benchmark; run with -- --ignored --nocapture"]
-async fn benchmark_200_files_50_buffers() {
-    let root = tempfile::tempdir().unwrap();
-    let link_dir = tempfile::tempdir().unwrap();
-    let link_root = link_dir.path().join("workspace-link");
-    std::os::unix::fs::symlink(root.path(), &link_root).unwrap();
-
-    let (base_text, changes, buffers) = make_fixture(
-        root.path(),
-        &link_root,
-        BENCH_FILES,
-        BENCH_FILE_BYTES,
-        BENCH_OPEN_BUFFERS,
-        BENCH_MATCHED_BUFFERS,
-    );
-
-    let (tx, mut rx) = mpsc::unbounded_channel();
-    let host = Host::new(tx);
-    let target = test_target("bench-1", root.path(), root.path());
-
-    let (done, ticks, max_gap_us) = (
-        Arc::new(AtomicBool::new(false)),
-        Arc::new(AtomicUsize::new(0)),
-        Arc::new(AtomicUsize::new(0)),
-    );
-    let (in_flight, max_in_flight) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
-
-    let heartbeat = tokio::spawn({
-        let (done, ticks, max_gap_us) = (
-            Arc::clone(&done),
-            Arc::clone(&ticks),
-            Arc::clone(&max_gap_us),
-        );
-        async move {
-            let mut interval = tokio::time::interval(Duration::from_millis(1));
-            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-            let mut last = Instant::now();
-            while !done.load(Ordering::Relaxed) {
-                interval.tick().await;
-                let now = Instant::now();
-                let gap = usize::try_from(now.saturating_duration_since(last).as_micros())
-                    .unwrap_or(usize::MAX);
-                max_gap_us.fetch_max(gap, Ordering::Relaxed);
-                ticks.fetch_add(1, Ordering::Relaxed);
-                last = now;
-            }
-        }
-    });
-
-    let responder = tokio::spawn({
-        let (host, in_flight, max_in_flight) = (
-            host.clone(),
-            Arc::clone(&in_flight),
-            Arc::clone(&max_in_flight),
-        );
-        async move {
-            while let Some(req) = rx.recv().await {
-                match req["method"].as_str().unwrap_or_default() {
-                    methods::EDITOR_STATE => host.complete(&json!({
-                        "jsonrpc": "2.0",
-                        "id": req["id"],
-                        "result": { "buffers": buffers },
-                    })),
-                    methods::EDITOR_TEXT => {
-                        let cur = in_flight.fetch_add(1, Ordering::Relaxed) + 1;
-                        max_in_flight.fetch_max(cur, Ordering::Relaxed);
-                        let (host, text, in_flight) =
-                            (host.clone(), base_text.clone(), Arc::clone(&in_flight));
-                        tokio::spawn(async move {
-                            tokio::time::sleep(Duration::from_millis(2)).await;
-                            in_flight.fetch_sub(1, Ordering::Relaxed);
-                            host.complete(&json!({
-                                "jsonrpc": "2.0",
-                                "id": req["id"],
-                                "result": { "text": text, "version": 1 },
-                            }));
-                        });
-                    }
-                    _ => {}
-                }
-            }
-        }
-    });
-
-    let work = work_for(target, changes);
-    let started = Instant::now();
-    let review = assemble_review(&host, &work).await.unwrap();
-    let elapsed = started.elapsed();
-    done.store(true, Ordering::Relaxed);
-    responder.abort();
-    heartbeat.await.unwrap();
-    let _ = responder.await;
-    assert_eq!(review.proposed.len(), BENCH_FILES);
-
-    let worst_gap_ms =
-        f64::from(u32::try_from(max_gap_us.load(Ordering::Relaxed)).unwrap_or(u32::MAX)) / 1000.0;
-    let max_jitter_ms = (worst_gap_ms - 1.0).max(0.0);
-    println!(
-        "BENCHMARK 200 files / 50 buffers: wall_ms={:.2} max_tick_gap_ms={:.2} max_jitter_ms={:.2} ticks={} max_in_flight_editor_text={}",
-        elapsed.as_secs_f64() * 1000.0,
-        worst_gap_ms,
-        max_jitter_ms,
-        ticks.load(Ordering::Relaxed),
-        max_in_flight.load(Ordering::Relaxed),
     );
 }

@@ -1,6 +1,6 @@
 # 0129. The project's decisions beside its plan
 
-Accepted, 2026-12-31. Rue approved the timeline with a `Decisions` folder on 2026-12-30. This is the service's part. The screens come in a later step.
+Accepted, 2026-12-31. Rue approved the timeline with a `Decisions` folder on 2026-12-30. This is the service's part. The screens are in [0134](./0134-a-folder-for-each-version.md).
 
 **Decision:**
 - **A task can have an `adr`:** the number of the decision it follows, as in the name of its file (`adr = "0107"`). An import from `TASKS.md` ([0111](./0111-tasks-from-a-markdown-list.md)) takes the first decision that an item links to by its path in the project.

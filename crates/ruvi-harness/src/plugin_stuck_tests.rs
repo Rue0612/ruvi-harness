@@ -26,7 +26,7 @@ fn about(built_on: &[&str]) -> OnTeam {
     }
 }
 
-struct Rig {
+pub struct Rig {
     plugin: Plugin,
     ruvi: Ruvi,
     calls: Arc<Mutex<Vec<Value>>>,
@@ -34,7 +34,7 @@ struct Rig {
 }
 
 impl Rig {
-    async fn new() -> Self {
+    pub async fn new() -> Self {
         let (dir, mut ruvi) = (tempfile::tempdir().unwrap(), Ruvi::new());
         let mut plan = plan();
         plan["text"] = json!("goal = \"g\"\n\n[[task]]\nid = \"lua\"\n");
@@ -42,7 +42,13 @@ impl Rig {
         let answers = [
             ("team/plan", plan),
             ("team/retry", json!({})),
+            ("team/use_fix", json!({})),
             ("team/leave_out", json!({})),
+            ("team/pause_agent", json!({})),
+            ("team/go_on_agent", json!({})),
+            ("team/stop_agent", json!({})),
+            ("team/replace_agent", json!({})),
+            ("team/write", json!({ "agents": 2 })),
             ("team/change_task", json!({ "hash": "h2", "problems": [] })),
         ];
         let calls = fake_calls(dir.path(), &answers);
@@ -57,13 +63,16 @@ impl Rig {
         }
     }
 
-    fn act(&self, about: OnTeam, action: &str) {
-        let action = action.to_owned();
-        let text = String::new();
+    pub fn act(&self, about: OnTeam, action: &str) {
+        self.write(about, action, "");
+    }
+
+    pub fn write(&self, about: OnTeam, action: &str, text: &str) {
+        let (action, text) = (action.to_owned(), text.to_owned());
         self.plugin.team_action(about, Wish { action, text });
     }
 
-    async fn asked(&mut self, choice: &str) -> Value {
+    pub async fn asked(&mut self, choice: &str) -> Value {
         let choice = json!({ "choice": choice });
         self.ruvi.take("ui/confirm", &choice).await
     }
@@ -74,7 +83,12 @@ impl Rig {
         call.map(|call| call["params"].clone())
     }
 
-    async fn wait_for(&self, method: &str) -> Value {
+    pub fn count(&self, method: &str) -> usize {
+        let calls = self.calls.lock().unwrap();
+        calls.iter().filter(|call| call["method"] == method).count()
+    }
+
+    pub async fn wait_for(&self, method: &str) -> Value {
         loop {
             if let Some(params) = self.named(method) {
                 return params;
@@ -139,4 +153,29 @@ async fn the_plan_opens_at_the_task_and_a_write_changes_only_it() {
     let sent = rig.wait_for("team/change_task").await;
     let wanted = json!({ "goal": "goal-1", "task": "lua", "hash": "h", "text": "new" });
     assert_eq!(sent, wanted);
+}
+
+#[tokio::test]
+async fn another_text_for_the_task_is_read_and_used() {
+    let mut rig = Rig::new().await;
+    let fixed = || {
+        let mut on = about(&[]);
+        on.task.as_mut().unwrap().fix = Some("f".to_owned());
+        on
+    };
+    rig.act(fixed(), DECIDE);
+    let asked = rig.asked(READ_FIX).await;
+    let message = asked["message"].as_str().unwrap();
+    assert!(message.contains("You did not read it."), "{message}");
+    assert_eq!(asked["choices"][0]["id"], NOTHING, "selected at first");
+    let named = rig.wait_for("team/plan").await;
+    assert_eq!(named, json!({ "goal": "goal-1", "fix": "lua" }));
+    let pages = rig.ruvi.take("ui/open", &json!({ "view": 5 })).await;
+    assert!(pages["title"].as_str().unwrap().contains("More languages"));
+    assert_eq!(rig.named("team/use_fix"), None, "not before the yes");
+
+    rig.act(fixed(), DECIDE);
+    rig.asked(USE_FIX).await;
+    let yes = json!({ "goal": "goal-1", "task": "lua", "hash": "f" });
+    assert_eq!(rig.wait_for("team/use_fix").await, yes);
 }

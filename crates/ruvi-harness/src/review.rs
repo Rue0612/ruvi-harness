@@ -7,7 +7,7 @@
 //! `review/propose`. Diverged files go through the daemon's confined 3-way
 //! `review/join`; clean joins are proposed (with dual-edited Rust symbols
 //! marked in the description and walkthrough), and conflicts stay on the
-//! agent's branch for `git merge`. A file the agent deleted is proposed as a
+//! agent's branch. A file the agent deleted is proposed as a
 //! deletion while the user's copy is the one the agent started from.
 
 use std::collections::HashMap;
@@ -138,7 +138,7 @@ pub async fn after_turn(
         nodes: Vec::new(),
         accepted: reviews.accepted.clone(),
         outcomes: reviews.outcomes.clone(),
-        mutations: reviews.mutations.clone(),
+        checks: reviews.checks.clone(),
     });
     let head = work.head.clone();
     reviews
@@ -154,7 +154,7 @@ pub async fn after_turn(
         Ok(answer) => {
             let id = &answer["flow"];
             reviews
-                .mutations
+                .checks
                 .opened(id, target, (&work.base, &work.head), &flow);
             let nodes = (raw_nodes, nodes_of(&flow));
             reviews.tests.mapped(host, shown.review, id, nodes);
@@ -251,6 +251,10 @@ pub(crate) async fn assemble_review(host: &Host, work: &Work) -> Result<Review, 
                 continue;
             }
             let current = currents.next().unwrap_or(Current::Unreadable);
+            let text = change.text.as_deref();
+            if text.is_some_and(|text| review.has_already(&change.path, &current, text)) {
+                continue;
+            }
             if let Some(item) = review.classify_change(&root, change, current) {
                 diverged.push(item);
             }

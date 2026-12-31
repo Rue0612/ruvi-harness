@@ -4,7 +4,9 @@
 use std::path::{Path, PathBuf};
 
 use ruvi_harness_sandbox::ExecutionMode;
-use ruvi_harnessd::backend::driver::{DRIVER_PROTOCOL_VERSION, methods};
+use ruvi_harnessd::backend::driver::{
+    CONVERSATION_LOST, DRIVER_PROTOCOL_VERSION, NOT_SIGNED_IN, methods,
+};
 use ruvi_harnessd::backend::mcp_server::McpServerSpec;
 use ruvi_harnessd::backend::permission::PermissionRequest;
 use ruvi_harnessd::backend::{
@@ -33,6 +35,13 @@ fn protocol_version_and_methods_match_contract() {
         f["methods"]["request_permission"],
         methods::REQUEST_PERMISSION
     );
+}
+
+#[test]
+fn prompt_error_codes_match_contract() {
+    let errors = &fixture()["prompt_errors"];
+    assert_eq!(errors["not_signed_in"], NOT_SIGNED_IN);
+    assert_eq!(errors["conversation_lost"], CONVERSATION_LOST);
 }
 
 #[test]

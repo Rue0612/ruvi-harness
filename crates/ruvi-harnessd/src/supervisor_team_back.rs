@@ -115,7 +115,7 @@ impl Supervisor {
         }
         let given = self.goals.change(goal, |goal| {
             let given = !goal.is_over()
-                && goal.team.paused().is_none()
+                && !goal.team.is_held(task)
                 && goal.team.went_back(task, agent).is_ok();
             if given {
                 goal.hold(task, prompt);

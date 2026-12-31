@@ -5,7 +5,7 @@
 use std::sync::TryLockError;
 
 use crate::agents::AgentSlot;
-use crate::chats::{Chat, ChatKey};
+use crate::chats::{Chat, ChatKey, WhyUnread};
 use crate::models::ModelChoice;
 use crate::supervisor::{
     AGENT_ERROR, CHAT_ERROR, INVALID_PARAMS, RESTARTING, RpcError, Supervisor, WORKTREE_ERROR,
@@ -17,7 +17,8 @@ use crate::worktrees::WorktreeStore;
 const FILES_CHANGED: &str = "This conversation goes on after its worktree was removed. The worktree \
 was made again from the project, so files may not be as you remember them, and changes that were \
 never committed are gone. Read a file again before you rely on what you knew about it.";
-const BUSY: &str = "a turn is running; wait until it ends or cancel it, and change the agent then";
+pub(crate) const BUSY: &str =
+    "a turn is running; wait until it ends or cancel it, and change the agent then";
 /// Told when the agent ended, so no other can take its place.
 pub(crate) const ENDED: &str = "the agent has ended; go on with its chat first";
 const IN_A_TEAM: &str = "this agent does a task of a team, so another agent can't take its place";
@@ -31,7 +32,11 @@ impl Supervisor {
     ) -> Result<Option<String>, RpcError> {
         let mut told = Vec::new();
         if chat.unread {
-            told.extend(self.chats.handover(key).map_err(err_code(CHAT_ERROR))?);
+            told.extend(
+                self.chats
+                    .handover(key, chat.why_unread)
+                    .map_err(err_code(CHAT_ERROR))?,
+            );
         }
         if chat.remade {
             told.push(FILES_CHANGED.to_owned());
@@ -63,6 +68,7 @@ impl Supervisor {
             chat.memory += 1;
         }
         chat.unread = chat.title.is_some();
+        chat.why_unread = WhyUnread::TookOver;
         (chat.backend, chat.model) = (choice.agent, choice.model);
 
         // Its place stays taken, or another project could have it meanwhile.

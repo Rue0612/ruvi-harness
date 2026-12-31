@@ -8,15 +8,15 @@
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use agent_client_protocol_schema::ProtocolVersion;
 use agent_client_protocol_schema::v1::{
-    AGENT_METHOD_NAMES, CLIENT_METHOD_NAMES, CancelNotification, ClientCapabilities, ContentBlock,
-    Implementation, InitializeRequest, InitializeResponse, McpServer, McpServerStdio,
-    NewSessionRequest, NewSessionResponse, PermissionOptionKind, PromptRequest as AcpPromptRequest,
-    PromptResponse, RequestPermissionOutcome, RequestPermissionRequest, RequestPermissionResponse,
+    AGENT_METHOD_NAMES, CLIENT_METHOD_NAMES, ClientCapabilities, ContentBlock, Implementation,
+    InitializeRequest, InitializeResponse, McpServer, McpServerStdio, NewSessionRequest,
+    NewSessionResponse, PermissionOptionKind, PromptRequest as AcpPromptRequest, PromptResponse,
+    RequestPermissionOutcome, RequestPermissionRequest, RequestPermissionResponse,
     SelectedPermissionOutcome, SessionId, SessionNotification, SessionUpdate,
 };
 use ruvi_harness_sandbox::{ExecutionMode, Launch};
@@ -215,10 +215,9 @@ impl AgentBackend for AcpBackend {
     }
 
     fn cancel_handle(&mut self, session_id: &str) -> Result<CancelHandle, BackendError> {
-        let note = CancelNotification::new(SessionId::new(session_id));
         let transport = self.transport.ensure_transport()?;
         Ok(CancelHandle {
-            params: serde_json::to_value(note)?,
+            session: Arc::new(Mutex::new(session_id.to_owned())),
             writer: transport.writer(),
             process: transport.process(),
             method: AGENT_METHOD_NAMES.session_cancel,
