@@ -42,7 +42,7 @@ const NO_AGENT: &str = "no agent can start: the user has to add one to the confi
 pub(crate) struct OpenAgent {
     /// The agent's part of what the user asked, on one line.
     task: String,
-    /// Files of the project to start from.
+    /// Files and folders of the project to start from.
     #[serde(default)]
     places: Vec<String>,
 }
@@ -63,8 +63,15 @@ fn part(task: &str) -> Result<String, String> {
     Ok(part)
 }
 
-/// Whether `place` names a file of the project. The agent looks whether it
-/// is there.
+/// The path of `place`, which may end with a line: `src/lib.rs:120`.
+fn path_of(place: &str) -> &str {
+    match place.rsplit_once(':') {
+        Some((path, line)) if line.parse::<u32>().is_ok() => path,
+        _ => place,
+    }
+}
+
+/// Whether `place` can name a file of the project.
 fn is_place(place: &str) -> bool {
     let path = Path::new(place);
     let plain = |part: Component<'_>| matches!(part, Component::Normal(_));
@@ -72,23 +79,6 @@ fn is_place(place: &str) -> bool {
         && place.len() <= PLACE_BYTES
         && show_hidden(place) == place
         && path.components().all(plain)
-}
-
-/// What the agent is told besides the user's message.
-fn brief(part: &str, places: &[String]) -> Result<String, String> {
-    if places.len() > MOST_PLACES {
-        return Err(format!("`places` has at most {MOST_PLACES} files"));
-    }
-    if let Some(wrong) = places.iter().find(|place| !is_place(place)) {
-        let wrong = show_hidden(wrong);
-        return Err(format!("`{wrong}` is no path of a file inside the project"));
-    }
-    let mut brief = format!("Your part: {part}");
-    if !places.is_empty() {
-        brief.push_str("\nStart from: ");
-        brief.push_str(&places.join(", "));
-    }
-    Ok(brief)
 }
 
 /// The message to the agent: the user's words, then its `brief`.
@@ -120,6 +110,40 @@ pub(crate) fn tell_opened(message: &Message, relay: &Mutex<TurnRelay<'_, '_>>) {
 }
 
 impl Supervisor {
+    /// What the agent is told besides the user's message.
+    fn brief(&self, root: &Path, part: &str, places: &[String]) -> Result<String, String> {
+        if places.len() > MOST_PLACES {
+            return Err(format!("`places` has at most {MOST_PLACES} files"));
+        }
+        if !places.is_empty() {
+            self.look_for(root, places)?;
+        }
+        let mut brief = format!("Your part: {part}");
+        if !places.is_empty() {
+            brief.push_str("\nStart from: ");
+            brief.push_str(&places.join(", "));
+        }
+        Ok(brief)
+    }
+
+    /// Finds each of `places` in the files the agent starts with. Their names
+    /// are all that the agent gets of them.
+    fn look_for(&self, root: &Path, places: &[String]) -> Result<(), String> {
+        let store = WorktreeStore::open(root, self.collective.data_dir());
+        let store = store.map_err(|err| err.to_string())?;
+        let saved = self.saved_start(&store).map_err(|err| err.to_string())?;
+        let is_there =
+            |place: &str| is_place(place) && store.has_at(&saved, path_of(place)).unwrap_or(false);
+        match places.iter().find(|place| !is_there(place)) {
+            None => Ok(()),
+            Some(wrong) => Err(format!(
+                "`{}` is no file or folder of the project: a place is only its path, with a line \
+                 such as `:120` at most",
+                show_hidden(wrong)
+            )),
+        }
+    }
+
     /// Opens an agent for a part of the message that `chat`, the project's,
     /// answers now. Returns what its AI hears.
     ///
@@ -133,7 +157,7 @@ impl Supervisor {
     ) -> Result<String, String> {
         let message = self.project_chats.message(chat).ok_or(NO_MESSAGE)?;
         let part = part(&asked.task)?;
-        let brief = brief(&part, &asked.places)?;
+        let brief = self.brief(root, &part, &asked.places)?;
         let id = message.open_one(&part, || {
             let opened = self.open_for(&message, root, &part, &brief);
             opened.map_err(|(_, why)| why)
