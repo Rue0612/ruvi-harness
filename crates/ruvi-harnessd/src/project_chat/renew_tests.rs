@@ -1,7 +1,7 @@
 //! Tests for when the conversation starts again.
 
 use super::*;
-use crate::chats::WorksFor;
+use crate::chats::{WhyUnread, WorksFor};
 use crate::project_chat::{PROJECT_CHAT, TITLE};
 
 const NOW: u64 = 1_000_000;
@@ -19,6 +19,7 @@ fn chat(ago: u64, talk: Talk) -> Chat {
         reviewed_test: false,
         model: None,
         unread: false,
+        why_unread: WhyUnread::default(),
         memory: 3,
         works_for: WorksFor::default(),
         plan_task: None,

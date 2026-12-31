@@ -80,5 +80,9 @@ name = "symbol_graph"
 harness = false
 
 [[bench]]
+name = "find_uses"
+harness = false
+
+[[bench]]
 name = "chat_save_concurrent"
 harness = false

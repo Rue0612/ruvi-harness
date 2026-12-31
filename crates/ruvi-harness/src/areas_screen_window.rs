@@ -13,6 +13,7 @@ use serde_json::Value;
 use super::AreasScreen;
 use crate::areas_window::{self as window, Window};
 use crate::plugin::show;
+use crate::singleton_float;
 
 impl AreasScreen {
     /// Takes a `ui/resized`.
@@ -66,15 +67,17 @@ impl AreasScreen {
                 cols,
                 ..
             }) => {
-                self.with(|state| {
-                    state.window = Some(Window {
-                        view,
-                        cols: None,
-                        team,
-                        marked,
-                        lines,
-                    });
-                });
+                let window = Window {
+                    view,
+                    cols: None,
+                    team,
+                    marked,
+                    lines,
+                };
+                let before = self.with(|state| state.window.replace(window));
+                if let Some(before) = before.flatten() {
+                    singleton_float::close(host, ViewId(before.view)).await;
+                }
                 if let Some(cols) = cols {
                     self.lay_out(host, view, cols);
                 }

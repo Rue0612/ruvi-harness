@@ -10,7 +10,7 @@ Daemon, three zones, quotas, worktrees, driver agents, tool permission dialog, `
 
 **1.C The Collective: teams of agents on one map** ([design](./docs/collective-design.md), [decision 0013](./docs/decisions/0013-collective.md)). After the open chat work and fixes, and before what is left of 1.1 to 1.4.
 - [x] A. Joined reviews: join with your text and accepted work, prove the joined tree, test again when it moves
-- [ ] B. One team: a plan with owned pieces, contracts and tests that you approve; an agent for each ready piece; a shared map. Built and reachable, but off by default (`teams`) until a whole team is tried with a real model. Missing: on the map, pausing or stopping one agent, giving its piece to another and writing to all of them
+- [ ] B. One team: a plan with owned pieces, contracts and tests that you approve; an agent for each ready piece; a shared map. Built and reachable, but off by default (`teams`) until a whole team is tried with a real model
 - [ ] Benchmark: one agent, uncoordinated agents, a queue and one orchestrator in charge; each role
 - [ ] C. Direct talk in fixed forms; accepted work reaches running agents. Done: both. Missing: the *settle* form for two agents that disagree. In a small comparison (eight conflicts) the fixed rule was enough: the owner of the function in the plan goes first. So it needs no judge
 - [ ] D. Several teams: queue for busy files, background joins, limits, roles, an orchestrator on call for each. Benchmark with and without it. Done: goals take turns on the same code, a warning when two goals fail together, a token limit per goal, teams for areas of the code, stopping a goal. The orchestrator is the project's chat: it plans teams and proposes a fix for a stuck task. Missing: the tester role (drawn, not approved), the reviewer role and the benchmark
@@ -41,7 +41,7 @@ Daemon, three zones, quotas, worktrees, driver agents, tool permission dialog, `
 - [ ] One screen with everything that waits for you in a project or a team: you mark each answer and send the marked ones together. Approved
   1. The agent's reason comes with its call ([decision 0131](./docs/decisions/0131-the-reason-of-a-call.md)). Done
   2. The screen, with the calls that wait ([decision 0137](./docs/decisions/0137-one-window-for-everything-that-waits.md)). Done
-  3. Requests for access, with the command you write
+  3. Requests for access, with the command you write. Done
   4. Questions of a chat that you opened
 - [ ] Agents read the same code again less often, with a free measurement of where the tokens go that can be run again
 
@@ -58,9 +58,9 @@ Daemon, three zones, quotas, worktrees, driver agents, tool permission dialog, `
 - [x] Links follow a module's `use`, and a path through a type uses the type ([decision 0109](./docs/decisions/0109-links-through-use-and-types.md))
 - [ ] The review map tells an unsure link from a sure one
 - [ ] Whose method a call is, from the types written in the code
-- [ ] The code map next, in this order. First, agents can ask it who uses something and what may break. Done (`find_uses`)
-- [ ] Then your own map, opened on what changed since your last look
-- [ ] Code map in levels: programs, then their parts, then functions. The drawing comes first
+- [x] The code map, in this order. First, agents can ask it who uses something and what may break (`find_uses`)
+- [x] Then your own map: the parts of a program, by module and from above, with what changed since your last look ([decision 0115](./docs/decisions/0115-the-code-map-opens-on-what-changed.md))
+- [ ] Code map: the level of the programs. Whether it is worth it is decided after some use of the parts
 - [ ] Follow an action step by step, for you and for agents
 - [ ] The map of all projects, and the messages between programs
 - [ ] Ask for explanations from the map. The agent already explains every node when a review opens ([decision 0068](./docs/decisions/0068-the-agent-explains-its-review.md)). Missing: asking for one; the service answers, but nothing asks it
@@ -130,7 +130,7 @@ No version yet.
 - [ ] Open Ruvis tell each other their teams and goals, together with the screen that uses it: several projects on one map. Started in #435
 - [ ] Test a program together with the agent, smallest version, after the terminal tool: the agent takes it up to the point you ask, in a shared terminal; you use it; you give it back with a note
 - [ ] History mode of the team map: finished goals, search in them, ask the AI about them, and let the AI build a map from old ones. How long they are kept is decided then
-- [ ] The map of the plan, next to the architecture map. The plan lives in the harness: drawn by code from the plan, with no AI, so it costs no tokens and updates by itself. The first screens are done (`:Harness project`, [screen](./docs/screens/project.md)): the teams, a board and a timeline of the same work, with what each agent is doing. Still to do: keep a `NEW` card, go from a chat to its card, and a folder for each version. The board is approved: a columns layout of Ruvi's map (Ruvi `T8.20`, done). A task can carry an optional source and its id in an outside service. The plan is already saved for each project and can take the tasks of `TASKS.md`. The service lists the project's decisions, and a task can have the number of one ([decision 0129](./docs/decisions/0129-decisions-beside-the-plan.md)); the timeline doesn't show them yet
+- [ ] The map of the plan, next to the architecture map. The plan lives in the harness: drawn by code from the plan, with no AI, so it costs no tokens and updates by itself. The first screens are done (`:Harness project`, [screen](./docs/screens/project.md)): the teams, a board and a timeline of the same work, with what each agent is doing. A `NEW` card can be kept as a task. The board is approved: a columns layout of Ruvi's map (Ruvi `T8.20`, done). A task can carry an optional source and its id in an outside service. The plan is already saved for each project and can take the tasks of `TASKS.md`. The service lists the project's decisions, and a task can have the number of one ([decision 0129](./docs/decisions/0129-decisions-beside-the-plan.md)), which the timeline shows in a folder
 - [ ] One connection plugin for each outside service, Jira first: it brings its tasks to the board and, if you allow it, sends the state back
 - [ ] A warning for text that is not real English, as one more layer against prompt injection. No design yet
 - [ ] Read a whole note in its own window, with its full title. Started in #424

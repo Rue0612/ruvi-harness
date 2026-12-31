@@ -50,8 +50,12 @@ pub(crate) struct ProjectChats {
 /// The answer that runs in a chat.
 #[derive(Clone)]
 struct Answering {
-    /// The user's message, which knows when they don't want the answer.
-    message: Arc<Message>,
+    /// The user doesn't want it any more. That of the message, when there is
+    /// one.
+    cancelled: Arc<AtomicBool>,
+    /// The user's message. None when the answer is for one of the harness's
+    /// screens.
+    message: Option<Arc<Message>>,
     /// Its agent, once that started.
     agent: Option<Arc<AgentSlot>>,
 }
@@ -82,12 +86,14 @@ impl ProjectChats {
     }
 
     /// An answer starts. The caller has the [`Self::turn`].
-    pub(crate) fn answer(&self, key: &ChatKey, message: Arc<Message>) -> Answer<'_> {
+    pub(crate) fn answer(&self, key: &ChatKey, message: Option<Arc<Message>>) -> Answer<'_> {
+        let of_message = message.as_ref().map(|one| Arc::clone(&one.cancelled));
+        let cancelled = of_message.unwrap_or_default();
         let answering = Answering {
+            cancelled: Arc::clone(&cancelled),
             message,
             agent: None,
         };
-        let cancelled = Arc::clone(&answering.message.cancelled);
         lock(&self.answering).insert(key.clone(), answering);
         Answer {
             chats: self,
@@ -119,8 +125,7 @@ impl ProjectChats {
     /// the user doesn't want the answer any more.
     pub(crate) fn message(&self, key: &ChatKey) -> Option<Arc<Message>> {
         let answering = self.find(key)?;
-        let message = answering.message;
-        (!message.is_cancelled()).then_some(message)
+        answering.message.filter(|message| !message.is_cancelled())
     }
 
     /// Whether the chat answers now.
@@ -137,7 +142,7 @@ impl ProjectChats {
         let Some(answering) = self.find(key) else {
             return Ok(());
         };
-        answering.message.cancelled.store(true, Ordering::Release);
+        answering.cancelled.store(true, Ordering::Release);
         answering.agent.map_or(Ok(()), |agent| {
             cancel_turn(&agent.cancel).map_err(|err| err.to_string())
         })
@@ -146,7 +151,7 @@ impl ProjectChats {
     /// Ends the answer in the chat and its agent.
     pub(crate) fn stop(&self, key: &ChatKey) {
         if let Some(answering) = self.find(key) {
-            answering.message.cancelled.store(true, Ordering::Release);
+            answering.cancelled.store(true, Ordering::Release);
             if let Some(agent) = answering.agent {
                 agent.stop();
             }
@@ -168,6 +173,11 @@ impl Answer<'_> {
         if let Some(answering) = lock(&self.chats.answering).get_mut(&self.key) {
             answering.agent = Some(Arc::clone(agent));
         }
+    }
+
+    /// Whether the user doesn't want it any more.
+    pub(crate) fn is_cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::Acquire)
     }
 }
 

@@ -3,9 +3,11 @@ use std::path::PathBuf;
 use serde_json::{Value, json};
 
 use super::*;
+use crate::roadmap_keep::Keeps;
 
 fn map(tidy: bool) -> Cards {
-    let node = |map: Value| json!({ "id": "a", "actions": [], "card": { "map": map } });
+    let node =
+        |map: Value| json!({ "id": "a", "actions": [], "card": { "map": map, "place": {} } });
     Cards {
         nodes: vec![node(Value::Null), node(json!("P1"))],
         tasks: std::collections::HashMap::new(),
@@ -38,6 +40,16 @@ fn the_cards_of_the_projects_map_tidy_it_and_put_it_back() {
     keys_on(&mut after, &keys, true);
     let untidy = (UNTIDY.to_owned(), "U".to_owned());
     assert_eq!(actions(&after), [vec![tidy, untidy], vec![]]);
+}
+
+/// Neither a folder of the timeline nor a decision is on a map.
+#[test]
+fn a_folder_of_the_timeline_tidies_nothing() {
+    let mut map = map(true);
+    let folder = json!({ "id": "v1", "actions": [], "card": {} });
+    map.nodes.push(folder);
+    keys_on(&mut map, &KeysConfig::default(), true);
+    assert_eq!(actions(&map)[2], []);
 }
 
 #[test]
@@ -104,14 +116,8 @@ async fn tidy_does_not_stall_current_thread_runtime_timers() {
     let host = Host::new(tx);
     let agents_map = AgentsMap::default();
     *agents_map.lock() = Some(Open {
-        flow: 1,
-        scopes: std::collections::HashMap::new(),
-        agents: std::collections::HashMap::new(),
-        elsewhere: std::collections::HashMap::new(),
-        teams: std::collections::HashMap::new(),
-        tasks: std::collections::HashMap::new(),
-        tidy: Some(tidy_state),
         socket: socket.into(),
+        ..open_map(1, Some(tidy_state))
     });
     let most = busiest(agents_map.tidy(&host)).await;
     assert!(most < SHORT, "the event loop was busy for {most:?}");
@@ -121,21 +127,11 @@ async fn tidy_does_not_stall_current_thread_runtime_timers() {
 /// working without that.
 #[tokio::test]
 async fn the_keys_work_again_after_a_press_that_moves_nothing() {
-    use crate::agents_map::Open;
     use crate::test_daemon::Ruvi;
 
     let mut ruvi = Ruvi::new();
     let agents_map = AgentsMap::default();
-    *agents_map.lock() = Some(Open {
-        flow: 1,
-        scopes: std::collections::HashMap::new(),
-        agents: std::collections::HashMap::new(),
-        elsewhere: std::collections::HashMap::new(),
-        teams: std::collections::HashMap::new(),
-        tasks: std::collections::HashMap::new(),
-        tidy: Some(Tidy::default()),
-        socket: PathBuf::from("/nowhere/daemon.sock").into(),
-    });
+    *agents_map.lock() = Some(open_map(1, Some(Tidy::default())));
     let host = ruvi.host.clone();
     // Nothing to put back yet: this takes nothing from the next press.
     agents_map.untidy(&host).await;
@@ -157,6 +153,8 @@ fn open_map(flow: u64, tidy: Option<Tidy>) -> crate::agents_map::Open {
         teams: std::collections::HashMap::new(),
         tidy,
         tasks: std::collections::HashMap::new(),
+        keeps: Keeps::default(),
+        decisions: std::collections::HashMap::new(),
         socket: PathBuf::from("/nowhere/daemon.sock").into(),
     }
 }

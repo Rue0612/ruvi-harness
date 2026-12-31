@@ -17,7 +17,7 @@ use crate::chat::Target;
 use crate::outcome::Outcomes;
 use crate::review_accepted::Accepted;
 use crate::review_again::Tests;
-use crate::review_mutants::Mutations;
+use crate::review_checks::Checks;
 use crate::review_share::Shared;
 
 /// An agent: its project and id.
@@ -46,8 +46,8 @@ pub struct Reviews {
     agents: Arc<Mutex<HashMap<Agent, Progress>>>,
     /// One save at a time, so an older one never lands last.
     saving: Arc<Mutex<()>>,
-    /// The open walkthroughs that can test their tests.
-    pub(crate) mutations: Mutations,
+    /// The open walkthroughs, and what their keys found.
+    pub(crate) checks: Checks,
     /// The buffers with accepted code that is not saved.
     pub(crate) accepted: Accepted,
     /// Where the chats show their reviews.

@@ -12,6 +12,7 @@ use ruvi_plugin_sdk::protocol::{
     ViewKey, ViewKind, ViewRef, methods,
 };
 use ruvi_plugin_sdk::tokio::host::Host;
+use serde::Serialize;
 use serde_json::{Value, json};
 use tokio::sync::oneshot;
 
@@ -38,20 +39,37 @@ const SHORTCUTS: [(&str, &str, &str, Row); 3] = [
 const WIDTH: u8 = 72;
 const HEIGHT: u8 = 80;
 
+/// The command that the user allows, as `access/answer` takes it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Allowed {
+    pub command: String,
+    /// What the daemon saw when the user read it.
+    pub seen: String,
+    /// In the project from now on, and not only once.
+    pub always: bool,
+}
+
 /// What the user did with a request.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Answer {
-    /// Allowed this command once.
-    Once(String),
-    /// Allowed it in the project from now on.
-    Always(String),
+    Allowed(Allowed),
     Denied,
     /// Closed the window. The request still waits.
     Back,
 }
 
+/// When the daemon gets the answer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sends {
+    /// Before the window closes, which stays open when it is refused.
+    Now,
+    /// Whoever opened the window sends it.
+    Later,
+}
+
 struct Open {
     view: u64,
+    sends: Sends,
     socket: Daemon,
     access: Access,
     page: Page,
@@ -137,7 +155,7 @@ enum Then {
 pub struct AccessView(Arc<Mutex<Option<Open>>>);
 
 /// Tells the daemon the answer to `access`. Without `allow`, it is a no.
-pub async fn send(socket: &Daemon, access: &Access, allow: Option<Value>) -> Result<(), String> {
+pub async fn send(socket: &Daemon, access: &Access, allow: Option<&Allowed>) -> Result<(), String> {
     let mut params = named(access);
     params["request"] = json!(access.request);
     params["allow"] = json!(allow);
@@ -162,7 +180,7 @@ impl AccessView {
 
     /// Opens the window for `access`, in place of one for another request,
     /// and returns what the user did.
-    pub async fn ask(&self, host: &Host, socket: Daemon, access: Access) -> Answer {
+    pub async fn ask(&self, host: &Host, socket: Daemon, access: Access, sends: Sends) -> Answer {
         self.close(host, None).await;
         let (answered, answer) = oneshot::channel();
         let command = access.command.clone();
@@ -172,6 +190,7 @@ impl AccessView {
         };
         let mut open = Open {
             view: 0,
+            sends,
             socket,
             access,
             page: command.map_or(write, Page::Busy),
@@ -318,16 +337,16 @@ impl AccessView {
     }
 
     /// The daemon and the request of the window `view`.
-    fn about(&self, view: u64) -> Option<(Daemon, Access)> {
+    fn about(&self, view: u64) -> Option<(Daemon, Access, Sends)> {
         let open = self.lock();
         let open = open.as_ref().filter(|open| open.view == view)?;
-        Some((open.socket.clone(), open.access.clone()))
+        Some((open.socket.clone(), open.access.clone(), open.sends))
     }
 
     /// Asks the daemon about the command `text`, and shows the exact one it
     /// would allow.
     async fn check(&self, host: &Host, view: u64, text: String) {
-        let Some((socket, access)) = self.about(view) else {
+        let Some((socket, access, _)) = self.about(view) else {
             return;
         };
         self.draw(host, view).await;
@@ -345,7 +364,7 @@ impl AccessView {
 
     /// Asks the daemon what changed in the files of the command that stopped.
     async fn look(&self, host: &Host, view: u64) {
-        let Some((socket, access)) = self.about(view) else {
+        let Some((socket, access, _)) = self.about(view) else {
             return;
         };
         let mut params = named(&access);
@@ -355,36 +374,31 @@ impl AccessView {
         self.show(host, view, page).await;
     }
 
-    /// Tells the daemon what the user chose on `page`, and closes.
+    /// Tells the daemon what the user chose on `page`, unless that is for
+    /// later, and closes.
     async fn answer(&self, host: &Host, view: u64, page: Page, row: Row) {
-        let Some((socket, access)) = self.about(view) else {
+        let Some((socket, access, sends)) = self.about(view) else {
             return;
         };
-        let (allow, answer) = match (page, row) {
-            (Page::Allow(checked), Row::Once | Row::Always) => {
-                let always = row == Row::Always;
-                let command = checked.command;
-                let allow = json!({ "command": command, "seen": checked.seen, "always": always });
-                let answer = if always {
-                    Answer::Always(command)
-                } else {
-                    Answer::Once(command)
-                };
-                (Some(allow), answer)
-            }
-            _ => (None, Answer::Denied),
+        let allow = match (page, row) {
+            (Page::Allow(checked), Row::Once | Row::Always) => Some(Allowed {
+                command: checked.command,
+                seen: checked.seen,
+                always: row == Row::Always,
+            }),
+            _ => None,
         };
-        if let Err(problem) = send(&socket, &access, allow).await {
-            let wrote = match answer {
-                Answer::Once(command) | Answer::Always(command) => Some(command),
-                Answer::Denied | Answer::Back => None,
-            };
+        if sends == Sends::Now
+            && let Err(problem) = send(&socket, &access, allow.as_ref()).await
+        {
             if access.command.is_some() {
                 return self.show(host, view, Page::Stopped(problem)).await;
             }
             let problem = Some(problem);
+            let wrote = allow.map(|allow| allow.command);
             return self.show(host, view, Page::Write { problem, wrote }).await;
         }
+        let answer = allow.map_or(Answer::Denied, Answer::Allowed);
         let open = self.lock().take_if(|open| open.view == view);
         if let Some(open) = open {
             let view = ViewRef { view: ViewId(view) };

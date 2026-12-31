@@ -92,10 +92,13 @@ Other cards use the same block:
 | Card | Answers |
 | --- | --- |
 | `Your <AI> sign-in ended` | `Sign in again`, `Not now`. After signing in, your message goes out by itself ([0060](../decisions/0060-an-ended-sign-in-asks-in-the-chat.md)) |
+| `The AI no longer has this conversation` | `Send and go on`, `Not now`. The first tells a new conversation the chat's messages and your rules, and your message goes out by itself ([0138](../decisions/0138-a-lost-conversation-asks-to-go-on.md)) |
 | `Your <AI> plan ran out`, or `<AI> has no usage left` | Wait and go on when it renews, try or go on now, pay for extra usage, choose another AI, stop. Which ones show depends on the AI. Paying is never selected at first ([0075](../decisions/0075-a-plan-that-ran-out-asks-once.md)) |
 | `<agent> asks for access` | `Write the command`, `Deny`. The first opens a window ([access.md](access.md)) |
 | `A command you allowed has changed` | `See the change`, `Deny`. The first opens the same window |
 | `One agent is enough`, when the plan needs no team | `One agent, start now`, `Several agents` |
+
+![The AI no longer has the conversation](https://raw.githubusercontent.com/Rue0612/ruvi-media/5ffec16bebbb314da76a228f0e0ae5e36e1c13ee/ruvi-harness/lost-conversation/1-asks.png)
 
 ![The plan of the AI ran out](https://raw.githubusercontent.com/Rue0612/ruvi-media/4c6092dc2ea5ec1a51532b71aac4ce3f436de5bb/ruvi-harness/screens-chat/11-plan-ran-out.png)
 

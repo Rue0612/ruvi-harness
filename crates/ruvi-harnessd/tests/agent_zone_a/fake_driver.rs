@@ -27,13 +27,16 @@ use super::fixed_files::{TAMPER_PROMPT, tamper};
 use super::forms::{self, is_form_prompt, talk};
 use super::git::{GIT_PROMPT, look};
 use super::help::HELP_PROMPT;
+use super::lost::{self, LOST_PROMPT};
 use super::models::BARE_ENV;
 use super::models::{REFUSED, capabilities};
 use super::opened::{is_open_prompt, open_or_work};
+use super::organize;
 use super::plan::{self, PLAN_PROMPT};
 use super::project_chat::{CHANGE_PROMPT, HEARD_PROMPT, change};
 use super::rules::{TOLD_PROMPT, told};
 use super::saved_chats::{REMEMBER_PROMPT, remember};
+use super::search::{SEARCH_PROMPT_START, answer as search_answer};
 use super::shell::{SHELL_COMMAND, SHELL_PROMPT};
 use super::sign_in::ENDED_PROMPT;
 use super::stop::{DEAF_PROMPT, LONG_BUILD, LONG_COMMAND_PROMPT, go_deaf};
@@ -69,6 +72,7 @@ pub fn run_fake_driver() {
             out.flush().unwrap();
         };
         match msg["method"].as_str().unwrap_or_default() {
+            "driver/prompt" if lost::is_lost(&msg, &opened) => lost::refuse(&mut out, id.as_ref()),
             _ if must_fail(&msg) => fail(&mut out, &msg),
             "driver/initialize" if sees_login_it_must_not() => fail(&mut out, &msg),
             "driver/initialize" => reply(&mut out, &id.unwrap(), capabilities()),
@@ -81,6 +85,7 @@ pub fn run_fake_driver() {
             "driver/prompt" if msg["params"]["prompt"] == PROBE_PROMPT => {
                 (waiting, probe_turn, probing) = (id, true, true);
             }
+            "driver/prompt" if organize::never_ends(&msg) => waiting = id,
             "driver/prompt" if explanation(&msg).is_some() => {
                 emit(&mut out, &usage());
                 say(&mut out, &id.unwrap(), &explanation(&msg).unwrap());
@@ -213,7 +218,7 @@ fn answer(msg: &Value, opened: &Value) -> String {
         Some(prompt) if prompt.contains(draft::WOKEN_PROMPT_START) => draft::mend(),
         Some(CHANGE_PROMPT) => change(tool_answer),
         Some(REMEMBER_PROMPT) => remember(opened),
-        Some(TOLD_PROMPT) => told(opened),
+        Some(TOLD_PROMPT | LOST_PROMPT) => told(opened),
         Some(prompt) if prompt.ends_with(HEARD_PROMPT) => prompt.to_owned(),
         Some(prompt) if is_open_prompt(prompt) => open_or_work(prompt),
         Some(prompt) if is_form_prompt(prompt) => talk(prompt),
@@ -315,9 +320,13 @@ fn explanation(msg: &Value) -> Option<String> {
     if prompt.starts_with(WORDS_PROMPT_START) {
         return Some(words_answer(mode));
     }
-    prompt
-        .starts_with(EXPLAIN_PROMPT_START)
-        .then(|| format!("mode={mode} {EXPLAIN_ANSWER}"))
+    if prompt.starts_with(SEARCH_PROMPT_START) {
+        return Some(search_answer(prompt, mode));
+    }
+    if prompt.starts_with(EXPLAIN_PROMPT_START) {
+        return Some(format!("mode={mode} {EXPLAIN_ANSWER}"));
+    }
+    organize::answer(prompt)
 }
 
 fn usage() -> Value {

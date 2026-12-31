@@ -91,7 +91,7 @@ fn a_message_about_a_goal_opens_no_agent() {
     let req = json!({ "repoPath": fx.repo, "id": PROJECT_CHAT, "prompt": "do it" });
     let about = Some("the goal".to_owned());
     let message = Message::new(&serde_json::from_value(req).unwrap()).about(about);
-    let _answer = fx.sup.project_chats.answer(&key, Arc::new(message));
+    let _answer = fx.sup.project_chats.answer(&key, Some(Arc::new(message)));
     let asked = serde_json::from_str(r#"{ "task": "a" }"#).unwrap();
     let refused = fx.sup.open_from_chat(&key, &fx.repo, &asked);
     assert_eq!(refused.unwrap_err(), ABOUT_A_GOAL);

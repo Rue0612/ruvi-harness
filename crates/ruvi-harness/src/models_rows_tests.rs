@@ -9,12 +9,12 @@ fn a_model_shows_the_exact_one_behind_its_name() {
     let exact = exact.map(|(name, model)| (name.to_owned(), model.to_owned()));
     choices.agents[0].resolved = BTreeMap::from(exact);
 
-    let listed = texts(&roles(&choices, None));
+    let listed = texts(&roles(&choices, None, false));
     assert!(
         listed[0].ends_with("claude · claude-sonnet-5"),
         "{listed:?}"
     );
-    let listed = texts(&models(&choices, Role::Team, None, &Top::Role));
+    let listed = texts(&models(&choices, Role::Team, None, &Top::Role, false));
     assert!(listed.contains(&"  sonnet  claude-sonnet-5".to_owned()));
     // A name that says it already isn't repeated.
     assert!(listed.contains(&"  opus".to_owned()), "{listed:?}");
@@ -64,7 +64,7 @@ fn picks(screen: &Screen) -> Vec<Option<Choice>> {
 
 #[test]
 fn every_role_shows_its_choice_or_the_default() {
-    let screen = roles(&choices(), None);
+    let screen = roles(&choices(), None, false);
     let lines = texts(&screen);
     assert!(lines[0].starts_with("Default") && lines[0].ends_with("claude · sonnet"));
     assert!(lines[1].starts_with("Chats") && lines[1].ends_with("default"));
@@ -74,12 +74,28 @@ fn every_role_shows_its_choice_or_the_default() {
     assert_eq!(screen.lines.len(), screen.rows.len());
 }
 
+#[test]
+fn probing_shows_inline_loading_indicator() {
+    let mut uncached = choices();
+    uncached.agents[1].models.clear();
+
+    let roles_loading = texts(&roles(&uncached, None, true)).join("\n");
+    assert!(roles_loading.contains(PROBING_ROLES), "{roles_loading}");
+    let roles_ready = texts(&roles(&uncached, None, false)).join("\n");
+    assert!(!roles_ready.contains(PROBING_ROLES), "{roles_ready}");
+
+    let models_loading =
+        texts(&models(&uncached, Role::Default, None, &Top::Role, true)).join("\n");
+    assert!(models_loading.contains(PROBING_AGENT), "{models_loading}");
+    assert!(!models_loading.contains(NO_MODELS), "{models_loading}");
+}
+
 /// An agent that told no model is offered as it is, and the model in use is
 /// marked.
 #[test]
 fn a_chat_picks_from_the_models_of_each_agent() {
     let now = choice("claude", Some("sonnet"));
-    let screen = models(&choices(), Role::ThisChat, Some(&now), &Top::Tabs);
+    let screen = models(&choices(), Role::ThisChat, Some(&now), &Top::Tabs, false);
     assert_eq!(
         picks(&screen),
         [
@@ -100,7 +116,7 @@ fn a_chat_picks_from_the_models_of_each_agent() {
 #[test]
 fn a_role_can_use_the_default() {
     let now = choice("claude", None);
-    let screen = models(&choices(), Role::Team, Some(&now), &Top::Role);
+    let screen = models(&choices(), Role::Team, Some(&now), &Top::Role, false);
     assert_eq!(&picks(&screen)[..2], [None, Some(now)],);
     assert!(texts(&screen).contains(&"Use the default  claude · sonnet".to_owned()));
 }
@@ -120,7 +136,7 @@ fn an_agent_of_a_team_keeps_its_agent() {
             id: "claude-6",
             in_team,
         };
-        models(&choices(), Role::ThisChat, Some(&now), &top)
+        models(&choices(), Role::ThisChat, Some(&now), &top, false)
     };
     let team = of(true);
     assert_eq!(texts(&team)[0], "Model of: claude-6");
@@ -135,10 +151,10 @@ fn an_agent_of_a_team_keeps_its_agent() {
 fn an_agent_without_models_says_why() {
     let mut choices = choices();
     choices.agents[1].models.clear();
-    let screen = models(&choices, Role::Default, None, &Top::Role);
+    let screen = models(&choices, Role::Default, None, &Top::Role, false);
     assert!(texts(&screen).join("\n").contains("It lists no models."));
     choices.agents[1].problem = Some("no sandbox".to_owned());
-    let screen = models(&choices, Role::Default, None, &Top::Role);
+    let screen = models(&choices, Role::Default, None, &Top::Role, false);
     assert!(
         texts(&screen)
             .join("\n")
@@ -149,20 +165,22 @@ fn an_agent_without_models_says_why() {
 #[test]
 fn a_narrow_window_cuts_what_a_role_is_about_before_its_model() {
     let choices = choices();
-    let wide = texts(&roles(&choices, Some(100)));
-    assert_eq!(wide, texts(&roles(&choices, None)));
+    let wide = texts(&roles(&choices, Some(100), false));
+    assert_eq!(wide, texts(&roles(&choices, None, false)));
 
     // 14 for the name and 15 for `claude · sonnet` leave 21 of 50.
-    let half = texts(&roles(&choices, Some(50)));
+    let half = texts(&roles(&choices, Some(50), false));
     assert_eq!(
         half[0],
         "Default       used by all the ot…  claude · sonnet"
     );
     assert!(
-        half[..4].iter().all(|line| line.chars().count() <= 50),
+        half[..HOME_ROLES.len()]
+            .iter()
+            .all(|line| line.chars().count() <= 50),
         "{half:?}"
     );
 
-    let narrow = texts(&roles(&choices, Some(32)));
+    let narrow = texts(&roles(&choices, Some(32), false));
     assert_eq!(narrow[0], "Default       claude · sonnet");
 }
