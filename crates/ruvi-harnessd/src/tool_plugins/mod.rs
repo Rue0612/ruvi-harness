@@ -21,6 +21,7 @@ use crate::agent_shell_cargo::TurnMode;
 use crate::agent_shell_cargo_zone::ZoneCCargo;
 use crate::agent_zone_c::CommandSetup;
 use crate::config_tools::{InstalledTool, ToolRight};
+use crate::quotas::LeaseKind;
 
 /// Starts the program of a tool.
 pub trait ToolRunner: Send + Sync + Debug {
@@ -122,6 +123,7 @@ impl ToolRunner for ZoneCTools {
             fixed: &[],
             env: &[],
             timeout: DEFAULT_CONSOLE_TIMEOUT,
+            place: LeaseKind::Tool,
         };
         let program = ZoneTool {
             program: &tool.program,

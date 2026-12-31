@@ -21,7 +21,10 @@ fn the_running_turn_chooses() {
     let (open, incoming) = asks.open();
     thread::scope(|scope| {
         scope.spawn(|| {
-            incoming.answer_with(|asked| (*asked == team_question()).then_some(TeamChoice::Team));
+            incoming.answer_with(
+                |asked| (*asked == team_question()).then_some(TeamChoice::Team),
+                |_| {},
+            );
         });
         assert_eq!(asks.choose(team_question()), Some(TeamChoice::Team));
         drop(open);
@@ -38,22 +41,41 @@ fn a_late_choice_is_none() {
     let mut open = Some(open);
     thread::scope(|scope| {
         scope.spawn(|| {
-            incoming.answer_with(|_| {
-                open.take();
-                Some(TeamChoice::OneAgent)
-            });
+            incoming.answer_with(
+                |_| {
+                    open.take();
+                    Some(TeamChoice::OneAgent)
+                },
+                |_| {},
+            );
         });
         assert_eq!(asks.choose(team_question()), None);
     });
     let (open, incoming) = asks.open();
     thread::scope(|scope| {
         scope.spawn(|| {
-            incoming.answer_with(|_| {
-                asks.stop();
-                Some(TeamChoice::OneAgent)
-            });
+            incoming.answer_with(
+                |_| {
+                    asks.stop();
+                    Some(TeamChoice::OneAgent)
+                },
+                |_| {},
+            );
         });
         assert_eq!(asks.choose(team_question()), None);
         drop(open);
     });
+}
+
+/// A line is shown while a turn runs, and is no question.
+#[test]
+fn a_line_reaches_the_chat_of_the_turn() {
+    let asks = TurnAsks::default();
+    asks.tell("before the turn".to_owned());
+    let (open, incoming) = asks.open();
+    asks.tell("it waits".to_owned());
+    drop(open);
+    let mut told = Vec::new();
+    incoming.answer_with(|_| None, |line| told.push(line.to_owned()));
+    assert_eq!(told, ["it waits"]);
 }
