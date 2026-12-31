@@ -105,6 +105,7 @@ async fn tidy_does_not_stall_current_thread_runtime_timers() {
     let agents_map = AgentsMap::default();
     *agents_map.lock() = Some(Open {
         flow: 1,
+        scopes: std::collections::HashMap::new(),
         agents: std::collections::HashMap::new(),
         elsewhere: std::collections::HashMap::new(),
         teams: std::collections::HashMap::new(),
@@ -127,6 +128,7 @@ async fn the_keys_work_again_after_a_press_that_moves_nothing() {
     let agents_map = AgentsMap::default();
     *agents_map.lock() = Some(Open {
         flow: 1,
+        scopes: std::collections::HashMap::new(),
         agents: std::collections::HashMap::new(),
         elsewhere: std::collections::HashMap::new(),
         teams: std::collections::HashMap::new(),
@@ -149,6 +151,7 @@ async fn the_keys_work_again_after_a_press_that_moves_nothing() {
 fn open_map(flow: u64, tidy: Option<Tidy>) -> crate::agents_map::Open {
     crate::agents_map::Open {
         flow,
+        scopes: std::collections::HashMap::new(),
         agents: std::collections::HashMap::new(),
         elsewhere: std::collections::HashMap::new(),
         teams: std::collections::HashMap::new(),

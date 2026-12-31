@@ -144,6 +144,7 @@ impl AreasScreen {
             view: ViewId(view),
             action,
             line,
+            ..
         }) = UiKeyParams::deserialize(params)
         else {
             return false;

@@ -49,6 +49,31 @@ pub fn listed(ask: &Ask) -> String {
     format!("Allow {tool}? {summary}")
 }
 
+/// The title of `ask` where it is shown whole: what it is about, in one line.
+pub fn heading(ask: &Ask) -> String {
+    if is_new_name(ask) {
+        return format!("{}?", ask.summary.lines().next().unwrap_or_default());
+    }
+    format!("Allow {}?", ask.tool)
+}
+
+/// All that `ask` has besides its [`heading`], line by line: a label, and the
+/// text.
+pub fn body(ask: &Ask) -> Vec<(&'static str, String)> {
+    let is_name = is_new_name(ask);
+    let summary = ask.summary.lines().skip(usize::from(is_name));
+    let mut lines: Vec<_> = summary.map(|line| ("", line.to_owned())).collect();
+    let (label, last) = if is_name {
+        ("Asked: ", signature(ask))
+    } else {
+        ("Input: ", ask.input.clone())
+    };
+    let mut last = last.lines();
+    lines.extend(last.next().map(|line| (label, line.to_owned())));
+    lines.extend(last.map(|line| ("", line.to_owned())));
+    lines
+}
+
 /// `use a tool`, `use 2 tools`: what the calls of `asks` would do.
 pub fn asked(asks: &[Ask]) -> String {
     if !asks.is_empty() && asks.iter().all(Ask::is_access) {
