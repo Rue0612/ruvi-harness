@@ -75,6 +75,7 @@ impl Supervisor {
             "chat/place" => self.handle_chat_place(params),
             "chat/delete" => self.handle_chat_delete(params),
             "chat/continue" => self.handle_chat_continue(params),
+            "chat/start_over" => self.handle_chat_start_over(params),
             _ => Err((METHOD_NOT_FOUND, format!("unknown method `{method}`"))),
         }
     }

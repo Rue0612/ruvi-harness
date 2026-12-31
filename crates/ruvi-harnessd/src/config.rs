@@ -22,6 +22,8 @@ use crate::quotas::{
 };
 use crate::worktrees::{DEFAULT_MAX_FINISHED_WORKTREES, Identity};
 
+/// Default days the code map remembers the commit seen last.
+pub const DEFAULT_CODE_MAP_DAYS: u32 = 30;
 /// Default author and committer name of checkpoint commits.
 pub const DEFAULT_CHECKPOINT_NAME: &str = "Ruvi harness";
 /// Default author and committer email of checkpoint commits.
@@ -31,6 +33,8 @@ pub const DEFAULT_CHECKPOINT_MESSAGE: &str = "Checkpoint";
 
 /// Default most functions one mutation run breaks.
 pub const DEFAULT_MAX_MUTATED_FUNCTIONS: usize = 10;
+/// Default [`HarnessConfig::max_search_tokens`].
+pub const DEFAULT_MAX_SEARCH_TOKENS: usize = 20_000;
 
 /// Default most sensitive values of a worktree's `.env` an agent starts with.
 pub const DEFAULT_MAX_ENV_SECRETS: usize = 1000;
@@ -158,6 +162,9 @@ pub struct HarnessConfig {
     pub max_finished_worktrees: usize,
     /// Most changed functions one mutation run breaks. Each costs a build.
     pub max_mutated_functions: usize,
+    /// About how many tokens of a change one search for problems reads
+    /// (harness decision `0135`).
+    pub max_search_tokens: usize,
     /// Most sensitive values a worktree's `.env` may have. Above it the agent
     /// is not started, as the secret check's memory grows with each one.
     pub max_env_secrets: usize,
@@ -171,6 +178,9 @@ pub struct HarnessConfig {
     /// ends (harness decision `0024`). An idle team is kept as long, and with
     /// `0` none is written to disk (`0033`).
     pub saved_chats_days: u32,
+    /// Days the code map remembers which commit the user saw last. `0`
+    /// saves no commit (harness decision `0115`).
+    pub code_map_days: u32,
     /// Has the agent explain its work on the map of each review, for tokens
     /// (`docs/walkthrough-design.md` §5).
     pub explain_reviews: bool,
@@ -215,10 +225,12 @@ impl Default for HarnessConfig {
             max_session_cost_micros: DEFAULT_MAX_SESSION_COST_MICROS,
             max_finished_worktrees: DEFAULT_MAX_FINISHED_WORKTREES,
             max_mutated_functions: DEFAULT_MAX_MUTATED_FUNCTIONS,
+            max_search_tokens: DEFAULT_MAX_SEARCH_TOKENS,
             max_env_secrets: DEFAULT_MAX_ENV_SECRETS,
             access_waiting: DEFAULT_ACCESS_WAITING,
             access_each_task: DEFAULT_ACCESS_EACH_TASK,
             saved_chats_days: DEFAULT_SAVED_CHATS_DAYS,
+            code_map_days: DEFAULT_CODE_MAP_DAYS,
             explain_reviews: true,
             memory: MemoryConfig::default(),
             teams: false,

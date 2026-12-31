@@ -71,7 +71,7 @@ fn a_plan_belongs_to_a_message() {
     let other = fx.sup.planning_message((&fx.repo, "one-1"), None);
     assert!(other.unwrap().is_none(), "any other agent plans as before");
     let message = Arc::new(message(&fx));
-    let _answer = fx.sup.project_chats.answer(&key(&fx), message);
+    let _answer = fx.sup.project_chats.answer(&key(&fx), Some(message));
     assert!(fx.sup.planning_message(own(&fx), None).unwrap().is_some());
 }
 
@@ -80,7 +80,7 @@ fn a_woken_chat_starts_nothing_new() {
     let fx = fixture();
     let goal = planned(&fx);
     let message = Arc::new(Message::waking("p", "why".to_owned()));
-    let _answer = fx.sup.project_chats.answer(&key(&fx), message);
+    let _answer = fx.sup.project_chats.answer(&key(&fx), Some(message));
     for draft in [None, Some("goal-7")] {
         let refused = fx.sup.planning_message(own(&fx), draft);
         assert_eq!(refused.unwrap_err(), ONLY_FIXES);

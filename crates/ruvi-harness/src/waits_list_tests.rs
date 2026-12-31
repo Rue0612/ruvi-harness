@@ -73,6 +73,14 @@ fn all_in(team: Option<&str>) -> Everything {
     everything(&from, &scope)
 }
 
+/// Why it is asked, or the command that changed.
+fn said(one: &Request) -> &str {
+    match &one.what {
+        What::Call { ask, .. } => &ask.reason,
+        What::Access(access) => access.command.as_deref().unwrap_or(&access.why),
+    }
+}
+
 fn lines(all: &Everything) -> Vec<(&str, &str, &str)> {
     let all = all.opens.iter();
     all.map(|one| (one.label, &*one.text, &*one.place))
@@ -85,7 +93,12 @@ fn a_project_has_all_its_requests_and_all_that_opens() {
     let requests: Vec<_> = all
         .requests
         .iter()
-        .map(|one| (&*one.agent, &*one.place, one.answer.0, one.answer.1.clone()))
+        .filter_map(|one| {
+            let What::Call { answer, .. } = &one.what else {
+                return None;
+            };
+            Some((&*one.agent, &*one.place, answer.0, answer.1.clone()))
+        })
         .collect();
     assert_eq!(
         requests,
@@ -110,13 +123,13 @@ fn a_project_has_all_its_requests_and_all_that_opens() {
             ),
         ]
     );
-    assert_eq!(all.requests[0].ask.reason, "To see.");
-    assert_eq!(all.requests[2].ask.reason, "");
+    let reasons: Vec<_> = all.requests.iter().map(said).collect();
+    assert_eq!(reasons, ["Count", "./gen.sh", "To see.", "To see.", ""]);
+    let places: Vec<_> = all.requests.iter().map(|one| &*one.place).collect();
+    assert_eq!(places[..2], ["Core · c-4 · steps", "c-1"]);
     assert_eq!(
         lines(&all),
         [
-            ("Access", "Count", "Core · c-4 · steps"),
-            ("Command", "./gen.sh", "c-1"),
             ("Review", "undo: its work to review", "Core · c-5"),
             ("Plan", "Marks: 1 task to approve", "Core"),
             ("Review", "Fix it", "c-9"),
@@ -133,9 +146,9 @@ fn a_team_has_only_what_is_its_own() {
     assert_eq!(lines(&all), []);
     let all = all_in(Some("core"));
     let agents: Vec<_> = all.requests.iter().map(|one| &*one.agent).collect();
-    assert_eq!(agents, ["c-4"]);
+    assert_eq!(agents, ["c-4", "c-4"], "who asks for a command is first");
     let labels: Vec<_> = lines(&all).into_iter().map(|line| line.0).collect();
-    assert_eq!(labels, ["Access", "Review", "Plan"]);
+    assert_eq!(labels, ["Review", "Plan"]);
 }
 
 /// The same call of two agents, and a call that changed, are other requests.
@@ -144,23 +157,27 @@ fn each_has_an_id_of_its_own() {
     let all = all_in(None);
     let ids = all.requests.iter().map(|one| &one.id);
     let ids: HashSet<_> = ids.chain(all.opens.iter().map(|one| &one.id)).collect();
-    assert_eq!((ids.len(), all.requests.len(), all.len()), (9, 3, 9));
-    assert!(all.requests.iter().all(|one| one.id.contains("h1")));
+    assert_eq!((ids.len(), all.requests.len(), all.len()), (9, 5, 9));
+    let names = |one: &Request| match &one.what {
+        What::Call { ask, .. } => one.id.contains(&ask.hash),
+        What::Access(access) => one.id.contains(&access.request),
+    };
+    assert!(all.requests.iter().all(names));
 }
 
 #[test]
 fn what_the_agent_wrote_cannot_hide_or_break_a_line() {
-    let mut teams = teams();
-    teams.access[0].why = "a\n\u{202e}b".to_owned();
+    let chats = [((ROOT.into(), "c-2".to_owned()), "a\n\u{202e}b".to_owned())];
     let from = Sources {
-        teams: &teams,
+        teams: &teams(),
         opened: &[],
         reviews: &[],
-        chats: &[],
+        chats: &chats,
     };
     let scope = Scope {
         root: ROOT.into(),
         team: None,
     };
-    assert_eq!(everything(&from, &scope).opens[0].text, r"a \u202eb");
+    let all = everything(&from, &scope);
+    assert_eq!(all.opens.last().unwrap().text, r"a \u202eb");
 }

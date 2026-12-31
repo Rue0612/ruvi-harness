@@ -45,3 +45,28 @@ async fn a_page_on_the_screen_is_read_until_it_changes() {
     view.closed(&json!({ "view": 7 }));
     assert!(!view.key(&host, &chats, &key(7, NEXT)));
 }
+
+#[tokio::test]
+async fn a_second_plan_closes_the_window_of_the_first() {
+    let (mut ruvi, chats) = (Ruvi::new(), Chats::default());
+    let view = PlanView::default();
+    let host = ruvi.host.clone();
+    let show = |task| {
+        let pages = serde_json::from_value(plan()).unwrap();
+        let about = ("Inline hints".to_owned(), Some(task));
+        view.show(&host, &chats, pages, about, KeysConfig::default())
+    };
+    let first = json!({ "view": 7 });
+    tokio::join!(show("ask"), ruvi.take(methods::UI_OPEN, &first));
+    let closed = tokio::select! {
+        () = show("keep") => panic!("the first window stays open"),
+        closed = async {
+            ruvi.take(methods::UI_OPEN, &json!({ "view": 8 })).await;
+            ruvi.take(methods::UI_CLOSE, &Value::Null).await
+        } => closed,
+    };
+    assert_eq!(closed, first);
+    let key = |view: u64| json!({ "view": view, "action": NEXT });
+    assert!(!view.key(&host, &chats, &key(7)));
+    assert!(view.key(&host, &chats, &key(8)));
+}

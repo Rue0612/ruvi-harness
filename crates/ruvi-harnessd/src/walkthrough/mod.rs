@@ -6,21 +6,23 @@
 //! first and writes its id into every `review` target before opening the
 //! flow.
 
-mod access;
+pub(crate) mod access;
 mod change_line;
-mod cohort;
+pub(crate) mod cohort;
 mod deleted;
 mod hidden;
 mod layout;
+mod map_keys;
 mod moves;
 mod node_id;
 mod runs;
-mod test_reach;
+pub(crate) mod test_reach;
 
 use self::access::new_access;
 pub(crate) use self::change_line::card;
 use self::change_line::{counted, verb};
 pub use self::cohort::{Cohort, UI_PATH_SEGMENTS, file_cohort, is_risk_path, symbol_cohort};
+pub use self::map_keys::{FIND_ACTION_ID, FIND_HINT, MUTATE_ACTION_ID, MUTATE_HINT};
 use self::moves::Moves;
 pub(crate) use self::node_id::names_file;
 pub use self::node_id::{MAX_NODE_ID_CHARS, file_node_id, symbol_node_id};
@@ -95,14 +97,6 @@ pub struct ChangedFile {
     /// text of a new file was, or where that of a removed one is now.
     pub same_text: Option<String>,
 }
-
-/// Id of the map's action that runs mutation testing, as `ui/flow/action`
-/// names it.
-pub const MUTATE_ACTION_ID: &str = "mutate";
-/// What the bar under the map says that it does.
-pub const MUTATE_HINT: &str = "test the tests";
-/// Its key.
-const MUTATE_KEY: &str = "t";
 
 /// What a walkthrough is built from.
 pub struct WalkthroughInput<'a> {

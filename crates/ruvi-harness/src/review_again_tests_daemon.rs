@@ -8,7 +8,7 @@ use ruvi_harnessd::socket::{DEFAULT_SOCKET_NAME, DaemonSocket};
 use serde_json::{Value, json};
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
-use super::{CLASHES, JOINED, MOVED, UNJOINABLE};
+use super::{CLASHES, CONFLICT, JOINED, MOVED, UNJOINABLE};
 
 /// A `review/proofs` the daemon got, and how to answer it.
 pub(super) struct Asked {
@@ -45,6 +45,16 @@ pub(super) fn daemon(dir: &Path) -> UnboundedReceiver<Call> {
                 if request["method"] == "review/join" {
                     if request["params"]["files"][0]["current"] == UNJOINABLE {
                         // Dies before it answers.
+                        return;
+                    }
+                    if request["params"]["files"][0]["current"] == CONFLICT {
+                        let clash = json!({
+                            "path": "a.rs", "outcome": "held", "detail": "conflict in a.rs",
+                        });
+                        let result = json!({ "results": [clash] });
+                        let id = &request["id"];
+                        let reply = json!({ "jsonrpc": "2.0", "id": id, "result": result });
+                        let _ = writeln!(writer, "{reply}");
                         return;
                     }
                     if request["params"]["files"][0]["current"] == CLASHES {

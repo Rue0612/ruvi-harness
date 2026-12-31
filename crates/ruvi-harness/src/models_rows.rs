@@ -17,6 +17,10 @@ const SEPARATOR: &str = " · ";
 const BY_ITSELF: &str = "the one it uses by itself";
 /// Under an agent that has none to choose from.
 const NO_MODELS: &str = "It lists no models.";
+/// Shown while background probes check agents for available models.
+const PROBING_ROLES: &str = "Checking agents for available models...";
+/// Shown under an uncached agent while its models are being probed.
+const PROBING_AGENT: &str = "Checking available models...";
 /// The line that drops a role's own choice.
 const USE_DEFAULT: &str = "Use the default";
 /// Columns of the parts of a role's line.
@@ -238,7 +242,7 @@ fn about_columns(cols: Option<u16>, value: usize) -> Option<usize> {
 /// Every role, and what is chosen for it, in a window of `cols` columns,
 /// when Ruvi says how many it has.
 #[must_use]
-pub fn roles(choices: &Choices, cols: Option<u16>) -> Screen {
+pub fn roles(choices: &Choices, cols: Option<u16>, probing: bool) -> Screen {
     let mut screen = Screen::default();
     let values = HOME_ROLES.map(|role| match choices.own(role) {
         Some(choice) => span(choices.shown(choice), Style::Ok),
@@ -257,6 +261,9 @@ pub fn roles(choices: &Choices, cols: Option<u16>) -> Screen {
         screen.add(line, Row::Role(role));
     }
     screen.text("", Style::Normal);
+    if probing {
+        screen.text(PROBING_ROLES, Style::Muted);
+    }
     screen.text("Agents that already work keep their model.", Style::Muted);
     screen
 }
@@ -264,7 +271,13 @@ pub fn roles(choices: &Choices, cols: Option<u16>) -> Screen {
 /// The models to pick from for `role`, under `top`. `now` marks the one it
 /// has.
 #[must_use]
-pub fn models(choices: &Choices, role: Role, now: Option<&Choice>, top: &Top<'_>) -> Screen {
+pub fn models(
+    choices: &Choices,
+    role: Role,
+    now: Option<&Choice>,
+    top: &Top<'_>,
+    probing: bool,
+) -> Screen {
     let mut screen = Screen::default();
     match *top {
         Top::Role => screen.text(&format!("Model of: {}", role.name()), Style::Accent),
@@ -330,10 +343,14 @@ pub fn models(choices: &Choices, role: Role, now: Option<&Choice>, top: &Top<'_>
             screen.add(line, Row::Pick(Some(choice)));
         }
         if agent.models.is_empty() {
-            let why = agent.problem.as_deref().map_or_else(
-                || NO_MODELS.to_owned(),
-                |problem| format!("Its models can't be listed: {}", clean(problem)),
-            );
+            let why = if probing && agent.problem.is_none() {
+                PROBING_AGENT.to_owned()
+            } else {
+                agent.problem.as_deref().map_or_else(
+                    || NO_MODELS.to_owned(),
+                    |problem| format!("Its models can't be listed: {}", clean(problem)),
+                )
+            };
             screen.text(&format!("    {why}"), Style::Muted);
         }
     }

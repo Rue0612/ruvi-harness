@@ -18,6 +18,7 @@ use crate::chat_output::{ChatOut, tool};
 use crate::other_ruvis_said;
 use crate::outcome::Agent;
 use crate::roadmap_cards::Plan;
+use crate::roadmap_keep::Keeps;
 use crate::team_list::{OnTeam, Teams};
 use crate::team_map::{self, Born, Scene};
 use crate::team_map_cards;
@@ -103,6 +104,11 @@ pub struct OnMap {
 }
 
 impl OnMap {
+    /// Whether it runs a turn, also one that waits for the user.
+    pub fn is_in_turn(&self) -> bool {
+        self.state != State::Idle
+    }
+
     /// An agent that another Ruvi has in its `project`.
     pub fn elsewhere(project: &Path, agent: other_ruvis_said::Agent) -> Self {
         Self {
@@ -147,6 +153,11 @@ impl OnMap {
             ChatOut::Tool { text, .. } => text,
             ChatOut::Block(..) | ChatOut::Stream(_) | ChatOut::Opened { .. } => String::new(),
         })
+    }
+
+    /// The first message to it.
+    pub fn does(&self) -> Option<&str> {
+        self.task.as_deref()
     }
 
     /// Whether no turn of it runs.
@@ -198,6 +209,12 @@ pub struct Cards {
     pub teams: HashMap<String, OnTeam>,
     /// All the text of each task of the plan, by its card.
     pub tasks: HashMap<String, String>,
+    /// What the cards with work can be in the plan.
+    pub keeps: Keeps,
+    /// The cards that are folders of the timeline, in order.
+    pub folders: Vec<String>,
+    /// The file of the decision of each card that is one.
+    pub decisions: HashMap<String, PathBuf>,
     /// Places picked for new cards, for the daemon to keep.
     pub born: Vec<Born>,
     /// What waits is shown for these cards.

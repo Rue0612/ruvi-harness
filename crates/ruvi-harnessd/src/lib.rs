@@ -77,14 +77,18 @@ mod agents_launch;
 #[cfg(unix)]
 pub mod allowed;
 pub mod backend;
+mod bare_agent;
 mod bare_zone;
 pub mod cartography;
 #[cfg(unix)]
 pub mod chats;
-#[cfg(unix)]
 pub mod client;
 #[cfg(target_os = "linux")]
 pub mod clients;
+#[cfg(unix)]
+pub mod code_organize;
+mod code_places;
+mod code_titles;
 mod computer;
 pub mod config;
 pub mod config_agents;
@@ -127,6 +131,7 @@ pub mod mutation;
 pub mod notices;
 #[cfg(unix)]
 mod optional_mode;
+mod organizing;
 pub mod peer;
 #[cfg(unix)]
 pub mod places;
@@ -140,6 +145,7 @@ pub mod proofs;
 pub mod quotas;
 pub mod registry;
 pub mod review;
+pub mod search;
 #[cfg(unix)]
 pub mod service_dirs;
 #[cfg(target_os = "linux")]
@@ -167,6 +173,9 @@ mod supervisor_capsule;
 #[cfg(unix)]
 mod supervisor_chats;
 mod supervisor_chats_waiting;
+#[cfg(unix)]
+mod supervisor_code_map;
+mod supervisor_code_organize;
 #[cfg(unix)]
 mod supervisor_drafts;
 #[cfg(unix)]
@@ -198,17 +207,20 @@ mod supervisor_project_chat;
 mod supervisor_proof_runs;
 mod supervisor_proofs;
 mod supervisor_proofs_cleanup;
+mod supervisor_prove;
 #[cfg(unix)]
 mod supervisor_repo_cache;
 mod supervisor_review;
 mod supervisor_review_start;
 #[cfg(unix)]
 mod supervisor_roadmap;
+mod supervisor_search;
 mod supervisor_shared;
 #[cfg(unix)]
 pub mod supervisor_sign_in;
 #[cfg(unix)]
 mod supervisor_start;
+mod supervisor_start_over;
 pub mod supervisor_surgical_map;
 #[cfg(unix)]
 mod supervisor_team;
@@ -223,6 +235,8 @@ mod supervisor_team_decide;
 #[cfg(unix)]
 mod supervisor_team_review;
 mod supervisor_team_run;
+#[cfg(unix)]
+mod supervisor_team_steer;
 #[cfg(unix)]
 mod supervisor_team_suggest;
 #[cfg(unix)]

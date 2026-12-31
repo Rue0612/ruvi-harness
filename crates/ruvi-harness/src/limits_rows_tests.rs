@@ -54,9 +54,9 @@ fn offers_all_lower_steps_above_used_and_next_steps_above_cap() {
 
 #[test]
 fn root_list_rows_fit_inside_80_column_terminal() {
-    // On an 80-column terminal, Ruvi draws an 88%-wide float (70 cols) with
-    // 2 border cols, 2 padding cols, and 2 list selection-marker cols => 64 text cols.
-    const TEXT_WIDTH_80_COL: usize = 64;
+    // 70% of 80 columns, less the border, the padding and the marker of the
+    // selected line, two columns each.
+    const TEXT_WIDTH_80_COL: usize = 50;
 
     let of = Limits {
         agent: Some(Running {

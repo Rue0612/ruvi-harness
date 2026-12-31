@@ -9,7 +9,7 @@ use crate::daemon::DaemonClient;
 use ruvi_harnessd::config::KeysConfig;
 use ruvi_plugin_sdk::protocol::Level;
 use ruvi_plugin_sdk::tokio::host::Host;
-use serde_json::json;
+use serde_json::{Value, json};
 use tokio::sync::oneshot;
 
 use super::AgentsMap;
@@ -31,7 +31,11 @@ pub fn keys_on(map: &mut Cards, keys: &KeysConfig, can_undo: bool) {
     }
     let tidy = action(TIDY, "tidy up", &keys.tidy_map);
     let untidy = can_undo.then(|| action(UNTIDY, "put back", &keys.untidy_map));
-    let of_project = map.nodes.iter_mut().filter(|n| n["card"]["map"].is_null());
+    let on_map = |node: &Value| {
+        let card = &node["card"];
+        card["map"].is_null() && !card["place"].is_null()
+    };
+    let of_project = map.nodes.iter_mut().filter(|node| on_map(node));
     for node in of_project {
         if let Some(actions) = node["actions"].as_array_mut() {
             actions.push(tidy.clone());

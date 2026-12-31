@@ -16,6 +16,7 @@ use crate::agents_map_cards::{
 };
 use crate::outcome::Agent;
 use crate::roadmap_cards::{Plan, Status};
+use crate::roadmap_keep::Keeps;
 use crate::team_list::{Area, Goal, GoalState, OnTeam, Task, Teams, uses};
 use crate::team_map_cards::{
     ACCENT, ALL_TEAMS, Card, MAX_LINES, action, copy_tasks, goal_card, project_card,
@@ -72,6 +73,7 @@ pub fn cards(scene: &Scene<'_>, places: &mut Places) -> Cards {
         waiting: BTreeSet::new(),
         worked: BTreeSet::new(),
         works: Vec::new(),
+        versions: Versions::default(),
         boarded: BTreeSet::new(),
         map: Cards {
             nodes: Vec::new(),
@@ -82,12 +84,16 @@ pub fn cards(scene: &Scene<'_>, places: &mut Places) -> Cards {
             elsewhere: HashMap::new(),
             teams: HashMap::new(),
             tasks: HashMap::new(),
+            keeps: Keeps::default(),
+            folders: Vec::new(),
+            decisions: HashMap::new(),
             born: Vec::new(),
             tidy: None,
             scopes: HashMap::new(),
         },
     };
     drawing.find_workers(own);
+    drawing.find_versions(own);
     let others: Vec<_> = roots.into_iter().collect();
     drawing.project(own, None, &others);
     for root in others {
@@ -108,6 +114,8 @@ struct Drawing<'a, 'p> {
     worked: BTreeSet<usize>,
     /// The cards of the board and the timeline.
     works: Vec<Work>,
+    /// The folders of the timeline.
+    versions: Versions<'a>,
     /// The goals that have a card there, by id.
     boarded: BTreeSet<String>,
     map: Cards,
@@ -187,7 +195,7 @@ impl<'a> Drawing<'a, '_> {
         mut card: Card,
         new: Option<&Value>,
     ) {
-        let Some(at) = at.filter(|_| self.map.nodes.len() < MAX_CARDS) else {
+        let Some(at) = at.filter(|_| self.map.nodes.len() < self.room()) else {
             self.left_out += 1;
             return;
         };
@@ -352,7 +360,7 @@ impl<'a> Drawing<'a, '_> {
 
     /// An agent of no team, with the card it always had.
     fn lone(&mut self, id: &str, agent: &OnMap, map: Option<&str>, at: Option<Slot>) {
-        let Some((column, row)) = at.filter(|_| self.map.nodes.len() < MAX_CARDS) else {
+        let Some((column, row)) = at.filter(|_| self.map.nodes.len() < self.room()) else {
             self.left_out += 1;
             return;
         };
@@ -436,6 +444,11 @@ mod end;
 #[path = "team_map_places.rs"]
 mod places;
 
+#[path = "team_map_folders.rs"]
+mod folders;
+use folders::Versions;
+#[path = "team_map_keep.rs"]
+mod keep;
 #[path = "team_map_plan.rs"]
 mod plan;
 use plan::{Work, plan_id, plan_map};
@@ -449,3 +462,6 @@ mod tests;
 #[cfg(test)]
 #[path = "team_map_rules_tests.rs"]
 mod rules;
+#[cfg(test)]
+#[path = "team_map_steer_tests.rs"]
+mod steer_tests;

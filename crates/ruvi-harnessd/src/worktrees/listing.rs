@@ -1,13 +1,67 @@
 //! The agents of a repository, as Git has them.
 
+use std::collections::{HashMap, HashSet};
 use std::fs;
 
+use super::own::START_REFS;
 use super::porcelain::{agent_worktrees, parse_porcelain};
 use super::records::{MAKING, canonical};
 use super::{AgentWorktree, BRANCH_PREFIX, DOT_GIT, WorktreeError, WorktreeStore};
 use crate::git::Git;
 
+/// Prefix of full ref names for agent branches.
+const AGENT_BRANCH_REFS: &str = "refs/heads/ruvi/agent/";
+
+/// Shared repository metadata collected once for batch review-waiting checks.
+pub(crate) struct WorktreeSnapshot {
+    /// Agent worktrees indexed by agent id (same entries as [`WorktreeStore::list`]).
+    pub(crate) worktrees: HashMap<String, AgentWorktree>,
+    /// Main worktree `HEAD` commit, if resolvable.
+    pub(super) head: Option<String>,
+    /// Commit ids of `refs/heads/ruvi/agent/<id>`, indexed by `<id>`.
+    pub(super) tips: HashMap<String, String>,
+    /// Commit ids of `refs/ruvi/start/<id>`, indexed by `<id>`.
+    pub(super) starts: HashMap<String, String>,
+}
+
+/// Refs resolved in a single `git for-each-ref` pass.
+struct AgentRefs {
+    branch_ids: Vec<String>,
+    tips: HashMap<String, String>,
+    starts: HashMap<String, String>,
+}
+
 impl WorktreeStore {
+    /// Collects the repository's agent worktrees, main `HEAD`, branch tips, and
+    /// start commits in a constant three git queries (`worktree list`,
+    /// `for-each-ref`, and `rev-parse HEAD`).
+    pub(crate) fn waiting_snapshot(&self) -> Result<WorktreeSnapshot, WorktreeError> {
+        let (list, elsewhere) = self.worktrees()?;
+        let refs = self.agent_and_start_refs()?;
+        let elsewhere_ids: HashSet<String> = elsewhere.into_iter().map(|w| w.id).collect();
+        let mut worktrees: HashMap<String, AgentWorktree> =
+            list.into_iter().map(|w| (w.id.clone(), w)).collect();
+        for id in refs.branch_ids {
+            if !worktrees.contains_key(&id) && !elsewhere_ids.contains(&id) {
+                let worktree = AgentWorktree {
+                    path: self.base.join(&id),
+                    branch: format!("{BRANCH_PREFIX}{id}"),
+                    id: id.clone(),
+                    missing: true,
+                    locked_reason: None,
+                };
+                worktrees.insert(id, worktree);
+            }
+        }
+        let head = self.head().ok();
+        Ok(WorktreeSnapshot {
+            worktrees,
+            head,
+            tips: refs.tips,
+            starts: refs.starts,
+        })
+    }
+
     /// Every agent of the repository: its worktrees, then agent branches whose
     /// worktree directory is gone (`missing`), so leftover work stays visible
     /// until it is removed. One that is half made counts as gone. Those kept
@@ -66,6 +120,49 @@ impl WorktreeStore {
     /// Ids of every `ruvi/agent/*` branch.
     pub(super) fn agent_branches(&self) -> Result<Vec<String>, WorktreeError> {
         agent_branches_in(&self.repo())
+    }
+
+    /// Resolves every `refs/heads/ruvi/agent/<id>` branch tip and
+    /// `refs/ruvi/start/<id>` fork commit in one `git for-each-ref` call.
+    fn agent_and_start_refs(&self) -> Result<AgentRefs, WorktreeError> {
+        let refs = self.repo().run(&[
+            "for-each-ref",
+            "--format=%(refname) %(objecttype) %(objectname) %(*objecttype) %(*objectname)",
+            AGENT_BRANCH_REFS,
+            START_REFS,
+        ])?;
+        let mut branch_ids = Vec::new();
+        let mut tips = HashMap::new();
+        let mut starts = HashMap::new();
+        for line in refs.lines() {
+            let mut fields = line.split_ascii_whitespace();
+            let Some(refname) = fields.next() else {
+                continue;
+            };
+            let object_type = fields.next();
+            let object_name = fields.next();
+            let deref_type = fields.next();
+            let deref_name = fields.next();
+            let commit = match (object_type, object_name, deref_type, deref_name) {
+                (Some("commit"), Some(oid), _, _) | (_, _, Some("commit"), Some(oid)) => Some(oid),
+                _ => None,
+            };
+            if let Some(id) = refname.strip_prefix(AGENT_BRANCH_REFS) {
+                branch_ids.push(id.to_owned());
+                if let Some(oid) = commit {
+                    tips.insert(id.to_owned(), oid.to_owned());
+                }
+            } else if let Some(id) = refname.strip_prefix(START_REFS)
+                && let Some(oid) = commit
+            {
+                starts.insert(id.to_owned(), oid.to_owned());
+            }
+        }
+        Ok(AgentRefs {
+            branch_ids,
+            tips,
+            starts,
+        })
     }
 }
 
