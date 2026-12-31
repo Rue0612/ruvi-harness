@@ -13,7 +13,7 @@
 
 pub(crate) use expiry::is_kept;
 pub(crate) use handover::line as handover_line;
-pub use record::{Chat, Talk, WorksFor};
+pub use record::{Chat, Talk, WhyUnread, WorksFor};
 
 use std::collections::{BTreeSet, HashMap};
 #[cfg(test)]

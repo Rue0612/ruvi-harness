@@ -479,6 +479,8 @@ pub(crate) mod project;
 mod reviews;
 #[path = "chat_sign_in.rs"]
 mod sign_in;
+#[path = "chat_start_over.rs"]
+mod start_over;
 #[path = "chat_team.rs"]
 mod team;
 #[path = "chat_unfinished.rs"]

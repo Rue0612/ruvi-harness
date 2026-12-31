@@ -79,6 +79,10 @@ pub const RESTARTING: i64 = -32009;
 /// work in a moment.
 pub const NOT_NOW: i64 = -32010;
 
+/// The agent's provider no longer has the conversation. Nothing of the message
+/// reached it: `chat/start_over`, then send it again.
+pub const CONVERSATION_LOST: i64 = -32011;
+
 pub(crate) type RpcError = (i64, String);
 pub(crate) type RpcResult = Result<Value, RpcError>;
 

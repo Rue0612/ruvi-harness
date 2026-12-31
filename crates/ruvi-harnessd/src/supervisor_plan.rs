@@ -128,7 +128,7 @@ impl Supervisor {
         self.agents.changes().tell();
         Err(Box::new(TurnOutcome {
             report: TurnReport {
-                session_id: slot.info.session_id.clone(),
+                session_id: slot.session(),
                 events: Vec::new(),
                 quota_exhausted: Some(event),
                 stop_reason: Some(STOP_QUOTA.to_owned()),

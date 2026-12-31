@@ -1,5 +1,5 @@
 //! What a chat does after a turn that can go on once something outside it
-//! changed: a sign-in, or the plan of its AI.
+//! changed: a sign-in, the plan of its AI, or a conversation that it lost.
 
 use ruvi_plugin_sdk::tokio::host::Host;
 
@@ -44,6 +44,7 @@ impl Chats {
     ) -> Option<Message> {
         let (after, reached) = match held {
             Held::SignedOut(reached) => (self.sign_in_again(host, place, reached).await, reached),
+            Held::Lost => (self.ask_to_start_over(host, place).await, Reached::Start),
             Held::PlanIsOut(reached) => (self.ask_about_plan(host, place, reached).await, reached),
         };
         let next = match reached {

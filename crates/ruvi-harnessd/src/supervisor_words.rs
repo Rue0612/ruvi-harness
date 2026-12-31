@@ -96,7 +96,7 @@ impl Supervisor {
             let entry = StoredExplanation {
                 text: json!(words).to_string(),
                 agent_id: slot.info.id.clone(),
-                session_id: slot.info.session_id.clone(),
+                session_id: slot.session(),
             };
             if let Err(err) = cache.put(&key, &entry) {
                 eprintln!("ruvi-harnessd: explanations not cached: {err}");

@@ -17,7 +17,7 @@ use crate::agent_turn_asks::TurnAsks;
 use crate::agents::{AgentInfo, AgentSlot, Claim, LaunchInputs, launch};
 use crate::agents_launch::{LaunchError, harness_mcp_servers};
 use crate::backend::BackendCapabilities;
-use crate::chats::{Chat, ChatKey, Hold, Talk, WorksFor, now};
+use crate::chats::{Chat, ChatKey, Hold, Talk, WhyUnread, WorksFor, now};
 use crate::config_backends::BackendConfig;
 use crate::last_agent;
 use crate::models::ModelUse;
@@ -300,7 +300,7 @@ impl Supervisor {
 
     /// The user's rules and the project's, from the user's `saved` files and
     /// never from an agent's (decision 0090).
-    fn rules(
+    pub(crate) fn rules(
         &self,
         store: &WorktreeStore,
         saved: Option<&str>,
@@ -451,6 +451,7 @@ fn chat_of(info: &AgentInfo, resume: Option<&Chat>) -> Chat {
         reviewed_test: resume.is_some_and(|chat| chat.reviewed_test),
         model: None,
         unread: resume.is_some_and(|chat| chat.unread),
+        why_unread: resume.map_or_else(WhyUnread::default, |chat| chat.why_unread),
         memory: 0,
         works_for: resume.map_or_else(WorksFor::default, |chat| chat.works_for),
         plan_task: resume.and_then(|chat| chat.plan_task.clone()),
