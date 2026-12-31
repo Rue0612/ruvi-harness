@@ -1,0 +1,373 @@
+//! Looking for problems with another AI from the review map
+//! (`docs/reviewer-design.md` §4): the key "Find problems" asks which one,
+//! with the tokens and the sites, and only then spends. What it says goes on
+//! the boxes it is about. It accepts and rejects nothing.
+
+use ruvi_harnessd::spend_format::format_tokens;
+use ruvi_harnessd::walkthrough::{FIND_HINT, SUMMARY_NODE_ID};
+use ruvi_plugin_sdk::protocol::{
+    ConfirmChoice, ConfirmKind, UiConfirmParams, UiConfirmResult, methods,
+};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::chat_output::{clean, turn_spend};
+use crate::daemon::DaemonClient;
+use crate::review_checks::{Nodes, OpenMap, Reviewed, add_tag, add_to_line, box_of};
+use crate::review_mutants::add_fact;
+use crate::review_words::with_found;
+
+/// Daemon methods: what a search would read, and the search.
+const SEARCH_PLAN: &str = "review/search_plan";
+const SEARCH: &str = "review/search";
+/// What the bar says of the key while the AI reads.
+const RUNNING_HINT: &str = "looking for problems…";
+/// The same after a search that failed, whose reason is on the first box.
+const FAILED_HINT: &str = "find problems (failed: see the first box)";
+/// What a box says when the AI found something in it, and its style.
+const MAYBE: (&str, &str) = (" · AI: maybe a problem", "warn");
+/// Tag of those boxes, and the filter of the map that shows them.
+const AI_TAG: &str = "ai";
+/// The answer that spends nothing.
+const NOT_NOW: &str = "no";
+/// Most answers a question of Ruvi takes, and the longest one, in characters.
+const MAX_CHOICES: usize = 9;
+const MAX_LABEL_CHARS: usize = 80;
+
+/// What the AI says may be wrong.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+struct Finding {
+    node: Option<String>,
+    path: String,
+    line: u32,
+    text: String,
+    /// Which AI says it.
+    #[serde(default)]
+    by: String,
+}
+
+/// What the searches on one map found.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Problems {
+    found: Vec<Finding>,
+    /// What each search says of itself.
+    notes: Vec<String>,
+    /// How many parts of the change were read, of how many.
+    read: usize,
+    total: usize,
+    /// Why the last search failed, if it did.
+    failed: Option<String>,
+}
+
+/// An AI that can look, as an answer to the question.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Reader {
+    agent: String,
+    model: Option<String>,
+    label: String,
+}
+
+impl Reader {
+    fn name(&self) -> String {
+        match &self.model {
+            Some(model) => format!("{} · {model}", self.agent),
+            None => self.agent.clone(),
+        }
+    }
+}
+
+/// Asks which AI looks at `work`, and shows on `map` what it says.
+pub(crate) async fn run(map: &OpenMap, work: &Reviewed) {
+    let from = map.look(|open| open.problems.next()).unwrap_or(0);
+    let mut params = work.params();
+    params["from"] = json!(from);
+    let plan = match call(work, SEARCH_PLAN, params.clone()).await {
+        Ok(plan) => plan,
+        Err(why) => return map.show(|open| open.problems.fail(&why)).await,
+    };
+    let readers = readers(&plan);
+    if plan["read"] == 0 || readers.is_empty() {
+        let why = nothing_to_ask(&plan);
+        return map.show(|open| open.problems.fail(why)).await;
+    }
+    let question = question(&plan, &readers, from);
+    let answer = map
+        .host
+        .request::<_, UiConfirmResult>(methods::UI_CONFIRM, &question);
+    let choice = answer.await.ok().and_then(|answer| answer.choice);
+    let Some(reader) = choice.and_then(|at| readers.get(at.parse::<usize>().ok()?).cloned()) else {
+        return;
+    };
+    map.show(|_| ()).await;
+    params["agent"] = json!(reader.agent);
+    params["model"] = json!(reader.model);
+    let answer = call(work, SEARCH, params).await;
+    map.show(|open| match answer {
+        Ok(answer) => open.problems.add(&reader, &answer, &plan["secret"]),
+        Err(why) => open.problems.fail(&why),
+    })
+    .await;
+}
+
+async fn call(work: &Reviewed, method: &'static str, params: Value) -> Result<Value, String> {
+    let socket = work.target.socket.clone();
+    let call = move || DaemonClient::new(socket).call(method, &params);
+    match tokio::task::spawn_blocking(call).await {
+        Ok(answer) => answer.map_err(|err| err.to_string()),
+        Err(err) => Err(err.to_string()),
+    }
+}
+
+/// Why there is no question.
+fn nothing_to_ask(plan: &Value) -> &'static str {
+    if plan["secret"].as_u64().is_some_and(|n| n > 0) {
+        "what changed looks like it holds a secret, so no AI reads it"
+    } else if plan["read"] == 0 {
+        "only tests, documents or moved code changed"
+    } else {
+        "no agent in config.toml can look"
+    }
+}
+
+/// The AIs of `plan` that fit in a question: first one of each agent, so none
+/// is missing, then the other models.
+fn readers(plan: &Value) -> Vec<Reader> {
+    let agents = plan["agents"].as_array().into_iter().flatten();
+    let mut ranked: Vec<(usize, Reader)> = agents
+        .flat_map(|agent| {
+            let id = agent["id"].as_str().unwrap_or_default();
+            let sites = agent["sites"].as_array().into_iter().flatten();
+            let sites: Vec<&str> = sites.filter_map(Value::as_str).collect();
+            let models = agent["models"].as_array().into_iter().flatten();
+            let mut models: Vec<Option<&str>> = models.map(|m| m["id"].as_str()).collect();
+            if models.is_empty() {
+                models.push(None);
+            }
+            let reader = move |(rank, model): (usize, Option<&str>)| {
+                let mut reader = Reader {
+                    agent: id.to_owned(),
+                    model: model.map(ToOwned::to_owned),
+                    label: String::new(),
+                };
+                let wrote = agent["wrote"] == true
+                    && (model.is_none() || agent["wroteWith"].as_str() == model);
+                let wrote = if wrote { " · wrote these changes" } else { "" };
+                let label = format!("{}{wrote} · {}", reader.name(), sites.join(", "));
+                reader.label = clip(&clean(&label));
+                (rank, reader)
+            };
+            models
+                .into_iter()
+                .enumerate()
+                .map(reader)
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    ranked.sort_by_key(|(rank, _)| *rank);
+    let readers = ranked.into_iter().map(|(_, reader)| reader);
+    readers.take(MAX_CHOICES - 1).collect()
+}
+
+fn clip(label: &str) -> String {
+    ruvi_harnessd::walkthrough::clip(label, MAX_LABEL_CHARS)
+}
+
+/// The question before anything is spent. "Not now" is the answer of a stray
+/// key.
+fn question(plan: &Value, readers: &[Reader], from: usize) -> UiConfirmParams {
+    let number = |field: &str| plan[field].as_u64().unwrap_or_default();
+    let (read, total) = (number("read"), number("total"));
+    let what = match (read, from) {
+        (1, 0) if total == 1 => "It reads this change".to_owned(),
+        (_, 0) if read == total => format!("It reads these {total} changes"),
+        (_, 0) => format!("It reads the {read} riskiest of {total} changes"),
+        _ => format!("It reads {read} more of {total} changes"),
+    };
+    let tokens = format_tokens(number("tokens"));
+    let mut message = format!(
+        "{what} and looks for mistakes.\nIt can't accept, reject or change code.\n\n\
+         Reads about {tokens} tokens, plus its own instructions and its answer.\n\
+         The changed code and your request go to the company of the AI you pick."
+    );
+    let secret = number("secret");
+    if secret > 0 {
+        message.push_str("\n\n");
+        message.push_str(&left_out(secret));
+    }
+    let choice = |id: String, label: &str| ConfirmChoice {
+        id,
+        label: label.to_owned(),
+        shortcut: None,
+    };
+    let readers = readers.iter().enumerate();
+    let readers = readers.map(|(at, reader)| choice(at.to_string(), &reader.label));
+    UiConfirmParams {
+        title: "Which AI looks for problems?".to_owned(),
+        message,
+        choices: std::iter::once(choice(NOT_NOW.to_owned(), "Not now"))
+            .chain(readers)
+            .collect(),
+        cancel_id: Some(NOT_NOW.to_owned()),
+        default_id: Some(NOT_NOW.to_owned()),
+        approve_id: None,
+        chat: None,
+        kind: ConfirmKind::Caution,
+    }
+}
+
+fn left_out(secret: u64) -> String {
+    let parts = if secret == 1 {
+        "part looks"
+    } else {
+        "parts look"
+    };
+    format!("{secret} {parts} like a secret and isn't sent.")
+}
+
+impl Problems {
+    /// How many parts of the change the next search skips: those that were
+    /// read, until all were.
+    fn next(&self) -> usize {
+        if self.read < self.total { self.read } else { 0 }
+    }
+
+    fn fail(&mut self, why: &str) {
+        let why = clean(why);
+        let why = why.trim_end_matches('.');
+        self.failed = Some(format!("No AI looked for problems: {why}."));
+    }
+
+    /// Takes the `answer` of `reader`, who wasn't sent `secret` parts.
+    fn add(&mut self, reader: &Reader, answer: &Value, secret: &Value) {
+        self.failed = None;
+        let by = reader.name();
+        let found = answer["findings"].as_array().into_iter().flatten();
+        let found = found.filter_map(|finding| Finding::deserialize(finding).ok());
+        let mut count = 0;
+        for finding in found {
+            count += 1;
+            let finding = Finding {
+                by: by.clone(),
+                ..finding
+            };
+            if !self.found.contains(&finding) {
+                self.found.push(finding);
+            }
+        }
+        let number = |field: &str| answer[field].as_u64().unwrap_or_default();
+        self.read = usize::try_from(number("read")).unwrap_or(usize::MAX);
+        self.total = usize::try_from(number("total")).unwrap_or(usize::MAX);
+        let mut note = format!("{by} read {} of {} changes", self.read, self.total);
+        if count == 0 {
+            note.push_str(" and found nothing, which proves nothing");
+        }
+        if let Some(spend) = turn_spend(&answer["turnUsage"]) {
+            note.push_str(" · ");
+            note.push_str(&spend);
+        }
+        note.push('.');
+        let secret = secret.as_u64().filter(|n| *n > 0);
+        if let Some(more) = secret.map(left_out) {
+            note.push(' ');
+            note.push_str(&more);
+        }
+        self.notes.retain(|other| *other != note);
+        self.notes.push(note);
+    }
+
+    /// What the bar says of the key, now or while it `runs`.
+    pub(crate) fn hint(&self, runs: bool) -> String {
+        if runs {
+            RUNNING_HINT.to_owned()
+        } else if self.failed.is_some() {
+            FAILED_HINT.to_owned()
+        } else if self.next() > 0 {
+            format!("{FIND_HINT} in the other {}", self.total - self.read)
+        } else {
+            FIND_HINT.to_owned()
+        }
+    }
+
+    /// The filter that shows only the boxes with something found.
+    pub(crate) fn filter(&self) -> Option<Value> {
+        let label = format!("AI found {}", self.found.len());
+        let filter = json!({ "id": AI_TAG, "label": label, "style": "warn" });
+        (!self.found.is_empty()).then_some(filter)
+    }
+
+    /// Puts what was found on the boxes it is about. What no box is about goes
+    /// on the first one, with what the searches say of themselves.
+    pub(crate) fn add_to(&self, nodes: &Nodes, found: &mut Nodes) {
+        let place = |finding: &Finding| {
+            let of_file = format!("file:{}", finding.path);
+            let own = finding.node.clone().filter(|id| nodes.contains_key(id));
+            own.or_else(|| nodes.contains_key(&of_file).then_some(of_file))
+        };
+        let mut by_box = std::collections::BTreeMap::<Option<String>, Vec<&Finding>>::new();
+        for finding in &self.found {
+            by_box.entry(place(finding)).or_default().push(finding);
+        }
+        if let Some(first) = box_of(SUMMARY_NODE_ID, nodes, found) {
+            for note in self.notes.iter().chain(&self.failed) {
+                add_fact(first, note);
+            }
+        }
+        for (id, findings) in by_box {
+            let inside = id.is_some();
+            let id = id.as_deref().unwrap_or(SUMMARY_NODE_ID);
+            let Some(node) = box_of(id, nodes, found) else {
+                continue;
+            };
+            let lines = findings.iter().map(|finding| finding.said(inside));
+            let lines = lines.collect::<Vec<_>>().join("\n");
+            node["body"] = json!(with_found(
+                node["body"].as_str().unwrap_or_default(),
+                &lines
+            ));
+            add_tag(node, AI_TAG);
+            if inside {
+                add_to_line(node, MAYBE.0, MAYBE.1);
+            } else {
+                add_to_line(node, &format!(" · AI: {} more", findings.len()), MAYBE.1);
+            }
+        }
+    }
+}
+
+impl Finding {
+    /// As its box says it, with its place when that is `inside` no box.
+    fn said(&self, inside: bool) -> String {
+        let by = &self.by;
+        if inside {
+            format!("{by} found, not proven: {}", self.text)
+        } else {
+            let (path, line) = (&self.path, self.line);
+            format!(
+                "{by} found in {path}, line {line}, not proven: {}",
+                self.text
+            )
+        }
+    }
+}
+
+#[cfg(test)]
+impl Problems {
+    /// One problem in the box `node`.
+    pub(crate) fn example(node: &str) -> Self {
+        let finding = Finding {
+            node: Some(node.to_owned()),
+            path: "a.rs".to_owned(),
+            line: 1,
+            text: "Wrong.".to_owned(),
+            by: "smart".to_owned(),
+        };
+        Self {
+            found: vec![finding],
+            ..Self::default()
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "review_search_tests.rs"]
+mod tests;

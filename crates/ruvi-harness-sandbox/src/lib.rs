@@ -96,7 +96,7 @@ pub mod zones;
 pub use self::callback::send_answer;
 pub use self::canary::{
     CANARY_PREFIX, CanaryRegistry, MAX_ENV_FILE_BYTES, ScanVerdict, SecretScanner,
-    build_canary_env, is_sensitive_env_key, write_canary_env_file,
+    build_canary_env, is_sensitive_env_key, watch_env, write_canary_env_file,
 };
 pub use self::cargo_shim::{CargoOutputKind, CargoShimDecision, classify_cargo};
 pub use self::console::{ConsoleDecision, ConsolePolicyBroker, ConsoleRequest, ExecutionMode};

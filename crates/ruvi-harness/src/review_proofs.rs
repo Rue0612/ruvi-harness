@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 use crate::outcome::Outcomes;
 use crate::review::{Review, Work, point_into};
 use crate::review_accepted::Accepted;
-use crate::review_mutants::Mutations;
+use crate::review_checks::Checks;
 
 /// Daemon method that runs the proofs.
 const REVIEW_PROOFS: &str = "review/proofs";
@@ -55,7 +55,7 @@ pub(crate) struct OpenedReview {
     /// Its block in the chat.
     pub outcomes: Outcomes,
     /// The maps that can test their tests.
-    pub mutations: Mutations,
+    pub checks: Checks,
 }
 
 /// Runs the proofs of `opened` as `run`: the nodes to add to its walkthrough, and the
@@ -165,7 +165,7 @@ pub(crate) fn proof_change(
     let failed = nodes
         .iter()
         .any(|node| node["id"] == PROOF_PROBLEMS_NODE_ID);
-    let actions = opened.mutations.offering(flow, failed.then(retry));
+    let actions = opened.checks.offering(flow, failed.then(retry));
     let mut change = json!({ "upsertNodes": nodes, "actions": actions });
     if !remove.is_empty() {
         change["removeNodes"] = json!(remove);

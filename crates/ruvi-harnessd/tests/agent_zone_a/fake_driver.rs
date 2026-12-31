@@ -35,6 +35,7 @@ use super::plan::{self, PLAN_PROMPT};
 use super::project_chat::{CHANGE_PROMPT, HEARD_PROMPT, change};
 use super::rules::{TOLD_PROMPT, told};
 use super::saved_chats::{REMEMBER_PROMPT, remember};
+use super::search::{SEARCH_PROMPT_START, answer as search_answer};
 use super::shell::{SHELL_COMMAND, SHELL_PROMPT};
 use super::sign_in::ENDED_PROMPT;
 use super::stop::{DEAF_PROMPT, LONG_BUILD, LONG_COMMAND_PROMPT, go_deaf};
@@ -316,6 +317,9 @@ fn explanation(msg: &Value) -> Option<String> {
     let (prompt, mode) = (msg["params"]["prompt"].as_str()?, &msg["params"]["mode"]);
     if prompt.starts_with(WORDS_PROMPT_START) {
         return Some(words_answer(mode));
+    }
+    if prompt.starts_with(SEARCH_PROMPT_START) {
+        return Some(search_answer(prompt, mode));
     }
     if prompt.starts_with(EXPLAIN_PROMPT_START) {
         return Some(format!("mode={mode} {EXPLAIN_ANSWER}"));

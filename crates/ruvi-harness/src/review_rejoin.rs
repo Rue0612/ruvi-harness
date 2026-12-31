@@ -224,7 +224,7 @@ pub(crate) async fn clear_stale_ui(host: &Host, opened: &OpenedReview, flow: Opt
             flow,
             &json!({
                 "removeNodes": [REJOIN_STALE_NODE_ID],
-                "actions": opened.mutations.offering(flow, None),
+                "actions": opened.checks.offering(flow, None),
             }),
         )
         .await;
@@ -258,11 +258,11 @@ pub(crate) fn nodes_patch(
     }
     let mut patch = json!({});
     if !nodes.is_empty() {
-        patch["upsertNodes"] = json!(opened.mutations.changed(flow, nodes));
+        patch["upsertNodes"] = json!(opened.checks.changed(flow, nodes));
     }
     if was_stale {
         patch["removeNodes"] = json!([REJOIN_STALE_NODE_ID]);
-        patch["actions"] = opened.mutations.offering(flow, None);
+        patch["actions"] = opened.checks.offering(flow, None);
     }
     Some(patch)
 }
@@ -279,9 +279,9 @@ pub(crate) async fn show_stale(
         .outcomes
         .updated(opened.review, stale_chat_note(opened, reason));
     if let Some(flow) = flow {
-        nodes = opened.mutations.changed(flow, nodes);
+        nodes = opened.checks.changed(flow, nodes);
         nodes.push(stale_node(opened, reason));
-        let actions = opened.mutations.offering(flow, Some(rejoin_action()));
+        let actions = opened.checks.offering(flow, Some(rejoin_action()));
         let change = json!({ "upsertNodes": nodes, "actions": actions });
         flow_update(host, flow, &change).await;
     } else {

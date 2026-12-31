@@ -76,6 +76,24 @@ fn what_was_spent_stays_until_the_user_asks_on_a_new_day() {
     assert_eq!(tokens(&daemon(dir)), 0);
 }
 
+/// It spends too, so yesterday's count must not refuse it.
+#[test]
+fn a_search_for_problems_starts_a_day() {
+    let tmp = tempfile::tempdir().unwrap();
+    let sup = daemon(tmp.path());
+    call(
+        &sup,
+        "quota/record_usage",
+        &json!({ "tokens": 40, "costMicros": 2 }),
+    );
+    let days = DaySpend::new(&SharedDir::new(tmp.path()));
+    assert!(!days.starts("2000-01-01").unwrap());
+    call(&sup, "review/search_plan", &json!({}));
+    assert_eq!(tokens(&sup), 40, "the question spends nothing");
+    call(&sup, "review/search", &json!({}));
+    assert_eq!(tokens(&sup), 0);
+}
+
 #[test]
 fn a_limit_that_was_reached_holds_after_a_restart() {
     let tmp = tempfile::tempdir().unwrap();

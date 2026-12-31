@@ -113,6 +113,7 @@ pub mod prompt_context;
 mod review;
 mod review_accepted;
 mod review_again;
+mod review_checks;
 mod review_delete;
 mod review_heads;
 #[cfg(unix)]
@@ -120,6 +121,7 @@ mod review_io;
 mod review_mutants;
 mod review_proofs;
 mod review_rejoin;
+mod review_search;
 mod review_share;
 mod review_stop;
 #[cfg(unix)]

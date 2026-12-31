@@ -77,6 +77,7 @@ mod agents_launch;
 #[cfg(unix)]
 pub mod allowed;
 pub mod backend;
+mod bare_agent;
 mod bare_zone;
 pub mod cartography;
 #[cfg(unix)]
@@ -144,6 +145,7 @@ pub mod proofs;
 pub mod quotas;
 pub mod registry;
 pub mod review;
+pub mod search;
 #[cfg(unix)]
 pub mod service_dirs;
 #[cfg(target_os = "linux")]
@@ -211,6 +213,7 @@ mod supervisor_review;
 mod supervisor_review_start;
 #[cfg(unix)]
 mod supervisor_roadmap;
+mod supervisor_search;
 mod supervisor_shared;
 #[cfg(unix)]
 pub mod supervisor_sign_in;

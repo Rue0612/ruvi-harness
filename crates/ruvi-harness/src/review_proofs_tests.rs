@@ -52,7 +52,7 @@ fn opened(dir: &Path) -> OpenedReview {
         nodes: Vec::new(),
         accepted: Accepted::default(),
         outcomes: Outcomes::default(),
-        mutations: Mutations::default(),
+        checks: Checks::default(),
     }
 }
 
