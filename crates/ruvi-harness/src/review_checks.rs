@@ -1,4 +1,4 @@
-//! The keys of a review's map that check it (harness decision `0109`), and
+//! The keys of a review's map that check it (harness decision `0135`), and
 //! what they found, on the boxes of the map. Each runs in the background, once
 //! at a time.
 
@@ -172,7 +172,7 @@ impl Checks {
     pub(crate) fn closed(&self, params: &Value) {
         let closed = lock(&self.0).remove(&params["flow"].to_string());
         let Some(closed) = closed else { return };
-        for running in closed.running.iter().filter(|r| r.id == MUTATE_ACTION_ID) {
+        for running in &closed.running {
             stop(&closed.work.target, &running.run);
         }
     }
@@ -242,9 +242,9 @@ impl Checks {
 
 /// An open map, for the check that runs on it.
 pub(crate) struct OpenMap {
-    checks: Checks,
+    pub checks: Checks,
     pub host: Host,
-    flow: Value,
+    pub flow: Value,
     /// The name of the check's run to the daemon.
     pub run: String,
 }

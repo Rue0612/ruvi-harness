@@ -175,7 +175,13 @@ fn what_an_ai_found_stands_apart_from_what_was_checked() {
 
 /// Without the map no one can read what the run finds.
 #[tokio::test]
-async fn closing_the_map_stops_its_run() {
+async fn closing_the_map_stops_the_tests_of_both_checks() {
+    for id in [MUTATE_ACTION_ID, FIND_ACTION_ID] {
+        closing_stops(id).await;
+    }
+}
+
+async fn closing_stops(id: &'static str) {
     let dir = tempfile::tempdir().unwrap();
     let socket = dir.path().join(DEFAULT_SOCKET_NAME);
     let listener = DaemonSocket::bind(&socket).unwrap();
@@ -185,7 +191,7 @@ async fn closing_the_map_stops_its_run() {
         let open = open.get_mut("1").unwrap();
         open.work.target.socket = socket.into();
         open.running = vec![Running {
-            id: MUTATE_ACTION_ID,
+            id,
             run: "r-1".to_owned(),
         }];
     }

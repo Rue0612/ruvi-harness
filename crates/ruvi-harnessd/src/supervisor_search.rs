@@ -1,6 +1,6 @@
 //! `review/search_plan` and `review/search`: another AI looks for problems
 //! in an agent's work, only when the user asks (`docs/reviewer-design.md`
-//! §4, decisions 0010 and 0109).
+//! §4, decisions 0010 and 0135).
 //!
 //! **Safest:** the code can carry instructions, so the AI gets text and
 //! nothing else: a new session in an empty zone, with no worktree and no
@@ -29,7 +29,8 @@ use crate::git_reader::{BlobRead, ObjectId, ObjectReader};
 use crate::registry::RepoIdentity;
 use crate::review::hex;
 use crate::search::{
-    Change, FileText, Finding, Piece, bytes_of, findings_of, one_part, pieces_of, question,
+    Change, FileText, Finding, Piece, answer_of, bytes_of, findings_of, one_part, pieces_of,
+    question,
 };
 use crate::spend::{Metered, TurnUsage};
 use crate::supervisor::leases::turn_text;
@@ -44,7 +45,7 @@ use crate::worktrees::closed::delete;
 /// Where the searches run, under the data directory: a zone for each lease.
 const SEARCH_DIR: &str = "search";
 /// Versions the cache key: raised when what is stored under it changes.
-const CACHE_SCHEME: &str = "search1";
+const CACHE_SCHEME: &str = "search2";
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -165,16 +166,8 @@ impl Supervisor {
         })?;
         if self.config.saved_chats_days > 0 {
             // Only what was checked is kept, and it reads the same again.
-            let lines = findings
-                .iter()
-                .map(|f| format!("{}:{}: {}", f.path, f.line, f.text));
-            let kept: Vec<String> = lines.collect();
             let entry = StoredExplanation {
-                text: if kept.is_empty() {
-                    "none".to_owned()
-                } else {
-                    kept.join("\n")
-                },
+                text: answer_of(&findings),
                 agent_id: chosen.agent.clone(),
                 session_id: report.session_id.clone(),
             };

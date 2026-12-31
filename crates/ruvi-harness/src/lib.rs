@@ -115,6 +115,7 @@ mod review_accepted;
 mod review_again;
 mod review_checks;
 mod review_delete;
+mod review_findings;
 mod review_heads;
 #[cfg(unix)]
 mod review_io;

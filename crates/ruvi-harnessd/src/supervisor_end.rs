@@ -67,7 +67,7 @@ fn kind_of(method: &str) -> Kind {
         "agent/start" | "agent/prompt" | "chat/continue" | "review/explain" | "review/words"
         | "review/search" | "code/organize" | "team/answer" => Kind::Turn,
         "sign_in/start" => Kind::SignIn,
-        "review/proofs" | "review/mutants" => Kind::Proof,
+        "review/proofs" | "review/mutants" | "review/prove" => Kind::Proof,
         "agent/list" | "turn/watch" => Kind::Watch,
         _ if method.starts_with("daemon/") => Kind::Watch,
         _ => Kind::Quick,

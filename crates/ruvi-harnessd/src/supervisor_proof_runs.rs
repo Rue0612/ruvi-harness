@@ -19,6 +19,7 @@ use crate::supervisor::{
 use crate::supervisor_joined::Work;
 use crate::supervisor_mutants::MUTANT_DIR;
 use crate::supervisor_proofs::{PROOFS_DIR, ReviewProofsParams};
+use crate::supervisor_prove::FINDING_DIR;
 use crate::worktrees::WorktreeStore;
 use crate::worktrees::photo::Photo;
 
@@ -207,7 +208,8 @@ fn is_clean(report: &ProofReport) -> bool {
 
 #[derive(Deserialize)]
 struct StopParams {
-    /// The `run` of the `review/proofs` or `review/mutants` to stop.
+    /// The `run` of the `review/proofs`, `review/mutants` or `review/prove`
+    /// to stop.
     run: String,
     /// The review and the files as they are now: it is stopped only if it
     /// tests something else.
@@ -256,10 +258,11 @@ impl Supervisor {
 
 /// The places of everything that runs under the proofs directory `dir`, or
 /// `None` while any of it is taken.
-pub(crate) fn take_all(dir: &Path) -> Option<[RunSlot; 3]> {
+pub(crate) fn take_all(dir: &Path) -> Option<[RunSlot; 4]> {
     Some([
         RunSlot::take(dir)?,
         RunSlot::take(&dir.join(MUTANT_DIR))?,
+        RunSlot::take(&dir.join(FINDING_DIR))?,
         RunSlot::take(&dir.join(LOOK_DIR))?,
     ])
 }
