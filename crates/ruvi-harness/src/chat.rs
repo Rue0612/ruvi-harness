@@ -254,7 +254,8 @@ impl Chats {
                 chats.notes.look_aside(&target, &feed);
                 if let Some(held) = ended.held {
                     let place = (&target, &feed, input);
-                    if let Some(again) = chats.after_held(&host, place, sent, held).await {
+                    if let Some(again) = Box::pin(chats.after_held(&host, place, sent, held)).await
+                    {
                         message = again;
                         continue;
                     }

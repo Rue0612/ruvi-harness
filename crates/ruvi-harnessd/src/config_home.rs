@@ -117,6 +117,10 @@ pub struct KeysConfig {
     pub allow_call: String,
     /// There: marks it to be denied.
     pub deny_call: String,
+    /// There: writes the command for an agent that asks for access.
+    pub write_command: String,
+    /// There: shows what changed in a command that was allowed.
+    pub show_change: String,
     /// There: sends the answers that are marked.
     pub send_answers: String,
     /// The map: moves the few cards that make it read best.
@@ -256,6 +260,8 @@ impl Default for KeysConfig {
             all_waits: "p".to_owned(),
             allow_call: "y".to_owned(),
             deny_call: "d".to_owned(),
+            write_command: "w".to_owned(),
+            show_change: "s".to_owned(),
             send_answers: "S".to_owned(),
             tidy_map: "T".to_owned(),
             untidy_map: "U".to_owned(),
