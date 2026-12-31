@@ -13,6 +13,7 @@
 use std::hash::{BuildHasher, RandomState};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
 
 use collective::roadmap::Roadmap;
 use serde::Deserialize;
@@ -87,13 +88,21 @@ impl Supervisor {
             &self.repo_root_of(&req.repo_path)?,
         );
         let new = finished(parse(&req.text)?)?;
-        file.update(|now| {
+        let written = file.update(|now| {
             if now != req.from {
                 let why = "the plan changed meanwhile; read it again before you change it";
                 return Err((INVALID_PARAMS, why.to_owned()));
             }
             Ok(new)
-        })
+        })?;
+        self.plan_changed();
+        Ok(written)
+    }
+
+    /// Tells those who wait in `agent/list` to read the plan again.
+    fn plan_changed(&self) {
+        self.plan_changes.fetch_add(1, Ordering::Relaxed);
+        self.agents.changes().tell();
     }
 
     /// The roadmap with the tasks of [`TASKS_FILE`] it doesn't have yet, for

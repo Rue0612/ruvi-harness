@@ -82,6 +82,25 @@ fn a_written_roadmap_is_read_again_by_its_own_project_only() {
     assert_eq!(mode & 0o777, PRIVATE_FILE_MODE);
 }
 
+/// Whoever waits for news of the agents reads the plan again then.
+#[test]
+fn a_change_of_the_plan_is_news() {
+    let all = Fixture::new();
+    let news = |seen: Value| {
+        let said = all.ask("one", "agent/list", json!({ "seen": seen }));
+        let said = said.unwrap();
+        (said["planChanges"].clone(), said["seen"].clone())
+    };
+    let (before, seen) = news(Value::Null);
+    assert_eq!(before, 0);
+    all.write(Roadmap::EXAMPLE, "").unwrap();
+    // It answers at once, for something changed since then.
+    let (after, seen) = news(seen);
+    assert_eq!(after, 1);
+    all.write("not a plan", "").unwrap_err();
+    assert_eq!(news(Value::Null), (after, seen), "a refused one is none");
+}
+
 #[test]
 fn a_change_of_an_old_text_replaces_nothing() {
     let all = Fixture::new();

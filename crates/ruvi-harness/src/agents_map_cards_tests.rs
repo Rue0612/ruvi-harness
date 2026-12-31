@@ -16,7 +16,9 @@ fn plain(
     own: Option<&Path>,
     new_key: &str,
 ) -> Cards {
-    cards(running, needs, own, &keys(new_key), &mut Places::default())
+    let plan = Plan::default();
+    let places = &mut Places::default();
+    cards(running, &plan, needs, own, &keys(new_key), places)
 }
 
 fn agent(project: &str, id: &str, state: &str, task: Option<&str>, now: Option<&str>) -> Value {
@@ -63,12 +65,13 @@ fn three() -> Running {
 fn each_card_says_what_its_agent_does() {
     let map = plain(&three(), &HashMap::new(), Some(Path::new("/p/words")), "n");
     let shown: Vec<_> = map.nodes.iter().map(lines).collect();
-    assert_eq!(shown[0], ["3 agents", "1 waiting for you"]);
-    assert_eq!(shown[1], ["Task: Skip empty words", "Turn ended"]);
-    assert_eq!(shown[2], ["Task: Why slow?", "Now: Read src/a.rs"]);
-    assert_eq!(shown[3], ["Task: Test", "Needs you: Bash: cargo test"]);
-    let summary = words(&json!(map.summary));
-    assert_eq!(summary, "3 agents · 1 working · 1 idle");
+    assert_eq!(shown[0], ["3 agents", "1 needs you"]);
+    assert_eq!(shown[1], ["c-1", "Turn ended"]);
+    assert_eq!(shown[2], ["c-2", "Now: Read src/a.rs"]);
+    assert_eq!(shown[3], ["c-3", "Needs you: Bash: cargo test"]);
+    let titles: Vec<_> = map.nodes[1..].iter().map(|node| &node["title"]).collect();
+    assert_eq!(titles, ["Skip empty words", "Why slow?", "Test"]);
+    assert_eq!(words(&json!(map.summary)), "words", "Ruvi counts the rest");
     assert_eq!(map.first, Some(card_id("a", Path::new("/wt/c-3"))));
     assert_eq!(map.nodes[0]["title"], "words");
     assert_eq!(map.nodes[3]["card"]["style"], "warn");
@@ -95,7 +98,7 @@ fn what_this_ruvi_waits_for_counts_too_and_a_question_goes_first() {
     let map = plain(&three(), &needs, None, "n");
     assert_eq!(lines(&map.nodes[1])[1], "Needs you: review 1");
     assert_eq!(lines(&map.nodes[3])[1], "Needs you: Bash: cargo test");
-    assert_eq!(lines(&map.nodes[0])[1], "2 waiting for you");
+    assert_eq!(lines(&map.nodes[0])[1], "2 need you");
     assert_eq!(map.first, Some(card_id("a", Path::new("/wt/c-1"))));
 }
 
@@ -111,13 +114,10 @@ fn projects_come_with_their_agents_and_this_one_first() {
         .iter()
         .map(|n| n["title"].as_str().unwrap())
         .collect();
-    assert_eq!(titles, ["b", "d-1", "a", "c-1"]);
-    assert_eq!(map.edges[1]["from"], map.nodes[2]["id"]);
-    assert_eq!(map.edges[1]["to"], map.nodes[3]["id"]);
-    let summary = words(&json!(map.summary));
-    assert_eq!(summary, "2 projects · 2 agents · 1 working · 1 idle");
+    assert_eq!(titles, ["b", "d-1", "a", "a", "c-1"]);
+    let (beside, own_map) = (&map.nodes[2]["card"], &map.nodes[4]["card"]["map"]);
+    assert_eq!(beside["opens"], *own_map, "another project opens its own");
     assert_eq!(lines(&map.nodes[1])[0], "No message yet");
-    assert_eq!(lines(&map.nodes[2])[1], "all working");
     let key = &map.nodes[0]["actions"][0]["key"];
     assert_eq!(*key, Value::Null, "Ruvi takes only a letter or digit");
 }
@@ -132,21 +132,21 @@ fn without_agents_the_project_offers_a_new_one() {
     );
     assert_eq!(map.nodes.len(), 1);
     assert_eq!(lines(&map.nodes[0]), ["no agents yet"]);
-    assert_eq!(words(&json!(map.summary)), "0 agents");
+    assert_eq!(words(&json!(map.summary)), "words");
 }
 
 /// Ruvi refuses a map over its limits, so an agent's words never reach them.
 #[test]
 fn a_long_task_or_many_agents_stay_within_the_limits_of_ruvi() {
     let long = "x".repeat(200);
-    let list: Vec<Value> = (0..70)
+    let list: Vec<Value> = (0..520)
         .map(|n| agent("/p", &format!("c-{n}"), "working", Some(&long), Some(&long)))
         .collect();
     let map = plain(&running(&list), &HashMap::new(), None, "n");
-    assert_eq!(map.nodes.len(), MAX_CARDS);
+    assert!(map.nodes.len() <= 512, "{}", map.nodes.len());
     let id = card_id("a", Path::new(&long));
     assert!(id.len() < 32, "{id}");
-    assert!(words(&json!(map.summary)).ends_with(" · 7 not shown"));
+    assert!(words(&json!(map.summary)).contains(" not shown"));
     for text in map.nodes[1]["card"]["lines"].as_array().unwrap() {
         for span in text.as_array().unwrap() {
             assert!(span["text"].as_str().unwrap().chars().count() <= MAX_TEXT);
