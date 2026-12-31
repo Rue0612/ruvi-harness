@@ -13,6 +13,15 @@ impl Fixture {
             }
         }
     }
+
+    /// Waits until `review` is to be joined again. That comes once the daemon
+    /// saved how far the user is, so it could also come in the middle of the
+    /// next run, which would then start over.
+    async fn outdated(&self, review: u64) {
+        while self.reviews.tests.current(review).unwrap().1 == 0 {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    }
 }
 
 /// What the daemon answers of a run that was stopped.
@@ -41,6 +50,7 @@ async fn the_next_review_starts_when_the_one_before_is_stopped() {
     fx.open("a", 2).await;
     fx.end(1, 0);
     fx.stopped().await;
+    fx.outdated(2).await;
     going.answer.send(cut_short()).unwrap();
     let next = fx.asked(2).await;
     assert_ne!(next.run, going.run);
