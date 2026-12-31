@@ -5,11 +5,11 @@
 //! For a command that stopped because a file of it changed, the window shows
 //! the change at once (decision `0112`).
 
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use ruvi_plugin_sdk::protocol::{
-    Level, UiFieldSubmitParams, UiKeyParams, UiOpenResult, UiUpdateParams, View, ViewField, ViewId,
-    ViewKey, ViewKind, ViewRef, methods,
+    UiFieldSubmitParams, UiKeyParams, UiUpdateParams, View, ViewField, ViewId, ViewKey, ViewKind,
+    ViewRef, methods,
 };
 use ruvi_plugin_sdk::tokio::host::Host;
 use serde_json::{Value, json};
@@ -19,6 +19,7 @@ use crate::access_rows::{Checked, Page, Row, Screen, screen};
 use crate::daemon::Daemon;
 use crate::mode::{choices, view_key};
 use crate::models_view::ask;
+use crate::singleton_float::{self, FloatState};
 use crate::team_list::Access;
 
 const LABEL: &str = "Command you allow";
@@ -125,6 +126,20 @@ impl Open {
     }
 }
 
+impl FloatState for Open {
+    fn view_id(&self) -> ViewId {
+        ViewId(self.view)
+    }
+
+    fn set_view_id(&mut self, id: ViewId) {
+        self.view = id.0;
+    }
+
+    fn render(&mut self) -> View {
+        self.view()
+    }
+}
+
 /// What a key does after the page is drawn.
 enum Then {
     Draw,
@@ -156,43 +171,31 @@ fn named(access: &Access) -> Value {
 
 impl AccessView {
     fn lock(&self) -> MutexGuard<'_, Option<Open>> {
-        // A panic while holding the lock leaves the state usable.
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        singleton_float::lock(&self.0)
     }
 
     /// Opens the window for `access`, in place of one for another request,
     /// and returns what the user did.
     pub async fn ask(&self, host: &Host, socket: Daemon, access: Access) -> Answer {
-        self.close(host, None).await;
         let (answered, answer) = oneshot::channel();
         let command = access.command.clone();
+        let changed = command.is_some();
         let write = Page::Write {
             problem: None,
             wrote: None,
         };
-        let mut open = Open {
+        let open = Open {
             view: 0,
             socket,
             access,
             page: command.map_or(write, Page::Busy),
             answered,
         };
-        let changed = open.access.command.is_some();
-        let view = open.view();
-        let opened = host.request::<_, UiOpenResult>(methods::UI_OPEN, &view);
-        match opened.await {
-            Ok(opened) => {
-                let view = opened.view.0;
-                open.view = view;
-                *self.lock() = Some(open);
-                if changed {
-                    self.look(host, view).await;
-                }
-            }
-            Err(err) => {
-                crate::plugin::show(host, true, Level::Error, err.message).await;
-                return Answer::Back;
-            }
+        let Some((view, _)) = singleton_float::replace(&self.0, host, open).await else {
+            return Answer::Back;
+        };
+        if changed {
+            self.look(host, view.0).await;
         }
         answer.await.unwrap_or(Answer::Back)
     }
@@ -211,9 +214,7 @@ impl AccessView {
 
     /// Takes a `ui/closed`: the request waits on.
     pub fn closed(&self, params: &Value) {
-        if let Ok(ViewRef { view: ViewId(view) }) = serde_json::from_value(params.clone()) {
-            self.lock().take_if(|open| open.view == view);
-        }
+        let _ = singleton_float::closed(&self.0, params);
     }
 
     /// Takes the text of the field. `false` when it isn't of this window.

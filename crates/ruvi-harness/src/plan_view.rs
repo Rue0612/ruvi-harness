@@ -3,12 +3,10 @@
 //! to be read again.
 
 use std::collections::HashSet;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use ruvi_harnessd::config::KeysConfig;
-use ruvi_plugin_sdk::protocol::{
-    Level, UiKeyParams, UiUpdateParams, View, ViewId, ViewKind, ViewRef, methods,
-};
+use ruvi_plugin_sdk::protocol::{UiKeyParams, UiUpdateParams, View, ViewId, ViewKind, methods};
 use ruvi_plugin_sdk::tokio::host::Host;
 use serde::Deserialize;
 use serde_json::Value;
@@ -16,6 +14,7 @@ use serde_json::Value;
 use crate::chat::Chats;
 use crate::mode::view_key;
 use crate::plan_pages::Plan;
+use crate::singleton_float::{self, FloatState};
 use crate::team_list::Teams;
 
 const NEXT: &str = "next";
@@ -68,10 +67,23 @@ impl Open {
     }
 }
 
+impl FloatState for Open {
+    fn view_id(&self) -> ViewId {
+        ViewId(self.view)
+    }
+
+    fn set_view_id(&mut self, id: ViewId) {
+        self.view = id.0;
+    }
+
+    fn render(&mut self) -> View {
+        self.list()
+    }
+}
+
 impl PlanView {
     fn lock(&self) -> MutexGuard<'_, State> {
-        // A panic while holding the lock leaves the state usable.
-        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+        singleton_float::lock(&self.state)
     }
 
     /// Marks in `teams` what the user read.
@@ -89,24 +101,21 @@ impl PlanView {
         keys: KeysConfig,
     ) {
         let page = plan.page_of(task);
-        let mut open = Open {
+        let hash = plan.hash_of(page).cloned();
+        let open = Open {
             view: 0,
             plan,
             name,
             page,
             keys,
         };
-        let list = open.list();
-        match host.request::<_, ViewRef>(methods::UI_OPEN, &list).await {
-            Ok(ViewRef { view: ViewId(view) }) => {
-                open.view = view;
-                let mut state = self.lock();
-                state.read.extend(open.plan.hash_of(page).cloned());
-                state.open = Some(open);
-                drop(state);
-                chats.news().tell();
+        let outcome =
+            singleton_float::show_in(&self.state, |state| Some(&mut state.open), host, open).await;
+        if outcome.is_shown() {
+            if let Some(hash) = hash {
+                self.lock().read.insert(hash);
             }
-            Err(err) => crate::plugin::show(host, true, Level::Error, err.message).await,
+            chats.news().tell();
         }
     }
 
@@ -151,9 +160,12 @@ impl PlanView {
 
     /// Takes a `ui/closed`.
     pub fn closed(&self, params: &Value) {
-        if let Ok(ViewRef { view: ViewId(view) }) = ViewRef::deserialize(params) {
-            self.lock().open.take_if(|open| open.view == view);
-        }
+        let _ = singleton_float::closed_in(
+            &self.state,
+            |state| Some(&mut state.open),
+            FloatState::view_id,
+            params,
+        );
     }
 }
 

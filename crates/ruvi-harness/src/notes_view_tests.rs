@@ -275,3 +275,26 @@ async fn a_note_of_the_harness_or_a_stopped_agent_does_not_open() {
         rig.drawn().await;
     }
 }
+
+#[tokio::test]
+async fn showing_twice_reuses_the_existing_float() {
+    let updated_note = note("n9", "Fresh note", Some("claude-1"));
+    let mut rig = Rig::new(&[
+        ("memory/notes", three()),
+        ("memory/notes", json!({ "notes": [updated_note] })),
+    ]);
+    rig.open().await;
+
+    let (view, host) = (rig.view.clone(), rig.ruvi.host.clone());
+    let project = Project {
+        root: "/p".into(),
+        socket: rig.dir.path().join("daemon.sock").into(),
+        keys: KeysConfig::default(),
+    };
+    let reopen = tokio::spawn(async move { view.show(&host, project, None).await });
+    let updated = rig.ruvi.take(methods::UI_UPDATE, &Value::Null).await;
+    assert_eq!(updated["view"], VIEW);
+    assert!(has_text(&updated, "Fresh note"));
+    reopen.await.unwrap();
+    assert_eq!(rig.view.lock().as_ref().unwrap().view, VIEW);
+}

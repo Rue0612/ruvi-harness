@@ -3,13 +3,13 @@
 //! only this window and the answer to an agent's request change it.
 
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use ruvi_harnessd::config::KeysConfig;
 use ruvi_harnessd::hidden_chars::show_hidden;
 use ruvi_plugin_sdk::protocol::{
-    Level, Span, Style, UiFieldSubmitParams, UiKeyParams, UiOpenResult, UiResizedParams,
-    UiUpdateParams, View, ViewField, ViewId, ViewKind, ViewRef, methods,
+    Level, Span, Style, UiFieldSubmitParams, UiKeyParams, UiUpdateParams, View, ViewField, ViewId,
+    ViewKind, methods,
 };
 use ruvi_plugin_sdk::tokio::host::Host;
 use serde::Deserialize;
@@ -20,6 +20,7 @@ use crate::daemon::Daemon;
 use crate::fit;
 use crate::mode::{choices, span, view_key};
 use crate::models_view::ask;
+use crate::singleton_float::{self, FloatState};
 
 /// What the menu sends for its line.
 pub const COMMANDS: &str = "commands";
@@ -186,6 +187,28 @@ impl Open {
     }
 }
 
+impl FloatState for Open {
+    fn view_id(&self) -> ViewId {
+        ViewId(self.view)
+    }
+
+    fn set_view_id(&mut self, id: ViewId) {
+        self.view = id.0;
+    }
+
+    fn cols(&self) -> Option<u16> {
+        self.cols
+    }
+
+    fn set_cols(&mut self, cols: Option<u16>) {
+        self.cols = cols;
+    }
+
+    fn render(&mut self) -> View {
+        self.view()
+    }
+}
+
 /// The window, when it is open.
 #[derive(Clone, Default)]
 pub struct CommandsView(Arc<Mutex<Option<Open>>>);
@@ -204,8 +227,7 @@ async fn call(
 
 impl CommandsView {
     fn lock(&self) -> MutexGuard<'_, Option<Open>> {
-        // A panic while holding the lock leaves the state usable.
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        singleton_float::lock(&self.0)
     }
 
     /// Opens the window for the project at `root`.
@@ -214,7 +236,7 @@ impl CommandsView {
             Ok(commands) => commands,
             Err(problem) => return tell(host, Level::Error, problem).await,
         };
-        let mut open = Open {
+        let open = Open {
             view: 0,
             cols: None,
             socket,
@@ -224,47 +246,14 @@ impl CommandsView {
             page: Page::List,
             busy: false,
         };
-        let view = open.view();
-        match host
-            .request::<_, UiOpenResult>(methods::UI_OPEN, &view)
-            .await
-        {
-            Ok(UiOpenResult {
-                view: ViewId(view),
-                cols,
-                ..
-            }) => {
-                open.view = view;
-                *self.lock() = Some(open);
-                if let Some(cols) = cols {
-                    self.lay_out(host, view, cols);
-                }
-            }
-            Err(err) => tell(host, Level::Error, err.message).await,
+        if let Some((view, cols)) = singleton_float::show(&self.0, host, open).await {
+            singleton_float::lay_out(&self.0, host, view, cols);
         }
     }
 
     /// Takes a `ui/resized`.
     pub fn resized(&self, host: &Host, params: &Value) {
-        if let Ok(params) = serde_json::from_value::<UiResizedParams>(params.clone()) {
-            self.lay_out(host, params.view.0, params.cols);
-        }
-    }
-
-    /// Draws the window again for `cols` columns, when `view` is its own and
-    /// that changes a line.
-    fn lay_out(&self, host: &Host, view: u64, cols: u16) {
-        let mut open = self.lock();
-        let Some(shown) = open.as_mut().filter(|open| open.view == view) else {
-            return;
-        };
-        let before = shown.view().lines;
-        shown.cols = Some(cols);
-        if shown.view().lines == before {
-            return;
-        }
-        let (this, host) = (self.clone(), host.clone());
-        tokio::spawn(async move { this.draw(&host, view).await });
+        singleton_float::resized(&self.0, host, params);
     }
 
     /// Takes a `ui/key`. `false` when it isn't of this window.
@@ -379,10 +368,7 @@ impl CommandsView {
 
     /// Takes a `ui/closed`. Whether it was this window.
     pub fn closed(&self, params: &Value) -> bool {
-        let closed = serde_json::from_value(params.clone());
-        closed.is_ok_and(|ViewRef { view: ViewId(view) }| {
-            self.lock().take_if(|open| open.view == view).is_some()
-        })
+        singleton_float::closed(&self.0, params)
     }
 }
 

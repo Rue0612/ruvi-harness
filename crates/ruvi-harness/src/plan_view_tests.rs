@@ -45,3 +45,37 @@ async fn a_page_on_the_screen_is_read_until_it_changes() {
     view.closed(&json!({ "view": 7 }));
     assert!(!view.key(&host, &chats, &key(7, NEXT)));
 }
+
+#[tokio::test]
+async fn showing_twice_reuses_existing_float_and_records_read_page() {
+    let (mut ruvi, chats) = (Ruvi::new(), Chats::default());
+    let view = PlanView::default();
+    let pages: Plan = serde_json::from_value(plan()).unwrap();
+    let (host, answer) = (ruvi.host.clone(), json!({ "view": 7 }));
+    let ((), _) = tokio::join!(
+        view.show(
+            &host,
+            &chats,
+            pages,
+            ("Inline hints".to_owned(), Some("ask")),
+            KeysConfig::default(),
+        ),
+        ruvi.take(methods::UI_OPEN, &answer)
+    );
+
+    let pages: Plan = serde_json::from_value(plan()).unwrap();
+    let ((), updated) = tokio::join!(
+        view.show(
+            &host,
+            &chats,
+            pages,
+            ("Inline hints".to_owned(), Some("keep")),
+            KeysConfig::default(),
+        ),
+        ruvi.take(methods::UI_UPDATE, &Value::Null)
+    );
+    assert_eq!(updated["view"], 7);
+    assert_eq!(updated["title"], "Inline hints › keep  3 of 4");
+    assert!(view.lock().read.contains("h-ask"));
+    assert!(view.lock().read.contains("h-keep"));
+}

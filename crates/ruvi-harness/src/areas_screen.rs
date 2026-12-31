@@ -6,7 +6,7 @@
 //! the user's yes: until then the teams are only in this plugin. The daemon
 //! checks every change, so a name or path it refuses never shows.
 
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use ruvi_plugin_sdk::protocol::{Level, UiConfirmResult, UiKeyParams, ViewId, methods};
 use ruvi_plugin_sdk::tokio::host::Host;
@@ -20,8 +20,9 @@ use crate::areas_cards::{
 };
 use crate::areas_draft::Draft;
 use crate::areas_state::{Areas, Problem, Source, State, USE, question, start, suggested};
-use crate::areas_window::{MARK, SEND, SPLIT, TAKE_OUT, Window};
+use crate::areas_window::{MARK, SEND, SPLIT, TAKE_OUT};
 use crate::plugin::show;
+use crate::singleton_float::{self, FloatHandle};
 
 /// The tab's title.
 const TITLE: &str = "Harness teams";
@@ -54,8 +55,7 @@ pub struct AreasScreen {
 
 impl AreasScreen {
     fn lock(&self) -> MutexGuard<'_, Option<State>> {
-        // A panic while holding the lock leaves the state usable.
-        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+        singleton_float::lock(&self.state)
     }
 
     /// Reads or changes the state, when there is one.
@@ -186,10 +186,12 @@ impl AreasScreen {
 
     /// Takes a `ui/closed`.
     pub fn view_closed(&self, params: &Value) {
-        self.with(|state| {
-            let closed = |window: &mut Window| params["view"].as_u64() == Some(window.view);
-            state.window.take_if(closed);
-        });
+        let _ = singleton_float::closed_in(
+            &self.state,
+            |state| state.as_mut().map(|s| &mut s.window),
+            FloatHandle::view_id,
+            params,
+        );
     }
 
     /// Does what the user chose on a card.

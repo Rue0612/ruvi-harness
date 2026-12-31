@@ -4,7 +4,7 @@
 
 use crate::daemon::Daemon;
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use ruvi_harnessd::client::ClientError;
 
@@ -12,8 +12,7 @@ use crate::daemon::DaemonClient;
 use ruvi_harnessd::supervisor::CANCELLED;
 use ruvi_harnessd::supervisor_sign_in::SIGN_IN_OPEN;
 use ruvi_plugin_sdk::protocol::{
-    Level, METHOD_NOT_FOUND, UiKeyParams, UiOpenResult, UiResizedParams, UiUpdateParams, View,
-    ViewId, ViewKind, ViewRef, methods,
+    Level, METHOD_NOT_FOUND, UiKeyParams, UiUpdateParams, View, ViewId, ViewKind, ViewRef, methods,
 };
 use ruvi_plugin_sdk::tokio::host::Host;
 use serde_json::{Value, json};
@@ -22,6 +21,7 @@ use tokio::sync::{mpsc, watch};
 use crate::mode::{choices, view_key};
 use crate::models_view::ask;
 use crate::sign_in_rows::{Browser, Page, Row, Screen, SignIn, screen};
+use crate::singleton_float::{self, FloatState, Outcome};
 
 #[path = "sign_in_browse.rs"]
 mod browse;
@@ -82,6 +82,35 @@ impl Open {
     }
 }
 
+impl FloatState for Open {
+    fn view_id(&self) -> ViewId {
+        ViewId(self.view)
+    }
+
+    fn set_view_id(&mut self, id: ViewId) {
+        self.view = id.0;
+    }
+
+    fn cols(&self) -> Option<u16> {
+        self.cols
+    }
+
+    fn set_cols(&mut self, cols: Option<u16>) {
+        self.cols = cols;
+    }
+
+    fn render(&mut self) -> View {
+        self.view()
+    }
+
+    fn render_resized(&mut self) -> View {
+        let mut content = self.view();
+        // The user's line stays theirs.
+        content.cursor = None;
+        content
+    }
+}
+
 /// The window, when it is open.
 #[derive(Clone, Default)]
 pub struct SignInView {
@@ -100,8 +129,7 @@ pub(crate) async fn list(socket: &Daemon) -> Result<Vec<SignIn>, String> {
 
 impl SignInView {
     fn lock(&self) -> MutexGuard<'_, Option<Open>> {
-        // A panic while holding the lock leaves the state usable.
-        self.open.lock().unwrap_or_else(PoisonError::into_inner)
+        singleton_float::lock(&self.open)
     }
 
     /// Opens the window: on `agent`, on the only one there is, or on them all.
@@ -116,7 +144,7 @@ impl SignInView {
             .iter()
             .position(|one| Some(one.agent.as_str()) == agent);
         let only = (agents.len() == 1).then_some(0);
-        let mut open = Open {
+        let open = Open {
             view: 0,
             cols: None,
             socket,
@@ -126,117 +154,29 @@ impl SignInView {
             address: None,
             rows: Vec::new(),
         };
-        let existing = {
-            let mut guard = self.lock();
-            if let Some(prev) = guard.take() {
-                open.view = prev.view;
-                open.cols = prev.cols;
-                let content = open.view();
-                *guard = Some(open);
-                Ok((prev, content))
-            } else {
-                Err(open)
-            }
-        };
-        let mut open = match existing {
-            Ok((prev, content)) => {
-                cancel(&prev).await;
-                let update = UiUpdateParams {
-                    view: ViewId(prev.view),
-                    content: content.clone(),
-                };
-                if host
-                    .request::<_, Value>(methods::UI_UPDATE, &update)
-                    .await
-                    .is_ok()
-                {
-                    return;
-                }
-                let reopen = self.lock().take_if(|o| o.view == prev.view);
-                let params = ViewRef {
-                    view: ViewId(prev.view),
-                };
-                let _ = host.request::<_, Value>(methods::UI_CLOSE, &params).await;
-                if let Some(mut reopen) = reopen {
-                    reopen.cols = None;
-                    let content = reopen.view();
-                    self.open_new(host, reopen, content).await;
-                }
-                return;
-            }
-            Err(open) => open,
-        };
-        let content = open.view();
-        self.open_new(host, open, content).await;
-    }
-
-    async fn open_new(&self, host: &Host, mut open: Open, content: View) {
-        match host
-            .request::<_, UiOpenResult>(methods::UI_OPEN, &content)
-            .await
+        let outcome = singleton_float::show_with_hook(&self.open, host, open, |prev| async move {
+            cancel(&prev).await;
+        })
+        .await;
         {
-            Ok(UiOpenResult {
-                view: ViewId(view),
-                cols,
-                ..
-            }) => {
-                open.view = view;
-                let displaced = {
-                    let mut guard = self.lock();
-                    self.shown.send_replace(true);
-                    guard.replace(open)
-                };
-                if let Some(cols) = cols {
-                    self.lay_out(host, view, cols);
-                }
-                if let Some(old) = displaced {
-                    close_open(host, &old).await;
-                }
-            }
-            Err(err) => {
-                {
-                    let guard = self.lock();
-                    if guard.is_none() {
-                        self.shown.send_replace(false);
-                    }
-                }
-                crate::plugin::show(host, true, Level::Error, err.message).await;
-            }
+            let guard = self.lock();
+            self.shown.send_replace(guard.is_some());
+        }
+        if let Some((view, cols)) = outcome.opened_cols() {
+            singleton_float::lay_out(&self.open, host, view, cols);
+        }
+        if let Outcome::Opened {
+            displaced: Some(old),
+            ..
+        } = outcome
+        {
+            cancel(&old).await;
         }
     }
 
     /// Takes a `ui/resized`.
     pub fn resized(&self, host: &Host, params: &Value) {
-        if let Ok(params) = serde_json::from_value::<UiResizedParams>(params.clone()) {
-            self.lay_out(host, params.view.0, params.cols);
-        }
-    }
-
-    /// Draws the window again for `cols` columns, when `view` is its own and
-    /// that changes a line.
-    fn lay_out(&self, host: &Host, view: u64, cols: u16) {
-        let update = {
-            let mut open = self.lock();
-            let Some(shown) = open.as_mut().filter(|o| o.view == view) else {
-                return;
-            };
-            let before = shown.screen().lines;
-            shown.cols = Some(cols);
-            if shown.screen().lines == before {
-                return;
-            }
-            let mut content = shown.view();
-            // The user's line stays theirs.
-            content.cursor = None;
-            UiUpdateParams {
-                view: ViewId(view),
-                content,
-            }
-        };
-        let host = host.clone();
-        tokio::spawn(async move {
-            let _ = host.request::<_, Value>(methods::UI_UPDATE, &update).await;
-        });
+        singleton_float::resized(&self.open, host, params);
     }
 
     /// Follows how many times each agent was signed in, from any window.

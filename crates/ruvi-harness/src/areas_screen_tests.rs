@@ -285,3 +285,26 @@ async fn closing_goes_back_to_the_map_only_when_it_came_from_there() {
         assert_eq!(rig.screen.flow_closed(&flow), from_map);
     }
 }
+
+#[tokio::test]
+async fn reopening_a_team_window_reuses_the_existing_float() {
+    let mut rig = Rig::new();
+    let _asked = fake(rig.dir.path(), &answers());
+    let _ = rig.open().await;
+    rig.press("team-1", OPEN, "");
+    let view = json!({ "view": VIEW });
+    let first = rig.ruvi.take(methods::UI_OPEN, &view).await;
+    assert_eq!(first["title"], "Team App");
+    drop(rig.screen.turn.lock().await);
+
+    rig.press("team-2", OPEN, "");
+    let updated = rig.ruvi.take(methods::UI_UPDATE, &Value::Null).await;
+    assert_eq!(updated["view"], VIEW);
+    assert_eq!(updated["title"], "Team Host");
+    drop(rig.screen.turn.lock().await);
+    let active = rig
+        .screen
+        .with(|state| state.window.as_ref().map(|w| (w.view, w.team)))
+        .flatten();
+    assert_eq!(active, Some((VIEW, 2)));
+}

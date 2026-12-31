@@ -140,3 +140,29 @@ fn a_long_command_is_not_cut() {
     let (lines, _) = open.lines();
     assert!(lines.iter().any(|(line, _)| line[0].text == long));
 }
+
+#[tokio::test]
+async fn showing_twice_reuses_the_existing_float() {
+    let dir = tempfile::tempdir().unwrap();
+    let answers = [
+        ("access/list", list(&["./gen.sh"])),
+        ("access/list", list(&["make"])),
+    ];
+    fake_calls(dir.path(), &answers);
+    let mut ruvi = Ruvi::new();
+    let (view, _) = open(dir.path(), &mut ruvi).await;
+
+    let (shown, host, socket) = (
+        view.clone(),
+        ruvi.host.clone(),
+        dir.path().join("daemon.sock"),
+    );
+    let keys = KeysConfig::default();
+    let reopen =
+        tokio::spawn(async move { shown.show(&host, socket.into(), "/p".into(), keys).await });
+    let updated = ruvi.take(methods::UI_UPDATE, &Value::Null).await;
+    assert_eq!(updated["view"], VIEW);
+    assert!(has(&updated, "make"));
+    reopen.await.unwrap();
+    assert_eq!(view.lock().as_ref().unwrap().view, VIEW);
+}

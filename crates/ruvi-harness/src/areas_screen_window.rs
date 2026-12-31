@@ -3,9 +3,7 @@
 
 use std::collections::BTreeSet;
 
-use ruvi_plugin_sdk::protocol::{
-    Level, UiOpenResult, UiResizedParams, UiUpdateParams, ViewId, ViewRef, methods,
-};
+use ruvi_plugin_sdk::protocol::{Level, UiResizedParams, UiUpdateParams, ViewId, ViewRef, methods};
 use ruvi_plugin_sdk::tokio::host::Host;
 use serde::Deserialize;
 use serde_json::Value;
@@ -13,6 +11,7 @@ use serde_json::Value;
 use super::AreasScreen;
 use crate::areas_window::{self as window, Window};
 use crate::plugin::show;
+use crate::singleton_float;
 
 impl AreasScreen {
     /// Takes a `ui/resized`.
@@ -50,36 +49,42 @@ impl AreasScreen {
             let counts = s.counts.as_ref();
             window::list(&s.draft, counts, team, &marked, &s.source.keys, None)
         });
-        let Some((list, lines)) = listed.flatten() else {
+        let Some((_list, lines)) = listed.flatten() else {
             return;
         };
         if lines.is_empty() {
             let empty = "this team has no folder yet: add one on its card".to_owned();
             return show(host, true, Level::Info, empty).await;
         }
-        match host
-            .request::<_, UiOpenResult>(methods::UI_OPEN, &list)
-            .await
-        {
-            Ok(UiOpenResult {
-                view: ViewId(view),
-                cols,
-                ..
-            }) => {
-                self.with(|state| {
-                    state.window = Some(Window {
-                        view,
-                        cols: None,
-                        team,
-                        marked,
-                        lines,
-                    });
-                });
-                if let Some(cols) = cols {
-                    self.lay_out(host, view, cols);
-                }
-            }
-            Err(err) => show(host, true, Level::Error, err.message).await,
+        let window = Window {
+            view: 0,
+            cols: None,
+            team,
+            marked,
+            lines,
+        };
+        let outcome = singleton_float::show_in_with(
+            &self.state,
+            |state| state.as_mut().map(|s| &mut s.window),
+            |state, window| {
+                let state = state.as_ref()?;
+                let (view, lines) = window::list(
+                    &state.draft,
+                    state.counts.as_ref(),
+                    window.team,
+                    &window.marked,
+                    &state.source.keys,
+                    window.cols,
+                )?;
+                window.lines = lines;
+                Some(view)
+            },
+            host,
+            window,
+        )
+        .await;
+        if let Some((view, cols)) = outcome.opened_cols() {
+            self.lay_out(host, view.0, cols);
         }
     }
 

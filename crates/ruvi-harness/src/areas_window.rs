@@ -4,13 +4,14 @@
 use std::collections::BTreeSet;
 
 use ruvi_harnessd::config::TeamKeys;
-use ruvi_plugin_sdk::protocol::{Style, View, ViewKind};
+use ruvi_plugin_sdk::protocol::{Style, View, ViewId, ViewKind};
 
 use crate::agents_map_cards::count;
 use crate::areas_cards::Counts;
 use crate::areas_draft::Draft;
 use crate::fit;
 use crate::mode::{span, view_key};
+use crate::singleton_float::FloatHandle;
 
 /// What the window sends.
 pub const MARK: &str = "mark";
@@ -72,6 +73,24 @@ impl Window {
         } else {
             self.marked.clone()
         }
+    }
+}
+
+impl FloatHandle for Window {
+    fn view_id(&self) -> ViewId {
+        ViewId(self.view)
+    }
+
+    fn set_view_id(&mut self, id: ViewId) {
+        self.view = id.0;
+    }
+
+    fn cols(&self) -> Option<u16> {
+        self.cols
+    }
+
+    fn set_cols(&mut self, cols: Option<u16>) {
+        self.cols = cols;
     }
 }
 

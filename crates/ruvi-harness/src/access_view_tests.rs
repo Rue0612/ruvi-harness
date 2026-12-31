@@ -184,3 +184,43 @@ async fn a_change_that_cant_be_shown_can_only_be_denied() {
     assert_eq!(asking.await.unwrap(), Answer::Denied);
     assert_eq!(answers(&asked)[0]["allow"], Value::Null);
 }
+
+#[tokio::test]
+async fn concurrent_ask_closes_displaced_float_and_resolves_prior_to_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut ruvi = Ruvi::new();
+    let view = AccessView::default();
+
+    let (v1, h1, s1) = (
+        view.clone(),
+        ruvi.host.clone(),
+        dir.path().join("daemon.sock"),
+    );
+    let t1 = tokio::spawn(async move { v1.ask(&h1, s1.into(), access()).await });
+    let (v2, h2, s2) = (
+        view.clone(),
+        ruvi.host.clone(),
+        dir.path().join("daemon.sock"),
+    );
+    let t2 = tokio::spawn(async move { v2.ask(&h2, s2.into(), access()).await });
+
+    let c1 = ruvi.call().await;
+    let c2 = ruvi.call().await;
+    assert_eq!(c1["method"], methods::UI_OPEN);
+    assert_eq!(c2["method"], methods::UI_OPEN);
+
+    ruvi.host
+        .complete(&json!({ "id": c1["id"], "result": { "view": 10 } }));
+    ruvi.host
+        .complete(&json!({ "id": c2["id"], "result": { "view": 11 } }));
+
+    let closed = ruvi.take(methods::UI_CLOSE, &Value::Null).await;
+    let closed_view = closed["view"].as_u64().unwrap();
+    assert!(closed_view == 10 || closed_view == 11, "{closed}");
+    let active_view = view.lock().as_ref().unwrap().view;
+    assert_ne!(active_view, closed_view);
+
+    view.closed(&json!({ "view": active_view }));
+    assert_eq!(t1.await.unwrap(), Answer::Back);
+    assert_eq!(t2.await.unwrap(), Answer::Back);
+}
