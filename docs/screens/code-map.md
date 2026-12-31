@@ -12,23 +12,23 @@ Ruvi draws both views and moves in them; its page is [The parts of a program](ht
 
 ## States
 
-![The folders of a program, with a dot on what changed](https://raw.githubusercontent.com/Rue0612/ruvi-media/5255a04fa80fa8b605a4588b2b6806568f266833/ruvi-harness/code-map/folders.png)
+![The folders of a program, with a dot on what changed](https://raw.githubusercontent.com/Rue0612/ruvi-media/ffb06af1c5ff4f4974c6b673e26b36919db0a763/ruvi-harness/code-map/folders.png)
 
-![Into a folder, a part and one that it uses, then from above and back](https://raw.githubusercontent.com/Rue0612/ruvi-media/8ac268af74bde1b8c04bccd18c48a2885eb836e1/ruvi-harness/code-map/walk.gif)
+![Into a folder, a part and one that it uses, then from above and back](https://raw.githubusercontent.com/Rue0612/ruvi-media/ffb06af1c5ff4f4974c6b673e26b36919db0a763/ruvi-harness/code-map/walk.gif)
 
-![One part, with what it is for and what changed](https://raw.githubusercontent.com/Rue0612/ruvi-media/8ac268af74bde1b8c04bccd18c48a2885eb836e1/ruvi-harness/code-map/one-part.png)
+![One part, with what it is for and what changed](https://raw.githubusercontent.com/Rue0612/ruvi-media/ffb06af1c5ff4f4974c6b673e26b36919db0a763/ruvi-harness/code-map/one-part.png)
 
 `o` asks how to organize the folders.
 
-![The three ways](https://raw.githubusercontent.com/Rue0612/ruvi-media/8ac268af74bde1b8c04bccd18c48a2885eb836e1/ruvi-harness/code-map/ways.png)
+![The three ways](https://raw.githubusercontent.com/Rue0612/ruvi-media/ffb06af1c5ff4f4974c6b673e26b36919db0a763/ruvi-harness/code-map/ways.png)
 
-![Another way](https://raw.githubusercontent.com/Rue0612/ruvi-media/8ac268af74bde1b8c04bccd18c48a2885eb836e1/ruvi-harness/code-map/another-way.png)
+![Another way](https://raw.githubusercontent.com/Rue0612/ruvi-media/ffb06af1c5ff4f4974c6b673e26b36919db0a763/ruvi-harness/code-map/another-way.png)
 
-![While the agent works](https://raw.githubusercontent.com/Rue0612/ruvi-media/8ac268af74bde1b8c04bccd18c48a2885eb836e1/ruvi-harness/code-map/agent-works.png)
+![While the agent works](https://raw.githubusercontent.com/Rue0612/ruvi-media/ffb06af1c5ff4f4974c6b673e26b36919db0a763/ruvi-harness/code-map/agent-works.png)
 
 What comes out is seen on the map before it counts.
 
-![Suggested folders](https://raw.githubusercontent.com/Rue0612/ruvi-media/8ac268af74bde1b8c04bccd18c48a2885eb836e1/ruvi-harness/code-map/suggested.png)
+![Suggested folders](https://raw.githubusercontent.com/Rue0612/ruvi-media/ffb06af1c5ff4f4974c6b673e26b36919db0a763/ruvi-harness/code-map/suggested.png)
 
 | State | On screen |
 | --- | --- |
