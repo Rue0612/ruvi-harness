@@ -13,6 +13,7 @@ number = "T8.2"
 name = "GitHub plugin"
 stage = "Now"
 needs = ["T8.1"]
+adr = "0107"
 
 [[task]]
 name = "Sign in on two computers"

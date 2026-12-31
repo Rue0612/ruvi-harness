@@ -7,8 +7,7 @@ use super::*;
 #[test]
 fn parse_subcommands() {
     assert_eq!(parse(""), Ok(Subcommand::Home), "bare :harness is the home");
-    assert_eq!(parse("map"), Ok(Subcommand::Map));
-    assert_eq!(parse("plan"), Ok(Subcommand::Plan));
+    assert_eq!(parse("project"), Ok(Subcommand::Project));
     assert_eq!(parse("teams"), Ok(Subcommand::Teams));
     assert_eq!(parse("sign-in"), Ok(Subcommand::SignIn(None)));
     assert_eq!(
@@ -246,7 +245,7 @@ fn start_without_a_name_asks_for_an_agent() {
 
 #[test]
 fn a_subcommand_is_typed_in_any_case_and_keeps_its_argument() {
-    assert_eq!(parse("MAP"), Ok(Subcommand::Map));
+    assert_eq!(parse("PROJECT"), Ok(Subcommand::Project));
     assert_eq!(
         parse("Open Claude-1"),
         Ok(Subcommand::Open("Claude-1".to_owned()))

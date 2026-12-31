@@ -53,10 +53,11 @@ pub fn decide<'p>(
     peer: Option<&mut (dyn PeerAsk + 'p)>,
     request: &PermissionRequest,
 ) -> PermissionDecision {
+    let reason = ctx.activity.reason_of(request);
     let decision = match (ctx.mode, peer) {
         (ExecutionMode::Plan, _) | (_, None) => PermissionDecision::Deny,
         (ExecutionMode::Build, Some(peer)) => {
-            match confirm_params(ctx.info, request, ctx.timeout) {
+            match confirm_params(ctx.info, request, &reason, ctx.timeout) {
                 None => PermissionDecision::TooLong,
                 Some(params) => {
                     let waits = !peer.keeps(AGENT_CONFIRM);
@@ -99,11 +100,13 @@ fn answer(answer: Option<&Value>) -> PermissionDecision {
 
 /// The `agent/confirm` params for one request, with hidden characters made
 /// visible. `None` when the question could not carry the whole call. Only a
-/// summary next to the input is cut, because the input says it all.
+/// summary next to the input is cut, because the input says it all. `reason`
+/// has its own field, so nobody takes it for a part of the call.
 #[must_use]
 pub fn confirm_params(
     info: &AgentInfo,
     request: &PermissionRequest,
+    reason: &str,
     timeout: Duration,
 ) -> Option<Value> {
     let input = if request.input.is_null() {
@@ -125,6 +128,7 @@ pub fn confirm_params(
             "tool": tool,
             "summary": cut(&summary, SUMMARY_LIMIT),
             "input": input,
+            "reason": reason,
             "timeoutSecs": timeout.as_secs(),
         })
     })

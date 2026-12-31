@@ -1,6 +1,7 @@
 //! The user's rules and the project's reach every new conversation, and no
 //! agent changes what another one is told (decision 0090).
 
+use ruvi_harnessd::agent_rules::SAY_WHY;
 use serde_json::{Value, json};
 
 use super::saved_chats::{ask, on};
@@ -49,6 +50,7 @@ pub fn every_conversation_starts_with_the_rules() {
     let second = start_agent(&sup, fx);
     for id in [&first, &second] {
         let told = told(id);
+        assert!(told.starts_with(SAY_WHY), "{told}");
         assert!(told.contains(OWN) && told.contains(SAVED.trim()), "{told}");
         assert!(!told.contains(COMMITTED.trim()), "{told}");
         assert!(!told.contains(HOSTILE.trim()), "{told}");
