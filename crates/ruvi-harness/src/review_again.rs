@@ -15,6 +15,7 @@ use tokio::sync::Mutex as Turn;
 
 use ruvi_plugin_sdk::protocol::methods;
 
+use crate::review::Work;
 use crate::review_heads::{Agent, lock};
 use crate::review_proofs::{OpenedReview, prove};
 use crate::review_rejoin::{changed_nodes, rejoin};
@@ -147,6 +148,21 @@ impl Tests {
     pub(crate) fn waiting(&self, review: u64) -> Option<Arc<OpenedReview>> {
         let state = lock(&self.0);
         state.open.get(&review).map(|w| Arc::clone(&w.opened))
+    }
+
+    /// The files of `work` that an open review of its project changes too.
+    pub(crate) fn also_changed(&self, work: &Work) -> BTreeSet<String> {
+        let (root, _) = resolve((work.target.project_root.clone(), String::new()));
+        let paths = |work: &Work| -> BTreeSet<String> {
+            let changes = work.plan.changes.iter();
+            changes.map(|change| change.path.clone()).collect()
+        };
+        let own = paths(work);
+        let state = lock(&self.0);
+        let open = state.open.values().filter(|other| other.agent.0 == root);
+        open.flat_map(|other| paths(&other.opened.work))
+            .filter(|path| own.contains(path))
+            .collect()
     }
 
     /// The open reviews that count on the code accepted in `review`: all of
