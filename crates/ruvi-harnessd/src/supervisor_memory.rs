@@ -7,7 +7,7 @@ use crate::agent_memory_search::{AgentNotes, NotesTask};
 use crate::agent_shell_git::ShellGit;
 use crate::agent_surgical::SurgicalReads;
 use crate::agent_test_note::{AgentWork, WorkSource};
-use crate::agent_test_record::TestRecord;
+use crate::agent_test_record::{TestMemory, TestRecord};
 use crate::agent_zone_c::CommandConsole;
 use crate::agents::AgentSlot;
 use crate::supervisor::Supervisor;
@@ -68,21 +68,24 @@ impl Supervisor {
         )
     }
 
-    /// Records the test runs of the agent `id` of the project at `root`,
-    /// unless the memory is off there.
+    /// Watches the test runs of the agent `id` of the project at `root`, and
+    /// records them in its memory unless that is off.
     pub(crate) fn test_record(
         &self,
         (root, id): (&Path, &str),
         git: &Arc<ShellGit>,
         hasher: &Arc<dyn CommandConsole>,
-    ) -> Option<TestRecord> {
-        let memory = self.memories.of(root, &self.config.memory)?;
-        let work = Box::new(WorkOfAgent {
-            supervisor: self.clone(),
-            root: root.to_path_buf(),
-            id: id.to_owned(),
+    ) -> TestRecord {
+        let memory = self.memories.of(root, &self.config.memory);
+        let memory = memory.map(|memory| TestMemory {
+            memory,
+            work: Box::new(WorkOfAgent {
+                supervisor: self.clone(),
+                root: root.to_path_buf(),
+                id: id.to_owned(),
+            }),
         });
-        Some(TestRecord::new(memory, git, hasher, work))
+        TestRecord::new(git, hasher, memory)
     }
 }
 

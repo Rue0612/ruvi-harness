@@ -123,6 +123,7 @@ fn wrong_texts(task: usize, at: &Task) -> impl Iterator<Item = Problem> {
         ("name", Some(&at.name), MAX_TEXT_CHARS),
         ("stage", at.stage.as_ref(), MAX_TEXT_CHARS),
         ("owner", at.owner.as_ref(), MAX_TEXT_CHARS),
+        ("team", at.team.as_ref(), MAX_ID_CHARS),
         ("service", source.map(|from| &from.service), MAX_ID_CHARS),
         ("source's id", source.map(|from| &from.id), MAX_ID_CHARS),
     ];

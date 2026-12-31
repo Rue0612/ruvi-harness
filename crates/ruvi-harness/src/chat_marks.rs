@@ -57,9 +57,9 @@ impl Mark {
             ChatBlockKind::ReviewEnded => "how a review of your work ended",
             ChatBlockKind::Question => "a question you asked",
             ChatBlockKind::Permission => "a question about a tool you asked to run",
-            ChatBlockKind::Task | ChatBlockKind::Subtask => "work of another agent",
             ChatBlockKind::Notice => "a note from the harness",
             ChatBlockKind::Warning => "a warning from the harness",
+            ChatBlockKind::Task | ChatBlockKind::Subtask => "an agent you opened",
         };
         name.to_owned()
     }

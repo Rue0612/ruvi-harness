@@ -15,6 +15,8 @@ fn source(daemon: &Daemon) -> Source {
         root: daemon.root(),
         socket: daemon.socket().into(),
         delete_key: "d".to_owned(),
+        to_review: HashSet::new(),
+        reviews: ReviewWaits::default(),
     }
 }
 
@@ -85,12 +87,22 @@ fn a_line_says_which_chat_it_is() {
         chat("claude-10", Some("Fix\nthe \u{1b}[31mbug"), true),
         chat("b-1", None, false),
     ];
-    let lines = json!({ "lines": lines(&chats, 7200, None) });
+    let to_review = HashSet::new();
+    let plain = json!({ "lines": lines(&chats, &to_review, 7200, None) });
     assert_eq!(
-        texts(&lines),
+        texts(&plain),
         [
             "claude-10  running  Fix the [31mbug",
             "b-1        2 h ago  no message yet"
+        ]
+    );
+    let to_review = HashSet::from(["b-1".to_owned()]);
+    let marked = json!({ "lines": lines(&chats, &to_review, 7200, None) });
+    assert_eq!(
+        texts(&marked),
+        [
+            "claude-10  running             Fix the [31mbug",
+            "b-1        2 h ago  to review  no message yet"
         ]
     );
 }
@@ -130,7 +142,7 @@ fn delete_dialog_is_fail_closed_and_bounded() {
     assert_eq!(choice, STOP_AND_DELETE_CHOICE);
     assert_eq!(dialog.choices[1].label, "Stop and delete");
     assert_eq!(dialog.choices[1].shortcut, None);
-    assert!(dialog.message.contains(NO_MESSAGE));
+    assert!(dialog.message.contains(crate::chats_view_rows::NO_MESSAGE));
     assert!(dialog.message.contains("currently running"));
 
     let huge = Saved {
@@ -280,6 +292,8 @@ async fn running_chat_prompts_stop_and_delete() {
         root: dir.path().to_path_buf(),
         socket: socket.into(),
         delete_key: "d".to_owned(),
+        to_review: HashSet::new(),
+        reviews: ReviewWaits::default(),
     };
     let shown = view.clone();
     let opening = tokio::spawn(async move { shown.show(&host, src).await });
@@ -347,6 +361,8 @@ async fn post_delete_refresh_failure_warns_and_closes_stale_float() {
         root: dir.path().to_path_buf(),
         socket: socket.clone().into(),
         delete_key: "d".to_owned(),
+        to_review: HashSet::new(),
+        reviews: ReviewWaits::default(),
     };
     let shown = view.clone();
     let opening = tokio::spawn(async move { shown.show(&host, src).await });
@@ -399,7 +415,7 @@ fn a_long_title_is_cut_to_the_window() {
         last_used: 0,
         running: true,
     }];
-    let lines = json!({ "lines": lines(&chats, 7200, Some(40)) });
+    let lines = json!({ "lines": lines(&chats, &HashSet::new(), 7200, Some(40)) });
     let line = &texts(&lines)[0];
     assert_eq!(line, "claude-1  running  Make the windows of…");
     assert!(crate::fit::width(line) <= 40);

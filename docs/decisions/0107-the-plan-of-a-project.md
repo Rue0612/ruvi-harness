@@ -1,6 +1,6 @@
 # 0107. The plan of a project
 
-Accepted, 2026-12-29.
+Accepted, 2026-12-29. [0119](./0119-one-list-of-tasks.md) links its tasks to the agents and teams that work on them.
 
 **Decision:**
 - **Each project can have a plan of its own:** tasks with a name, and optionally a number, a stage, what they need, an owner, a state and a source. In the code it is a `roadmap`, because `plan` is the work of one team ([0030](./0030-team-plan-format.md)).

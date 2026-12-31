@@ -31,6 +31,7 @@ It takes no arguments, so an agent can't point it at other files.
 - It's taken before and after the check, and cached only if both match.
 - No cache when a file can't be hashed or there are too many, or when a step couldn't run, such as the check without a downloaded crate.
 - Ignored files don't count, so a build script that reads one can leave an old report. Any edit fixes that.
+- `shell_cargo` does the same with `cargo test`, for one agent and the same arguments: tests that all passed don't run again until a file changes. A failure always runs again ([decision 0122](./decisions/0122-an-agent-runs-a-passing-test-once.md)).
 
 **Rejected:** one agent using the report or the test results of another, as Ruvi's decision 0016 planned (2026-12-30). The answer is as short either way, so it saves time and no tokens. And an agent could change an ignored file, such as a built one, so that others read a false pass.
 

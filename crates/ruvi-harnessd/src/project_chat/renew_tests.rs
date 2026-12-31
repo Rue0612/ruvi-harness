@@ -21,7 +21,9 @@ fn chat(ago: u64, talk: Talk) -> Chat {
         unread: false,
         memory: 3,
         works_for: WorksFor::default(),
+        plan_task: None,
         talk,
+        opened: None,
     }
 }
 

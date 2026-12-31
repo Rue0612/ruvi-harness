@@ -253,6 +253,9 @@ impl Plugin {
         if let Some(access) = self.waits.find_access(&id) {
             return self.answer_access(access, map);
         }
+        if let Some(one) = self.waits.reviews().find(&id) {
+            return self.open_review(one.id, map);
+        }
         let Some(waits) = self.waits.find(&id) else {
             return self.tell_user(Level::Info, NOT_WAITING);
         };
@@ -308,12 +311,40 @@ impl Plugin {
         });
     }
 
-    /// Takes a `chat/map`: shows the map, on the card of the chat's agent
-    /// when it has one.
-    pub(super) fn chat_map(&self, params: Value) {
-        let Ok(ChatMapParams { tab, .. }) = serde_json::from_value(params) else {
+    /// Opens the chat of the agent `id`, which opens the review of its work,
+    /// or shows the `map`.
+    fn open_review(&self, id: String, map: bool) {
+        if map {
+            return self.open_map();
+        }
+        let Some((project_root, session)) = self.project() else {
             return;
         };
+        let target = Target {
+            id,
+            project_root,
+            socket: session.socket(),
+        };
+        let opened = open_chat(
+            self.host.clone(),
+            self.chats.clone(),
+            target,
+            self.chat_start(),
+        );
+        tokio::spawn(opened);
+    }
+
+    /// Takes a `chat/map`: shows the map, on the card of the chat's agent
+    /// when it has one, or of the agent whose line is selected.
+    pub(super) fn chat_map(&self, params: Value) {
+        let Ok(ChatMapParams { tab, block }) = serde_json::from_value(params) else {
+            return;
+        };
+        if let Some((root, id)) = block.and_then(|block| self.chats.agent_at(tab.0, block)) {
+            let root = root.canonicalize().unwrap_or(root);
+            self.show_map(|map, host| async move { map.go_to_agent(&host, &root, &id).await });
+            return;
+        }
         let agent = self.chats.in_tab(tab.0);
         match agent.and_then(|agent| self.waits.about(&agent)) {
             Some(about) => self.show_card(about),

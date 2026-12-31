@@ -45,10 +45,13 @@ fn propose(
     thread::scope(|scope| {
         let user = scope.spawn(|| {
             let mut asked = Vec::new();
-            incoming.answer_with(|question| {
-                asked.push(question.clone());
-                choice
-            });
+            incoming.answer_with(
+                |question| {
+                    asked.push(question.clone());
+                    choice
+                },
+                |_| {},
+            );
             asked
         });
         let answer = tool.propose(&json!({ "plan": plan }));

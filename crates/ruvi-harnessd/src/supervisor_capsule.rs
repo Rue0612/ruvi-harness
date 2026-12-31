@@ -12,8 +12,8 @@ use crate::backend::TurnReport;
 use crate::git_reader::ObjectId;
 use crate::supervisor::{INTERNAL_ERROR, RpcError, Supervisor, WORKTREE_ERROR, err_code};
 use crate::supervisor_project_chat::is_project_chat;
-use crate::worktrees::project_key;
 use crate::worktrees::tree_now::Work;
+use crate::worktrees::{WorktreeStore, project_key};
 
 impl Supervisor {
     /// Gives the chat its capsule when its first turn starts, so what the
@@ -89,7 +89,20 @@ impl Supervisor {
         let problem = |err| err_code(WORKTREE_ERROR)(err);
         let store = self.open_store(repo_root)?;
         let range = store.review_range(id).map_err(problem)?;
-        let commit = self.with_accepted(&store, &range.fork, &range.tip)?;
+        self.work_after(&store, id, &range.fork, &range.tip)
+    }
+
+    /// The same for the work after the commit `start`, of the branch with
+    /// `tip`.
+    pub(crate) fn work_after(
+        &self,
+        store: &WorktreeStore,
+        id: &str,
+        start: &str,
+        tip: &str,
+    ) -> Result<(ObjectId, String, Work), RpcError> {
+        let problem = |err| err_code(WORKTREE_ERROR)(err);
+        let commit = self.with_accepted(store, start, tip)?;
         let base = store.tree_of(commit.as_str()).map_err(problem)?;
         let work = store.work_since(id, &base).map_err(problem)?;
         Ok((commit, base, work))

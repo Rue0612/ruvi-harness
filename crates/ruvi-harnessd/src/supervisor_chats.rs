@@ -24,8 +24,8 @@ pub(crate) const CHAT_METHODS: &str = "chat/";
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct ChatListParams {
-    repo_path: PathBuf,
+pub(crate) struct ChatListParams {
+    pub(crate) repo_path: PathBuf,
 }
 
 #[derive(Deserialize)]
@@ -70,6 +70,7 @@ impl Supervisor {
             "chat/reviewed" => self.handle_chat_reviewed(params),
             "chat/save" => self.handle_chat_save(params),
             "chat/list" => self.handle_chat_list(params),
+            "chat/waiting" => self.handle_chat_waiting(params),
             "chat/read" => self.handle_chat_read(params),
             "chat/place" => self.handle_chat_place(params),
             "chat/delete" => self.handle_chat_delete(params),
@@ -92,20 +93,36 @@ impl Supervisor {
     fn handle_chat_save(&self, params: Value) -> RpcResult {
         let req: ChatSaveParams = parse_params(params)?;
         let key = self.chat_key(&req.chat)?;
-        let mut req = req;
-        if is_project_chat(&req.chat.id) {
+        let saved = self.save_blocks(&key, req.blocks);
+        Ok(json!({ "saved": saved.map_err(err_code(CHAT_ERROR))? }))
+    }
+
+    /// Keeps `blocks` of the chat, on the disk unless its text must not be
+    /// there. `false` when the chat is gone.
+    pub(crate) fn save_blocks(
+        &self,
+        key: &ChatKey,
+        mut blocks: Vec<Block>,
+    ) -> Result<bool, ChatError> {
+        let in_memory = self.is_only_in_memory(key);
+        if in_memory || is_project_chat(key.id()) {
             let now = now();
-            req.blocks.iter_mut().for_each(|block| block.at = Some(now));
-            if self.keeps_project_chat_in_memory() {
-                self.project_chats.unsaved.save(&key, req.blocks);
-                return Ok(json!({ "saved": true }));
+            for block in &mut blocks {
+                block.at = Some(now);
             }
         }
-        let saved = self
-            .chats
-            .save(&key, &req.blocks)
-            .map_err(err_code(CHAT_ERROR))?;
-        Ok(json!({ "saved": saved }))
+        if in_memory {
+            self.project_chats.unsaved.save(key, blocks);
+            return Ok(true);
+        }
+        self.chats.save(key, &blocks)
+    }
+
+    /// Whether the chat holds messages of the project's chat that must not
+    /// go to the disk: it is that chat, or an agent has one of them.
+    fn is_only_in_memory(&self, key: &ChatKey) -> bool {
+        let has_some = is_project_chat(key.id()) || self.project_chats.agents.has(key);
+        has_some && self.keeps_project_chat_in_memory()
     }
 
     /// Keeps the commit the user's reviews of the agent's work got to.
@@ -128,6 +145,7 @@ impl Supervisor {
                 chat.reviewed_test = test;
             })
             .map_err(err_code(CHAT_ERROR))?;
+        self.opened_was_reviewed(store.repo_root(), &key);
         Ok(json!({}))
     }
 
@@ -143,6 +161,7 @@ impl Supervisor {
                 "model": chat.model,
                 "title": chat.title,
                 "lastUsed": chat.last_used,
+                "planTask": chat.plan_task,
                 "running": self.is_running(&root, &chat.id),
             })
         });
@@ -166,7 +185,7 @@ impl Supervisor {
     fn handle_chat_read(&self, params: Value) -> RpcResult {
         let req: ChatReadParams = parse_params(params)?;
         let key = self.chat_key(&req.chat)?;
-        if is_project_chat(&req.chat.id) && self.keeps_project_chat_in_memory() {
+        if self.is_only_in_memory(&key) {
             return Ok(json!(self.project_chats.unsaved.read(&key, req.from)));
         }
         let page = self
@@ -200,6 +219,7 @@ impl Supervisor {
             let store = self.open_store(&root)?;
             self.forget_project_chat(&store, &key);
         }
+        self.forget_opened(&key);
         // Only an empty one goes: what `chat/place` made and no agent used.
         let _ = std::fs::remove_dir(self.place_of_chat(&root, &req.chat.id));
         Ok(json!({ "deleted": req.chat.id }))
@@ -224,6 +244,7 @@ impl Supervisor {
             chat.title = chat.title.take().or(title);
             chat.last_used = now();
             (chat.remade, chat.unread) = (false, false);
+            self.project_chats.agents.learn(&slot.info.repo_root, chat);
         });
         if let Err(err) = kept {
             eprintln!("ruvi-harnessd: chat `{}`: {err}", slot.chat.id());
@@ -242,15 +263,19 @@ impl Supervisor {
     }
 
     /// Ends the agent of `slot` when it is a team's and its team doesn't use
-    /// it, so talking to it or reviewing its work holds no place. Its chat
-    /// starts it again. One cut off by the egress kill-switch stays refused.
+    /// it, or when the project's chat opened it, so talking to it or
+    /// reviewing its work holds no place. Its chat starts it again, which
+    /// takes a saved chat. One cut off by the egress kill-switch stays
+    /// refused.
     pub(crate) fn close_if_idle(&self, slot: &AgentSlot) {
         let info = &slot.info;
         let team = self
             .chats
             .load(&slot.chat)
             .is_ok_and(|chat| chat.works_for == WorksFor::Team);
-        if team && !slot.proxy_killed() && !self.goals.at_work(&info.repo_root, &info.id) {
+        let opened = self.config.saved_chats_days > 0 && self.project_chats.agents.has(&slot.chat);
+        let rests = opened || team && !self.goals.at_work(&info.repo_root, &info.id);
+        if rests && !slot.proxy_killed() {
             self.close_agent(&info.repo_root, &info.id);
         }
     }
@@ -262,6 +287,7 @@ impl Supervisor {
         if let Err(err) = self.chats.tidy(key, days, awaited) {
             eprintln!("ruvi-harnessd: chat `{}` is not deleted: {err}", key.id());
         }
+        self.forget_deleted_opened();
     }
 
     /// Deletes the chats and the explanations of every project that were not
@@ -273,6 +299,7 @@ impl Supervisor {
             eprintln!("ruvi-harnessd: old chats are not deleted: {err}");
         }
         self.tidy_project_chats();
+        self.forget_deleted_opened();
         forget_unused(self.collective.data_dir(), DAY * days);
     }
 }

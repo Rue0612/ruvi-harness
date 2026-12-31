@@ -313,6 +313,7 @@ impl Supervisor {
             confirm: true,
             keep: false,
             cancelled: None,
+            message: None,
             diagnostics: None,
             marked: Vec::new(),
         };
