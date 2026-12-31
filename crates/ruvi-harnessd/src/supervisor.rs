@@ -338,6 +338,7 @@ impl Supervisor {
             "agent/cancel" => self.handle_agent_cancel(params),
             "agent/stop" => self.handle_agent_stop(params),
             "agent/accepted" => self.handle_agent_accepted(params),
+            "agent/allow" => self.handle_agent_allow(params),
             "agent/list" => Ok(self.handle_agent_list(&params)),
             "agent/model" => self.handle_agent_model(params),
             "model/list" => Ok(self.handle_model_ask(&params)),

@@ -20,9 +20,9 @@ const REFUSED: &str = "The user did not allow this call.";
 pub const TOOL: &str = "Bash";
 /// Its input. The driver counts how often it ran it.
 pub const COMMAND: &str = "echo ran >> runs";
-const RUNS: &str = "runs";
+pub const RUNS: &str = "runs";
 /// Where the agent keeps what its calls answered.
-const HEARD: &str = "heard";
+pub const HEARD: &str = "heard";
 
 /// Whether an agent got the user's answer.
 pub fn is_answer(prompt: &str) -> bool {
@@ -32,7 +32,21 @@ pub fn is_answer(prompt: &str) -> bool {
 /// Whether `prompt` is for [`work`].
 pub fn needs_a_yes(prompt: &Value) -> bool {
     let prompt = prompt.as_str().unwrap_or_default();
-    is_answer(prompt) || prompt.contains(&format!("Your task, `{TASK}`"))
+    is_answer(prompt) || prompt.contains(&part())
+}
+
+/// What makes an agent do [`TASK`].
+pub fn part() -> String {
+    format!("Your task, `{TASK}`")
+}
+
+/// Whether the one call in `asks` is the driver's.
+pub fn is_the_call(asks: &Value) {
+    let asks = asks.as_array().unwrap();
+    assert_eq!(asks.len(), 1, "{asks:?}");
+    assert_eq!(asks[0]["tool"], TOOL);
+    let input = json!({ "command": COMMAND }).to_string();
+    assert_eq!(asks[0]["input"], input);
 }
 
 /// Does the task as told. Runs in the driver: `ask` asks for the command, and
@@ -96,11 +110,7 @@ fn waiting(sup: &Supervisor) -> Value {
     let goal = wait_until(sup, |goal| task_now(goal, TASK)["state"] == "needs_yes");
     wait_for_no_agent(sup);
     let task = task_now(&goal, TASK);
-    let asks = task["asks"].as_array().unwrap();
-    assert_eq!(asks.len(), 1, "{task}");
-    assert_eq!(asks[0]["tool"], TOOL);
-    let input = json!({ "command": COMMAND }).to_string();
-    assert_eq!(asks[0]["input"], input);
+    is_the_call(&task["asks"]);
     task
 }
 

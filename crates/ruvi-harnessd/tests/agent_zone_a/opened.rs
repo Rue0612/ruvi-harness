@@ -13,17 +13,21 @@ use serde_json::{Value, json};
 
 use super::fake_driver::tool_answer;
 use super::saved_chats::on;
+use super::team::{read, wait_for_no_agent};
+use super::team_asks;
 use super::{Fixture, STALL_LIMIT, call};
 
 /// How a prompt starts that makes the project's chat open agents, and each
 /// of these make a file.
 const OPEN_PROMPT: &str = "open two agents";
+/// Makes it open one that runs a command.
+const COMMAND_PROMPT: &str = "open one for a command";
 /// What only an opened agent is told.
 const PART: &str = "Your part: ";
 const TASK: &str = "make a file";
 
 pub fn is_open_prompt(prompt: &str) -> bool {
-    prompt.starts_with(OPEN_PROMPT)
+    prompt.starts_with(OPEN_PROMPT) || prompt == COMMAND_PROMPT
 }
 
 /// Runs in the agent.
@@ -36,6 +40,9 @@ pub fn open_or_work(prompt: &str) -> String {
         return prompt.to_owned();
     }
     let open = |arguments: &Value| tool_answer("open_agent", arguments);
+    if prompt == COMMAND_PROMPT {
+        return json!([open(&json!({ "task": team_asks::part() }))]).to_string();
+    }
     let answers = [
         open(&json!({ "task": TASK, "places": ["README.md:1"] })),
         open(&json!({ "task": TASK })),
@@ -74,8 +81,8 @@ fn opened(sup: &Supervisor, done: impl Fn(&[Value]) -> bool) -> Vec<Value> {
     }
 }
 
-fn open_two(sup: &Supervisor, fx: &Fixture) -> (Vec<String>, Told) {
-    let params = json!({ "repoPath": fx.repo, "id": PROJECT_CHAT, "prompt": OPEN_PROMPT });
+fn open(sup: &Supervisor, fx: &Fixture, prompt: &str) -> (Vec<String>, Told) {
+    let params = json!({ "repoPath": fx.repo, "id": PROJECT_CHAT, "prompt": prompt });
     let msg = json!({ "jsonrpc": "2.0", "id": 1, "method": "agent/prompt", "params": params });
     let mut told = Told::default();
     let turn = sup.handle_request_with(&msg, Some(&mut told)).unwrap();
@@ -91,7 +98,7 @@ fn are_done(opened: &[Value]) -> bool {
 pub fn the_projects_chat_opens_agents() {
     let fx = &Fixture::new();
     let sup = fx.supervisor(&std::env::current_exe().unwrap());
-    let (answers, told) = open_two(&sup, fx);
+    let (answers, told) = open(&sup, fx, OPEN_PROMPT);
     assert!(answers[2].contains("/etc/passwd"), "{answers:?}");
     assert!(
         answers[3].contains("agent"),
@@ -116,15 +123,7 @@ pub fn the_projects_chat_opens_agents() {
             .all(|it| it["files"] == 1 && it["title"] == TASK)
     );
     // Neither holds a place, and each goes on when the user asks.
-    let start = Instant::now();
-    while !call(&sup, "agent/list", &Value::Null).unwrap()["agents"]
-        .as_array()
-        .unwrap()
-        .is_empty()
-    {
-        assert!(start.elapsed() < STALL_LIMIT, "they stay open");
-        std::thread::sleep(Duration::from_millis(50));
-    }
+    wait_for_no_agent(&sup);
     let id = lines[0]["id"].as_str().unwrap();
     let read = on(&sup, fx, "chat/read", id).unwrap();
     assert_eq!(read["blocks"][0]["text"], OPEN_PROMPT);
@@ -150,7 +149,7 @@ pub fn an_opened_agent_saves_no_message() {
         &json!({ "saved_chats_days": 0 }),
         &json!({}),
     );
-    open_two(&sup, fx);
+    open(&sup, fx, OPEN_PROMPT);
     let done = opened(&sup, are_done);
     for agent in &done {
         let id = agent["id"].as_str().unwrap();
@@ -164,4 +163,52 @@ pub fn an_opened_agent_saves_no_message() {
     }
     assert_eq!(opened(&sup, |_| true), Vec::<Value>::new());
     println!("test an_opened_agent_saves_no_message ... ok");
+}
+
+/// The one agent, once it is in `state`.
+fn one(sup: &Supervisor, state: &str) -> Value {
+    opened(sup, |all| all.len() == 1 && all[0]["state"] == state).remove(0)
+}
+
+fn answer(sup: &Supervisor, fx: &Fixture, asked: &Value, allow: bool) -> Result<Value, String> {
+    let hash = &asked["asks"][0]["hash"];
+    let params = json!({ "repoPath": fx.repo, "id": asked["id"], "hash": hash, "allow": allow });
+    call(sup, "agent/allow", &params)
+}
+
+/// The call of an opened agent waits while nobody runs, also for another
+/// daemon, and the agent goes on by itself with each answer.
+pub fn an_opened_agent_waits_for_a_yes() {
+    let fx = &team_asks::project("opened-asks-data");
+    let exe = std::env::current_exe().unwrap();
+    let sup = fx.supervisor(&exe);
+    open(&sup, fx, COMMAND_PROMPT);
+    let asked = one(&sup, "waiting");
+    wait_for_no_agent(&sup);
+    let agent = &asked["id"];
+    team_asks::is_the_call(&asked["asks"]);
+    let heard = read(&sup, fx, agent, team_asks::HEARD);
+    assert!(heard.contains("they were asked"), "{heard}");
+    let other = json!({ "id": agent, "asks": [{ "hash": "another call" }] });
+    assert!(answer(&sup, fx, &other, true).is_err());
+    assert_eq!(read(&sup, fx, agent, team_asks::RUNS), "", "nothing ran");
+
+    // It makes the call twice, and the yes was for one. Nobody listed the
+    // agents of this daemon before.
+    drop(sup);
+    let sup = fx.supervisor(&exe);
+    answer(&sup, fx, &asked, true).unwrap();
+    assert!(answer(&sup, fx, &asked, true).is_err(), "it has its answer");
+    let again = one(&sup, "waiting");
+    wait_for_no_agent(&sup);
+    assert_eq!(again["asks"], asked["asks"]);
+    assert_eq!(read(&sup, fx, agent, team_asks::RUNS), "ran\n");
+
+    answer(&sup, fx, &again, false).unwrap();
+    let done = one(&sup, "done");
+    assert_eq!(done["asks"], json!([]));
+    assert_eq!(read(&sup, fx, agent, team_asks::RUNS), "ran\n");
+    wait_for_no_agent(&sup);
+    on(&sup, fx, "chat/delete", agent.as_str().unwrap()).unwrap();
+    println!("test an_opened_agent_waits_for_a_yes ... ok");
 }

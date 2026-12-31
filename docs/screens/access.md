@@ -28,7 +28,7 @@ The exact command alone. `Only this time` is selected at first. When a file it n
 
 ### 4. After it
 
-The card says what you allowed. In a chat the agent hears of it with your next message. In a team it goes on by itself. A no is never told.
+The card says what you allowed. In a chat the agent hears of it with your next message. In a team, or when the project's chat opened it, it goes on by itself. A no is never told.
 
 ![The agent ran it](https://raw.githubusercontent.com/Rue0612/ruvi-media/30b83a8140a9e00316165d01d38911d5c28f3e49/ruvi-harness/request-access/5-ran.png)
 
