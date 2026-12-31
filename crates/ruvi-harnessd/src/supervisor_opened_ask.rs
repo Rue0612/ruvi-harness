@@ -244,6 +244,7 @@ fn go_on(root: &Path, id: &str) -> AgentPromptParams {
         keep: true,
         cancelled: None,
         message: None,
+        goal: None,
         diagnostics: None,
         marked: Vec::new(),
         images: Vec::new(),

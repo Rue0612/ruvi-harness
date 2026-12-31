@@ -33,6 +33,9 @@ const MOST_PLACES: usize = 10;
 const PLACE_BYTES: usize = 300;
 /// The `writer` of the blocks that say what the agent received.
 const RECEIVED: &str = "received";
+/// What the chat's AI hears when the message is about a goal.
+const ABOUT_A_GOAL: &str = "this message is about one goal, and such an answer opens no agent. To \
+    have work done, the user writes about the whole project";
 const NO_MESSAGE: &str = "no message of the user is being answered";
 const NO_AGENT: &str = "no agent can start: the user has to add one to the config";
 
@@ -156,6 +159,9 @@ impl Supervisor {
         asked: &OpenAgent,
     ) -> Result<String, String> {
         let message = self.project_chats.message(chat).ok_or(NO_MESSAGE)?;
+        if message.subject.is_some() {
+            return Err(ABOUT_A_GOAL.to_owned());
+        }
         let part = part(&asked.task)?;
         let brief = self.brief(root, &part, &asked.places)?;
         let id = message.open_one(&part, || {
@@ -215,6 +221,7 @@ impl Supervisor {
             message: None,
             diagnostics: None,
             marked: message.marked.clone(),
+            goal: None,
             images: images_for(&slot, message),
         };
         let supervisor = self.clone();
