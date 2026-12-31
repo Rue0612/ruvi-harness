@@ -144,7 +144,6 @@ impl Open {
                 at: Some(0),
             }),
             cursor: at.map(|at| first + at),
-            copy: None,
             selectable: Some((first..first + found.len()).collect()),
             // While the user writes, the room is for the titles.
             details: if self.asks {
@@ -153,6 +152,7 @@ impl Open {
                 details(&found, first)
             },
             keys: shown,
+            ..View::default()
         }
     }
 
@@ -264,7 +264,10 @@ impl NotesView {
 
     /// Takes a `ui/key`. `false` when it isn't of this window.
     pub fn key(&self, host: &Host, params: &Value) -> bool {
-        let Ok(UiKeyParams { view, action, line }) = UiKeyParams::deserialize(params) else {
+        let Ok(UiKeyParams {
+            view, action, line, ..
+        }) = UiKeyParams::deserialize(params)
+        else {
             return false;
         };
         let view = view.0;

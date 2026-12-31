@@ -272,6 +272,7 @@ impl SignInView {
             view: ViewId(view),
             action,
             line,
+            ..
         } = serde_json::from_value(params.clone()).ok()?;
         let open = self.lock();
         let open = open.as_ref().filter(|o| o.view == view)?;

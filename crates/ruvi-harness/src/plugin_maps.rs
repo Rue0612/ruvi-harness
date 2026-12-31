@@ -52,6 +52,7 @@ impl Plugin {
             Some(Chosen::Untidy) => self.tidy_map(true),
             Some(Chosen::Import) => self.copy_tasks(),
             Some(Chosen::Read(text)) => self.tell_user(Level::Info, &text),
+            Some(Chosen::Waits(scope, name)) => self.show_waits(scope, name),
             Some(Chosen::Agent(agent)) => self.open_agent(agent),
             Some(Chosen::Elsewhere(it)) => self.tell_user(Level::Info, &it.to_string()),
             Some(Chosen::Model(card)) => self.show_card_models(card),

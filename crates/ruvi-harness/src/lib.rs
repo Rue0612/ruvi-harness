@@ -157,6 +157,14 @@ mod team_waits;
 mod test_daemon;
 mod usage;
 #[cfg(unix)]
+mod waits_cards;
+#[cfg(unix)]
+mod waits_list;
+#[cfg(unix)]
+mod waits_on_map;
+#[cfg(unix)]
+mod waits_view;
+#[cfg(unix)]
 mod worktrees_view;
 
 pub use ruvi_harness_sandbox as sandbox;
