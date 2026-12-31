@@ -16,6 +16,7 @@ use crate::agent_output::tool_line;
 use crate::backend::AgentEvent;
 use crate::backend::permission::{PermissionRequest, cut_chars};
 use crate::hidden_chars::show_hidden;
+use crate::turn_waits::TurnWaits;
 
 /// Longest first message kept, in characters.
 const TASK_LIMIT: usize = 200;
@@ -87,6 +88,7 @@ impl Changes {
 pub struct Activity {
     doing: Mutex<Doing>,
     changes: Arc<Changes>,
+    waits: Arc<TurnWaits>,
 }
 
 /// Puts the agent back in a state when a turn or a question ends, however
@@ -112,7 +114,7 @@ impl Activity {
     /// The activity of an agent that just started, told to `changes`. One
     /// that goes on with a chat has its `task` already.
     #[must_use]
-    pub fn new(changes: Arc<Changes>, task: Option<String>) -> Self {
+    pub fn new(changes: Arc<Changes>, task: Option<String>, waits: Arc<TurnWaits>) -> Self {
         let doing = Doing {
             task,
             ..Doing::default()
@@ -120,6 +122,7 @@ impl Activity {
         Self {
             doing: Mutex::new(doing),
             changes,
+            waits,
         }
     }
 
@@ -127,10 +130,17 @@ impl Activity {
         self.doing.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// What the agent does now.
+    /// What the agent does now: a command that waits for its turn, and
+    /// otherwise its last action.
     #[must_use]
     pub fn doing(&self) -> Doing {
-        self.lock().clone()
+        let mut doing = self.lock().clone();
+        if doing.state == AgentState::Working
+            && let Some(waits) = self.waits.now()
+        {
+            doing.now = Some(waits);
+        }
+        doing
     }
 
     fn change(&self, change: impl FnOnce(&mut Doing)) {
@@ -201,7 +211,7 @@ impl Activity {
 }
 
 /// `text` on one line of up to `limit` characters.
-fn one_line(text: &str, limit: usize) -> String {
+pub(crate) fn one_line(text: &str, limit: usize) -> String {
     let start: String = text.trim_start().chars().take(TASK_READ).collect();
     let words: Vec<&str> = start.split_whitespace().collect();
     cut_chars(&show_hidden(&words.join(" ")), limit)

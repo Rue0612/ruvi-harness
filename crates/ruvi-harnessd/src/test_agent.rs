@@ -181,7 +181,11 @@ impl Fixture {
             notes: self.notes.clone(),
             accepted: Arc::new(AcceptedCode::new(Box::new(NoopTools))),
             stats: Arc::new(AgentStats::disabled()),
-            activity: Activity::new(Arc::new(Changes::default()), Some(TITLE.to_owned())),
+            activity: Activity::new(
+                Arc::new(Changes::default()),
+                Some(TITLE.to_owned()),
+                Arc::default(),
+            ),
             chat: key,
             secrets,
             stopped: AtomicBool::new(false),

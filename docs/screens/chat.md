@@ -34,7 +34,7 @@ A **panel** has a bar on its left and an empty row above and below. A **plain** 
 | Review | panel, title in bold | `Review N · k files`, or `Review N · nothing left to apply` when your files changed in the same lines, what to watch, and whether the agent is explaining or what that cost | Opens the review |
 | Review ended | panel | What you kept, one line per file, and what happens to your reasons | On reasons not sent yet, says that they go with your next message |
 | Question, permission | panel, warning color | What is asked, with its answers below | see [Answering](#4-answering) |
-| Notice | muted | A note of the harness, such as `error: …` or `status: …` | On a failed turn, takes it off the pending list |
+| Notice | muted | A note of the harness, such as `error: …` or `status: …`. A command that finds all places taken says `` status: `cargo test` waits for its turn `` | On a failed turn, takes it off the pending list |
 | Warning | warning color | A note not to miss, such as a spending limit and the key that raises it | nothing |
 | Agent opened from here | one line: `├─` or `╰─` under the answer, or on its own at the end once it ended | The mark of its state, its name, its part, and the state in words | Opens its chat, or its review when one waits |
 | Image | panel | The file's name, type and size, and `Enter: open in your viewer` | Opens your viewer |

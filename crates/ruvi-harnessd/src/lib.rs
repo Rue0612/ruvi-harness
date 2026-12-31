@@ -116,6 +116,7 @@ mod kept_turn;
 mod last_agent;
 pub mod lifetime;
 pub mod limits;
+pub mod line;
 #[cfg(unix)]
 mod log;
 mod model_probe;
@@ -249,5 +250,6 @@ mod team_judge;
 mod test_agent;
 pub mod tool_plugins;
 pub mod trusted_config;
+pub mod turn_waits;
 pub mod walkthrough;
 pub mod worktrees;

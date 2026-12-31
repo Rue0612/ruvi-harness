@@ -108,6 +108,11 @@ impl<'a, 'p> TurnRelay<'a, 'p> {
         self.notify(OutputKind::Opened, agent);
     }
 
+    /// Shows `line`, which the harness wrote, as a notice in the chat.
+    pub fn tell(&mut self, line: &str) {
+        self.stream(OutputKind::Status, line);
+    }
+
     /// Sends `text` in chunks, up to what is left of the turn's limit.
     fn stream(&mut self, kind: OutputKind, text: &str) {
         if self.limited {

@@ -6,7 +6,7 @@ use std::time::Instant;
 
 use ruvi_harness_sandbox::{LongRun, RunStop, ZoneTool};
 
-use super::{AGENT_STOPPED, CommandSetup, LeaseGuard, NOT_STARTED, ZoneCCommand};
+use super::{AGENT_STOPPED, CommandSetup, NOT_STARTED, ZoneCCommand, lease::LeaseGuard};
 use crate::worktrees::closed::delete;
 
 /// A program's temporary directory, deleted when dropped.
@@ -41,7 +41,7 @@ impl ZoneCCommand {
         if self.stop.is_stopped() {
             return Err(format!("{name}{NOT_STARTED}{AGENT_STOPPED}"));
         }
-        let lease = self.lease(name)?;
+        let lease = self.place_now(setup)?;
         let tmp_dir = self
             .tmp_dir(setup)
             .map_err(|err| format!("{name}{NOT_STARTED}{err}"))?;
