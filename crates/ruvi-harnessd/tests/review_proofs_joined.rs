@@ -132,6 +132,7 @@ impl Fixture {
             memory: 0,
             works_for: WorksFor::default(),
             talk: Talk::default(),
+            plan_task: None,
         };
         chats.store(&hold.expect("hold"), &chat).expect("chat");
     }

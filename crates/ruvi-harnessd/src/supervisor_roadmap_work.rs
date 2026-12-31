@@ -66,16 +66,16 @@ impl Supervisor {
     pub(super) fn handle_roadmap_keep(&self, params: Value) -> RpcResult {
         let req: KeepParams = parse_params(params)?;
         let root = self.repo_root_of(&req.repo_path)?;
-        let its = self.plan_task_of(&root, &req.worker)?;
         let areas = self.goals.areas(&root);
         if req.team.as_ref().is_some_and(|id| areas.get(id).is_none()) {
             return Err(refused("the project has no such team"));
         }
         let file = RoadmapFile::new(self.collective.data_dir(), &root);
-        let mut kept = None;
-        let answer = file.update(|now| {
+        // Two windows may ask for it at the same time, so all of it is under
+        // the plan's lock.
+        file.update(|now| {
             let mut roadmap = file.parse_own(now)?;
-            // Two windows may ask for it at the same time.
+            let its = self.plan_task_of(&root, &req.worker)?;
             if its.as_deref().is_some_and(|id| roadmap.has(id)) {
                 return Err(refused("this work is in the plan already"));
             }
@@ -86,11 +86,12 @@ impl Supervisor {
                 ..Task::new(req.name)
             });
             let (text, roadmap) = finished(roadmap)?;
-            kept = roadmap.tasks.last().and_then(|task| task.id.clone());
+            let kept = roadmap.tasks.last().and_then(|task| task.id.clone());
+            // First the link: when it fails, nothing enters the plan. When
+            // the plan can't be written, a link to no task is still new work.
+            self.link(&root, &req.worker, kept)?;
             Ok((text, roadmap))
-        })?;
-        self.link(&root, &req.worker, kept)?;
-        Ok(answer)
+        })
     }
 
     /// Refuses a task that is not in the plan of the project at `root`.

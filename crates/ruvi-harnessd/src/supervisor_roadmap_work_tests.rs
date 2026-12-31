@@ -1,3 +1,6 @@
+use std::sync::Barrier;
+use std::thread;
+
 use collective::plan::Plan;
 use collective::roadmap::Roadmap;
 use collective::team::Team;
@@ -8,6 +11,9 @@ use crate::project_chat::PROJECT_CHAT;
 use crate::supervisor::INVALID_PARAMS;
 use crate::team_goals::NewGoal;
 use crate::test_agent::{Fixture, ID, fixture};
+
+/// How often two windows ask together.
+const ROUNDS: usize = 10;
 
 fn plan(fx: &Fixture) -> Value {
     fx.call("roadmap/read", &json!({})).unwrap()
@@ -116,6 +122,40 @@ fn work_outside_the_plan_enters_it_once_when_the_user_keeps_it() {
     let old = json!({ "text": before["text"], "from": kept["text"] });
     fx.call("roadmap/write", &old).unwrap();
     keep("Again", Value::Null).unwrap();
+}
+
+#[test]
+fn two_windows_that_keep_the_same_work_make_one_task() {
+    let fx = fixture();
+    let _slot = fx.attach_running_agent();
+    let both = Barrier::new(2);
+    let keep = || {
+        both.wait();
+        let ask = json!({ "worker": agent(), "name": "Dates" });
+        fx.call("roadmap/keep", &ask).is_ok()
+    };
+    for _ in 0..ROUNDS {
+        let empty = json!({ "text": "", "from": plan(&fx)["text"] });
+        fx.call("roadmap/write", &empty).unwrap();
+        let kept = thread::scope(|scope| {
+            let other = scope.spawn(keep);
+            [keep(), other.join().unwrap()]
+        });
+        assert_eq!(kept.iter().filter(|kept| **kept).count(), 1);
+        assert_eq!(plan(&fx)["tasks"].as_array().unwrap().len(), 1);
+        assert_eq!(listed(&fx, "agents"), plan(&fx)["tasks"][0]["task"]["id"]);
+    }
+}
+
+#[test]
+fn a_task_whose_work_cannot_be_linked_does_not_enter_the_plan() {
+    let fx = fixture();
+    let ids = written(&fx);
+    let goal = goal(&fx);
+    fx.sup.goals.freeze();
+    let ask = json!({ "worker": { "goal": goal }, "name": "Dates" });
+    assert_eq!(fx.call("roadmap/keep", &ask).unwrap_err(), INVALID_PARAMS);
+    assert_eq!(plan(&fx)["tasks"].as_array().unwrap().len(), ids.len());
 }
 
 /// The saved chat and goal bring it back after the daemon starts again.
