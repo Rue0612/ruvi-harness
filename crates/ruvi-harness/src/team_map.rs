@@ -84,6 +84,7 @@ pub fn cards(scene: &Scene<'_>, places: &mut Places) -> Cards {
             tasks: HashMap::new(),
             born: Vec::new(),
             tidy: None,
+            scopes: HashMap::new(),
         },
     };
     drawing.find_workers(own);
@@ -124,12 +125,12 @@ fn goal_map(goal: &Goal) -> Option<String> {
 }
 
 /// The id of a team's card on the project's map.
-fn team_id(area: &Area) -> String {
+pub fn team_id(area: &Area) -> String {
     card_id("t", &area.repo_root.join(&area.id))
 }
 
 /// The name of a team's own map.
-fn team_map(area: &Area) -> String {
+pub fn team_map(area: &Area) -> String {
     card_id("T", &area.repo_root.join(&area.id))
 }
 

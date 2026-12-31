@@ -21,10 +21,10 @@ use crate::team_minimap::minimap;
 use ruvi_plugin_sdk::tokio::host::Host;
 
 /// Separates a team from its agent.
-const STEP: &str = " › ";
+pub const STEP: &str = " › ";
 
 /// Takes the answer to a call of a team's agent.
-const TEAM_ALLOW: &str = "team/allow";
+pub const TEAM_ALLOW: &str = "team/allow";
 const ALLOWED: &str = "You allowed it once.";
 const DENIED: &str = "You denied it.";
 const YES: &str = "You said yes.";
