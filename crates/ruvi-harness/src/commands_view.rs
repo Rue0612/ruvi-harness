@@ -235,7 +235,7 @@ fn question(command: &str) -> UiConfirmParams {
             choice(KEEP, "Keep it", Some('k')),
             choice(REMOVE, "Remove", None),
         ],
-        kind: ConfirmKind::Danger,
+        kind: ConfirmKind::Caution,
         cancel_id: Some(KEEP.to_owned()),
         default_id: Some(KEEP.to_owned()),
         approve_id: None,

@@ -78,7 +78,7 @@ async fn the_command_under_the_cursor_is_removed_only_after_confirmation() {
     // Ruvi still shows the old lines, so a second key would hit another one.
     assert!(view.key(&ruvi.host, &key(REMOVE, last - 1)));
     let asked_cancel = ruvi.take(methods::UI_CONFIRM, &json!({})).await;
-    assert_eq!(asked_cancel["kind"], "danger");
+    assert_eq!(asked_cancel["kind"], "caution");
     assert_eq!(asked_cancel["defaultId"], KEEP);
     assert_eq!(asked_cancel["cancelId"], KEEP);
     assert!(asked_cancel["approveId"].is_null());
