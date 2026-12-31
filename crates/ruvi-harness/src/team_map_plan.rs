@@ -162,9 +162,13 @@ impl<'a> Drawing<'a, '_> {
         agents
     }
 
+    /// The id of the card of the task at `at`. A plan written by hand may lack
+    /// ids, and a place must not pass for the id of another task.
     fn task_id(&self, at: usize) -> String {
-        let id = self.scene.plan.rows()[at].task.id.clone();
-        card_id("k", Path::new(&id.unwrap_or_else(|| at.to_string())))
+        match &self.scene.plan.rows()[at].task.id {
+            Some(id) => card_id("k", Path::new(id)),
+            None => card_id("n", Path::new(&at.to_string())),
+        }
     }
 
     /// The places that the cards of `loose` prefer on the map of their team.

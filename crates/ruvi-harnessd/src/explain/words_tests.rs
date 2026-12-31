@@ -1,6 +1,7 @@
 //! Tests of the question about a whole walkthrough and of its answer.
 
 use super::*;
+use crate::walkthrough::file_node_id;
 
 fn nodes() -> Vec<Node> {
     let node = |id: &str, title: &str, path: Option<&str>| Node {
@@ -13,6 +14,25 @@ fn nodes() -> Vec<Node> {
         node("sym:a", "save · L1–3", Some("src/a.rs")),
         node("file:b", "b.md", Some("b.md")),
     ]
+}
+
+/// The agent must not learn of the test that judged its work, so a node of it
+/// is known without its path and with its title cut.
+#[test]
+fn a_node_names_its_file_in_each_part() {
+    let long = format!("tests/{}.rs", "deep/".repeat(20));
+    for file in ["tests/judge.rs", &long] {
+        let node = |id: String, title: &str, path: Option<&str>| Node {
+            id,
+            title: title.to_owned(),
+            path: path.map(str::to_owned),
+        };
+        let other = || file_node_id("src/a.rs");
+        assert!(node(file_node_id(file), "tests/…", None).names(file));
+        assert!(node(other(), file, None).names(file));
+        assert!(node(other(), "a", Some(file)).names(file));
+        assert!(!node(other(), "a", Some("src/a.rs")).names(file));
+    }
 }
 
 fn words(answer: &str) -> Vec<(String, String)> {
