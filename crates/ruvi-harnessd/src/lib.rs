@@ -184,6 +184,7 @@ mod supervisor_models;
 mod supervisor_mutants;
 #[cfg(unix)]
 mod supervisor_open_agent;
+#[cfg(unix)]
 mod supervisor_plan;
 #[cfg(unix)]
 mod supervisor_project_chat;

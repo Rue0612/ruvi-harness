@@ -4,6 +4,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use serde::{Deserialize, Serialize};
@@ -18,6 +19,9 @@ use crate::chats::{Chat, ChatKey};
 pub const OPENED_OUTPUT: &str = "opened";
 /// Most agents that one message of the user opens.
 pub(crate) const MOST_AGENTS: usize = 5;
+
+/// What the chat's AI hears when it opens an agent too late.
+pub(crate) const CANCELLED_BY_USER: &str = "the user cancelled the answer";
 
 /// How the last turn of an agent ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -162,6 +166,8 @@ pub(crate) struct Message {
     pub(crate) prompt: String,
     pub(crate) marked: Vec<crate::agent_chat_read::MarkedMessage>,
     pub(crate) images: Vec<PathBuf>,
+    /// The user doesn't want the answer any more. Seen before a turn starts.
+    pub(crate) cancelled: Arc<AtomicBool>,
     /// `None` once the answer ended.
     opened: Mutex<Option<Vec<(String, String)>>>,
 }
@@ -172,15 +178,20 @@ impl Message {
             prompt: req.prompt.clone(),
             marked: req.marked.clone(),
             images: req.images.clone(),
+            cancelled: Arc::default(),
             opened: Mutex::new(Some(Vec::new())),
         }
+    }
+
+    pub(crate) fn is_cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::Acquire)
     }
 
     /// Opens one more agent with `open`, which returns its id, for `title`.
     /// One at a time, so the end of the answer waits for it.
     ///
     /// # Errors
-    /// When the answer is over or opened enough, or `open` fails.
+    /// When the answer is over, cancelled or opened enough, or `open` fails.
     pub(crate) fn open_one(
         &self,
         title: &str,
@@ -188,6 +199,10 @@ impl Message {
     ) -> Result<String, String> {
         let mut opened = self.opened.lock().unwrap_or_else(PoisonError::into_inner);
         let opened = opened.as_mut().ok_or("the answer is over")?;
+        // The user may have cancelled while another agent started.
+        if self.is_cancelled() {
+            return Err(CANCELLED_BY_USER.to_owned());
+        }
         if opened.len() >= MOST_AGENTS {
             return Err(format!(
                 "this message opened {MOST_AGENTS} agents already, and one message can't open more"

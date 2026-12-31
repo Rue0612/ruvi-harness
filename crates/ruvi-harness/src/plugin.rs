@@ -44,6 +44,7 @@ use crate::roadmap_view::RoadmapView;
 use crate::team_waits::TeamWaits;
 #[cfg(unix)]
 use crate::worktrees_view::WorktreesView;
+#[cfg(unix)]
 use tabs::Windows;
 #[cfg(unix)]
 pub(crate) use tabs::open_chat;

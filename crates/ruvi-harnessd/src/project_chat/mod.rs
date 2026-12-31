@@ -45,9 +45,7 @@ pub(crate) struct ProjectChats {
 /// The answer that runs in a chat.
 #[derive(Clone)]
 struct Answering {
-    /// The user doesn't want it any more. Seen before its turn starts.
-    cancelled: Arc<AtomicBool>,
-    /// The user's message.
+    /// The user's message, which knows when they don't want the answer.
     message: Arc<Message>,
     /// Its agent, once that started.
     agent: Option<Arc<AgentSlot>>,
@@ -81,11 +79,10 @@ impl ProjectChats {
     /// An answer starts. The caller has the [`Self::turn`].
     pub(crate) fn answer(&self, key: &ChatKey, message: Arc<Message>) -> Answer<'_> {
         let answering = Answering {
-            cancelled: Arc::default(),
             message,
             agent: None,
         };
-        let cancelled = Arc::clone(&answering.cancelled);
+        let cancelled = Arc::clone(&answering.message.cancelled);
         lock(&self.answering).insert(key.clone(), answering);
         Answer {
             chats: self,
@@ -102,8 +99,8 @@ impl ProjectChats {
     /// the user doesn't want the answer any more.
     pub(crate) fn message(&self, key: &ChatKey) -> Option<Arc<Message>> {
         let answering = self.find(key)?;
-        let wanted = !answering.cancelled.load(Ordering::Acquire);
-        wanted.then_some(answering.message)
+        let message = answering.message;
+        (!message.is_cancelled()).then_some(message)
     }
 
     /// Whether the chat answers now.
@@ -120,7 +117,7 @@ impl ProjectChats {
         let Some(answering) = self.find(key) else {
             return Ok(());
         };
-        answering.cancelled.store(true, Ordering::Release);
+        answering.message.cancelled.store(true, Ordering::Release);
         answering.agent.map_or(Ok(()), |agent| {
             cancel_turn(&agent.cancel).map_err(|err| err.to_string())
         })
@@ -129,7 +126,7 @@ impl ProjectChats {
     /// Ends the answer in the chat and its agent.
     pub(crate) fn stop(&self, key: &ChatKey) {
         if let Some(answering) = self.find(key) {
-            answering.cancelled.store(true, Ordering::Release);
+            answering.message.cancelled.store(true, Ordering::Release);
             if let Some(agent) = answering.agent {
                 agent.stop();
             }

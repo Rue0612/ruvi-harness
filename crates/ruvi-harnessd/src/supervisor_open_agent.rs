@@ -17,14 +17,14 @@ use crate::chats::messages::Block;
 use crate::hidden_chars::show_hidden;
 use crate::lifetime::Kind;
 use crate::models::ModelUse;
-use crate::project_chat::opened::{Ended, Message, Opened};
+use crate::project_chat::opened::{CANCELLED_BY_USER, Ended, Message, Opened};
 use crate::supervisor::end::restarting;
 use crate::supervisor::leases::TurnOutcome;
 use crate::supervisor::{
     AGENT_ERROR, CANCELLED, RESTARTING, RpcError, Supervisor, WORKTREE_ERROR, err_code,
 };
 use crate::supervisor_agent::{AgentPromptParams, STOP_CANCELLED};
-use crate::worktrees::WorktreeStore;
+use crate::worktrees::{AgentWorktree, WorktreeStore};
 
 /// Longest line about the agent's part, in characters.
 const PART_CHARS: usize = 120;
@@ -164,7 +164,13 @@ impl Supervisor {
             return Err(restarting());
         };
         let with = (choice.agent.as_str(), &config, choice.model);
-        let started = self.start_new(&store, with, lease_id, |_| Ok(()));
+        // The user may cancel while the worktree is made.
+        let wanted = |_: &AgentWorktree| {
+            let cancelled = message.is_cancelled();
+            let why = (CANCELLED, CANCELLED_BY_USER.to_owned());
+            if cancelled { Err(why) } else { Ok(()) }
+        };
+        let started = self.start_new(&store, with, lease_id, wanted);
         let (info, _) = started.inspect_err(|_| self.release_lease(lease_id))?;
         let slot = self.agent_slot(root, &info.id)?;
         slot.activity.name(part);
@@ -180,7 +186,8 @@ impl Supervisor {
             mode: Some(ExecutionMode::Build),
             confirm: true,
             keep: true,
-            cancelled: None,
+            // Or while the agent starts: then its turn doesn't.
+            cancelled: Some(Arc::clone(&message.cancelled)),
             message: None,
             diagnostics: None,
             marked: message.marked.clone(),
@@ -231,35 +238,42 @@ impl Supervisor {
             Ok(out) if out.report.stop_reason.as_deref() == Some(STOP_CANCELLED) => Ended::Stopped,
             Ok(_) => Ended::Done,
         };
-        let files = || {
-            let capsule = self.chats.capsule(&slot.chat);
-            capsule.map_or(0, |it| it.changed_files.len() + it.more_changed_files)
-        };
-        let agents = &self.project_chats.agents;
-        let noted = agents.has(&slot.chat).then(|| {
-            let files = files();
-            agents.change(&slot.chat, |opened| {
-                (opened.ended, opened.files) = (Some(ended), files);
-            })
+        if !self.project_chats.agents.has(&slot.chat) {
+            return;
+        }
+        let files = self.files_of_opened(&slot.info.repo_root, &slot.chat);
+        self.change_opened(&slot.chat, |opened| {
+            opened.ended = Some(ended);
+            opened.files = files.unwrap_or(opened.files);
         });
-        if let Some(opened) = noted.flatten() {
-            self.save_opened(&slot.chat, opened);
+    }
+
+    /// The files of the agent that wait for a review, or `None` when git
+    /// can't say.
+    fn files_of_opened(&self, root: &Path, key: &ChatKey) -> Option<usize> {
+        let files = self.files_to_review(root, key.id());
+        let told = |(_, why): &RpcError| eprintln!("ruvi-harnessd: chat `{}`: {why}", key.id());
+        files.inspect_err(told).ok()
+    }
+
+    fn change_opened(&self, key: &ChatKey, change: impl FnOnce(&mut Opened)) {
+        if let Some(opened) = self.project_chats.agents.change(key, change) {
+            self.save_opened(key, opened);
             self.agents.changes().tell();
         }
     }
 
-    /// The user is done with the review of the agent's work.
+    /// How far the user is done with the agent's work changed. It also does
+    /// when a review opens, which leaves all of its files to do.
     pub(crate) fn opened_was_reviewed(&self, root: &Path, key: &ChatKey) {
         if let Ok(chat) = self.chats.load(key) {
             self.project_chats.agents.learn(root, &chat);
         }
-        let changed = self
-            .project_chats
-            .agents
-            .change(key, |opened| opened.files = 0);
-        if let Some(opened) = changed {
-            self.save_opened(key, opened);
-            self.agents.changes().tell();
+        if !self.project_chats.agents.has(key) {
+            return;
+        }
+        if let Some(files) = self.files_of_opened(root, key) {
+            self.change_opened(key, |opened| opened.files = files);
         }
     }
 

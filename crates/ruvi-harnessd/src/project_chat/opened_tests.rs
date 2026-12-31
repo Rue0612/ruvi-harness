@@ -31,6 +31,22 @@ fn a_message_opens_agents_until_its_answer_ends() {
     assert_eq!(over, "the answer is over");
 }
 
+/// The second call waits while the first agent starts, and the user cancels
+/// meanwhile.
+#[test]
+fn no_agent_opens_once_the_user_cancelled() {
+    let message = message();
+    let cancels = || {
+        message.cancelled.store(true, Ordering::Release);
+        Ok("a-1".to_owned())
+    };
+    message.open_one("a", cancels).unwrap();
+    let never = || -> Result<String, String> { panic!("it was cancelled") };
+    let refused = message.open_one("b", never).unwrap_err();
+    assert_eq!(refused, CANCELLED_BY_USER);
+    assert_eq!(message.close().len(), 1);
+}
+
 #[test]
 fn a_state_comes_from_the_agent_and_then_from_how_it_ended() {
     let fx = fixture();
