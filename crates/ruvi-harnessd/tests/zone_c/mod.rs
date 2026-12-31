@@ -5,7 +5,9 @@ use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex};
 
 use ruvi_harness_sandbox::{RunStop, Sandboxes};
-use ruvi_harnessd::agent_zone_c::{CommandLeases, ZoneCCommand};
+use ruvi_harnessd::agent_zone_c::{Caller, CommandLeases, ZoneCCommand};
+use ruvi_harnessd::line::Waiter;
+use ruvi_harnessd::quotas::LeaseKind;
 use ruvi_harnessd::worktrees::AgentGit;
 
 /// Leases handed out and returned, in order.
@@ -13,7 +15,16 @@ use ruvi_harnessd::worktrees::AgentGit;
 pub struct Leases(pub Mutex<Vec<String>>);
 
 impl CommandLeases for Leases {
-    fn acquire(&self, task_id: &str) -> Result<u64, String> {
+    fn wait(
+        &self,
+        kind: LeaseKind,
+        (task_id, _): (&str, bool),
+        _who: &dyn Waiter,
+    ) -> Result<u64, String> {
+        self.acquire(kind, task_id)
+    }
+
+    fn acquire(&self, _kind: LeaseKind, task_id: &str) -> Result<u64, String> {
         self.0.lock().unwrap().push(format!("acquire {task_id}"));
         Ok(1)
     }
@@ -47,5 +58,6 @@ pub fn zone(
         path_var,
         seq: AtomicU64::new(0),
         stop: RunStop::default(),
+        caller: Caller::Review,
     })
 }
