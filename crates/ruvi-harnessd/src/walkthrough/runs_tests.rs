@@ -137,6 +137,18 @@ fn a_procedural_macro_runs_but_its_tests_do_not() {
     assert!(!body(test).contains(BUILD), "{test}");
 }
 
+/// Only a manifest says that it runs, so its box says it too.
+#[test]
+fn build_code_with_any_other_name_says_that_it_can_run() {
+    let flow = flow(&[ChangedFile {
+        build_code: true,
+        ..changed("tools/gen.rs", Status::Changed)
+    }]);
+    let script = node(&flow, "file:tools/gen.rs");
+    assert!(body(script).starts_with(BUILD), "{script}");
+    assert!(says_can_run(script), "{script}");
+}
+
 /// A script waits to be called, so the summary leaves it out.
 #[test]
 fn a_script_is_a_risk_that_the_summary_does_not_name() {

@@ -7,7 +7,7 @@ Accepted, 2026-12-31. Extends [0023](./0023-map-of-agents.md), [0113](./0113-the
 - **They are:** a task in review on the board of the plan, an agent that waits on the agents' map, and a task of a team that waits for your yes, your review or your help.
 - **Each thing to answer is marked once,** also when its goal is drawn in several teams. A card that only holds it, such as a team or a project, says how many in words.
 - **A column of the board has the color of its status.** `Free` is now `Can start`, and `Doing` is `Working`, on the maps too.
-- **On the review map, a change sends its kind as its style,** so its bar is green, blue or red. `can run` is Ruvi's to mark. The harness still writes it where Ruvi has no mark: scripts, the box of a folder, and a file that is not in the review.
+- **On the review map, a change sends its kind as its style,** so its bar is green, blue or red. Where the path alone says that a file runs on its own, `can run` is Ruvi's to mark. The harness writes it everywhere else: scripts, build code that a `Cargo.toml` names (a macro's box may say it twice), the box of a folder, and a file that is not in the review.
 
 **Why:** yellow meant several things at once, so nothing stood out. Ruvi can only give a strong color to what waits if it knows which card that is.
 
