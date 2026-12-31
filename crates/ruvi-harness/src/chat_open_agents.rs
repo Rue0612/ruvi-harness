@@ -15,7 +15,7 @@ use crate::outcome::Agent;
 use crate::team_list::{Ask, Goal};
 
 /// Takes the answer to a call of an agent that the project's chat opened.
-const AGENT_ALLOW: &str = "agent/allow";
+pub const AGENT_ALLOW: &str = "agent/allow";
 /// Longest a chat that opens takes to ask what waits.
 const ASKS_SOON: Duration = Duration::from_secs(2);
 

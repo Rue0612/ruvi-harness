@@ -8,6 +8,7 @@ fn ask(tool: &str, summary: &str, input: &str) -> Ask {
         summary: summary.to_owned(),
         input: input.to_owned(),
         hash: String::new(),
+        ..Ask::default()
     }
 }
 

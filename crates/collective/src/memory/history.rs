@@ -16,7 +16,7 @@ use crate::memory::store::{Memory, MemoryError, StoredNote};
 /// began. The benchmark tunes it (§8).
 pub const MAX_DORMANT_DAYS: usize = 90;
 /// Milliseconds in a day.
-const DAY_MS: u64 = 24 * 60 * 60 * 1000;
+pub(super) const DAY_MS: u64 = 24 * 60 * 60 * 1000;
 /// Thousandths of a bit in a bit.
 const MILLIBITS: f64 = 1000.0;
 
@@ -56,10 +56,19 @@ impl History {
         });
     }
 
-    /// Counts that an agent read the note `id`.
+    /// Counts that an agent read the note `id`, once for each day: more
+    /// reads of one agent say nothing more of what the note is worth.
     pub(super) fn read(&mut self, id: &str, at_ms: u64) {
         self.active(at_ms);
-        self.reads.entry(id.to_owned()).or_default().push(at_ms);
+        if !self.was_read(id, at_ms) {
+            self.reads.entry(id.to_owned()).or_default().push(at_ms);
+        }
+    }
+
+    /// Whether the note `id` was last read on the day of `at_ms`.
+    pub(super) fn was_read(&self, id: &str, at_ms: u64) -> bool {
+        let last = self.reads.get(id).and_then(|reads| reads.last());
+        last.is_some_and(|last| last / DAY_MS == at_ms / DAY_MS)
     }
 
     /// The days with activity after that of `since_ms`.

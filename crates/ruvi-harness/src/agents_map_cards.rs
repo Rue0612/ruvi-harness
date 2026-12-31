@@ -23,6 +23,7 @@ use crate::team_map::{self, Born, Scene};
 use crate::team_map_cards;
 use crate::team_places::Places;
 use crate::team_tidy::Tidy;
+use crate::waits_on_map::Scopes;
 
 /// What the cards send for `<CR>` on an agent, and for a new one.
 pub const OPEN: &str = "open";
@@ -199,6 +200,8 @@ pub struct Cards {
     pub tasks: HashMap<String, String>,
     /// Places picked for new cards, for the daemon to keep.
     pub born: Vec<Born>,
+    /// What waits is shown for these cards.
+    pub scopes: Scopes,
     /// The project's map, to tidy it.
     pub tidy: Option<Tidy>,
 }

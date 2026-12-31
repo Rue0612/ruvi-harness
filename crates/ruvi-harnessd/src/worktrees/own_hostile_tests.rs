@@ -6,6 +6,7 @@ use std::fs;
 use std::os::unix::ffi::OsStrExt as _;
 use std::os::unix::fs::PermissionsExt as _;
 use std::os::unix::net::UnixListener;
+use std::time::{Duration, Instant};
 
 use super::super::accepted::SAVED_MESSAGE;
 use super::super::photo::Photo;
@@ -13,6 +14,7 @@ use super::super::tests::{fixture, run_git};
 use super::super::{WorktreeError, WorktreeStore};
 use super::check_closed;
 use super::tests::{identity, open, start, unused_object};
+use crate::git::tests::{pipe, soon};
 
 #[test]
 fn a_private_file_with_any_name_is_not_copied() {
@@ -163,4 +165,35 @@ fn a_socket_does_not_open_the_project() {
     fs::set_permissions(&dot_git, fs::Permissions::from_mode(0o700)).unwrap();
     rights(0o700);
     closed.unwrap();
+}
+
+/// Why: a new agent would take the branch for its own, and delete it when it
+/// can't start.
+#[test]
+fn a_git_that_was_stopped_does_not_say_that_there_is_no_branch() {
+    let f = fixture();
+    let store = open(&f);
+    let agent = start(&f, &store);
+    assert!(store.has_branch(&agent.branch).unwrap());
+    assert!(!store.has_branch("ruvi/agent/other").unwrap());
+    pipe(&f.own().join("config"));
+    assert!(soon(|| store.has_branch(&agent.branch)).is_err());
+}
+
+/// Why: the work is still in the files, and the next checkpoint has to take it.
+#[test]
+fn a_checkpoint_that_was_stopped_loses_no_work() {
+    let f = fixture();
+    let store = open(&f);
+    let agent = start(&f, &store);
+    fs::write(agent.path.join("work.txt"), "work\n").unwrap();
+    pipe(&agent.path.join(".gitignore"));
+    let save = || store.checkpoint(&agent.id, "work", &identity());
+    let began = Instant::now();
+    assert!(soon(save).is_err());
+    assert!(began.elapsed() < Duration::from_secs(30));
+    fs::remove_file(agent.path.join(".gitignore")).unwrap();
+    assert!(save().unwrap().is_some());
+    let kept = run_git(&agent.path, &["show", "HEAD:work.txt"]);
+    assert_eq!(kept, "work");
 }

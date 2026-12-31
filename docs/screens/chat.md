@@ -107,7 +107,7 @@ While it waits, the block has no options and says so. Opening it offers `Keep wa
 
 ### 5. Review
 
-A turn that changed files ends with a review block, and the review opens in tabs behind the chat. The block waits in the pending list until the review ends. The review itself is a screen of Ruvi ([review.md](https://github.com/Rue0612/ruvi/blob/main/docs/screens/review.md)).
+A turn that changed files ends with a review block, and the review opens in tabs behind the chat. The block waits in the pending list until the review ends. When your files already have all that the turn changed, there is no review, and the chat says `Nothing changed: your files already have this work.` ([0145](../decisions/0145-no-review-of-nothing.md)). The review itself is a screen of Ruvi ([review.md](https://github.com/Rue0612/ruvi/blob/main/docs/screens/review.md)).
 
 When it ends, the chat says what you kept. Your reject reasons go ahead of your next message. A rejection never starts a turn by itself.
 

@@ -149,7 +149,7 @@ Everything is in `[plugin.ruvi-harness.config]`. The daemon reads your config fi
 | `on_quota_exhausted` | `"ask"` | When the plan of an AI runs out: `"ask"`. `"wait"` and `"fallback"` are reserved and rejected at startup until wired |
 | `fallback_agents` | `[]` | Agent ids to try, in order, with `"fallback"` |
 | `max_global_agents` | `4` | Agents at once, in all projects. One project runs at most 36, or fewer when you raise the two limits below, so that there is always room for the agents' commands ([decision 0127](./docs/decisions/0127-room-for-commands-comes-first.md)) |
-| `max_global_commands` | `4` | Builds, tests and commands you allowed that run at once, in all projects, at least 1. More wait for their turn, and reviews go first. As many added tools can be open ([decision 0123](./docs/decisions/0123-commands-wait-for-their-turn.md)) |
+| `max_global_commands` | `4` | Builds, tests and commands you allowed that run at once, in all projects, at least 1. More wait for their turn, and reviews go first. Builds and tests run at low priority, so your other programs and the agents' reads go first ([decision 0140](./docs/decisions/0140-builds-step-back.md)). As many added tools can be open ([decision 0123](./docs/decisions/0123-commands-wait-for-their-turn.md)) |
 | `max_global_small_commands` | `16` | The same for small commands: `git`, and reading, searching and editing files |
 | `max_disk_bytes` | `10737418240` | Disk that the agents' worktrees and builds may take, in all projects (10 GiB). Above it, the project's finished worktrees go first, and if that is not enough no agent gets a new worktree; those that run go on. ([decision 0071](./docs/decisions/0071-the-disk-limit-counts.md)) |
 | `max_session_tokens` | `2000000` | Tokens for all agents in a day, without those the provider read again from its cache ([decision 0094](./docs/decisions/0094-cached-tokens-count-only-in-the-cost.md)), until you choose another limit in the harness. The count survives closing Ruvi, and goes back to zero with the first thing you ask for on a new day ([decision 0074](./docs/decisions/0074-one-daemon-that-ends-cleanly.md)) |
@@ -238,6 +238,10 @@ read_goal = "r"         # takes a finished goal off the map
 read_all = "R"          # takes them all off
 all_teams = "t"         # on the project's card: every team, idle ones too
 copy_tasks = "c"        # on the project's card: copy the tasks of TASKS.md to the plan, after your yes
+all_waits = "p"         # on the project's card or a team's: everything that waits for you there
+allow_call = "y"        # in that window: marks the request, to allow it once
+deny_call = "d"         # marks it to be denied
+send_answers = "S"      # sends the marked answers
 tidy_map = "T"          # on the project's map: move the few cards that make it read best
 untidy_map = "U"        # put them back
 start_plan = "y"        # a plan that waits: asks first

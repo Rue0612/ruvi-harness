@@ -212,12 +212,13 @@ fn lines_with_new_invisible_characters_are_noted_even_when_left_out() {
     let mut blobs = Blobs::default();
     let old = blobs.text(1, "fa\u{200c}rsi\n");
     let new = blobs.text(2, "fa\u{200c}rsi\na\u{202e}b\n");
+    let more = blobs.text(4, "fa\u{200c}rsi\nb\n");
     let huge = blobs.text(3, &format!("\u{200b}{}", "x".repeat(MAX_REVIEW_BYTES)));
     let plan = build_plan(
         &mut blobs,
         diff(vec![
             change("a.rs", Some(old), Some(new)),
-            change("same.rs", Some(old), Some(old)),
+            change("known.rs", Some(old), Some(more)),
             change("huge.txt", None, Some(huge)),
         ]),
     )
@@ -254,4 +255,15 @@ fn a_file_that_became_a_link_is_no_deletion() {
     let plan = build_plan(&mut blobs, diff(vec![gone])).unwrap();
     assert_eq!(plan.changes, []);
     assert_eq!(plan.left_out[0].reason, LeftOutReason::Replaced);
+}
+
+/// Its text has nothing to accept, and a review can't change permissions.
+#[test]
+fn a_file_with_only_other_permissions_is_told_of_and_not_proposed() {
+    let mut blobs = Blobs::default();
+    let script = blobs.text(1, "echo\n");
+    let changes = vec![change("run.sh", Some(script), Some(script))];
+    let plan = build_plan(&mut blobs, diff(changes)).expect("plan");
+    assert_eq!(plan.changes, vec![]);
+    assert_eq!(plan.left_out[0].reason, LeftOutReason::Permissions);
 }

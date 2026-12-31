@@ -95,6 +95,8 @@ pub enum LeftOutReason {
     /// The path is now a link or a submodule: showing it as deleted would
     /// hide that.
     Replaced,
+    /// The same text with other permissions, which a review can't change.
+    Permissions,
 }
 
 impl LeftOutReason {
@@ -106,6 +108,7 @@ impl LeftOutReason {
             Self::TooLarge => "too_large",
             Self::ReviewFull => "review_full",
             Self::Replaced => "replaced",
+            Self::Permissions => "permissions",
         }
     }
 
@@ -117,6 +120,7 @@ impl LeftOutReason {
             Self::TooLarge => "too large to review",
             Self::ReviewFull => "the review is full",
             Self::Replaced => "now a link or a submodule",
+            Self::Permissions => "only its permissions changed",
         }
     }
 }

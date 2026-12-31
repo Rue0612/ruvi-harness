@@ -120,7 +120,9 @@ impl WorktreesView {
 
     /// Takes a `ui/key`: closes the window and returns the worktree to open.
     pub fn key(&self, host: &Host, params: Value) -> Option<String> {
-        let UiKeyParams { view, action, line } = serde_json::from_value(params).ok()?;
+        let UiKeyParams {
+            view, action, line, ..
+        } = serde_json::from_value(params).ok()?;
         let mut open = self.lock();
         let shown = open.as_ref().filter(|o| o.view == view && action == OPEN)?;
         let id = shown.ids.get(line?)?.clone();

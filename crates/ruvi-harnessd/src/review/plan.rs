@@ -52,6 +52,10 @@ pub fn build_plan(
             plan.left_out.push(left(path, LeftOutReason::Replaced));
             continue;
         }
+        if change.old == change.new {
+            plan.left_out.push(left(path, LeftOutReason::Permissions));
+            continue;
+        }
         let old = read_side(source, change.old)?;
         let new = read_side(source, change.new)?;
         let proposed = match (change.old, old, new) {

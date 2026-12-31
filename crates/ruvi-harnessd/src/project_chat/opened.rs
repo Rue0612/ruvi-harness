@@ -205,21 +205,28 @@ impl OpenedAgents {
     }
 
     /// The user answered the request `call`. It hears `news`, if any: a no is
-    /// never told. Returns what [`Self::answer`] does.
+    /// never told. `allow` runs before, only while the request waits. Returns
+    /// what [`Self::answer`] does, or `None` when no such request waits.
     ///
     /// # Errors
-    /// When no such request waits.
-    pub(crate) fn answer_request(
+    /// That of `allow`. The request waits on then.
+    pub(crate) fn answer_request<E>(
         &self,
         key: &ChatKey,
         call: &Call,
         news: Option<String>,
-    ) -> Result<bool, TeamError> {
+        allow: impl FnOnce() -> Result<(), E>,
+    ) -> Result<Option<bool>, E> {
         let answer = |entry: &mut Entry| {
-            entry.opened.asks.answer_request(call)?;
-            Ok(news.is_some_and(|news| entry.hears(news)))
+            let mut asks = entry.opened.asks.clone();
+            if asks.answer_request(call).is_err() {
+                return Ok(None);
+            }
+            allow()?;
+            entry.opened.asks = asks;
+            Ok(Some(news.is_some_and(|news| entry.hears(news))))
         };
-        self.with(key, answer).unwrap_or(Err(TeamError::NotAsked))
+        self.with(key, answer).unwrap_or(Ok(None))
     }
 
     /// The requests for commands that wait, with whose they are.

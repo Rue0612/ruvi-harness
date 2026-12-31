@@ -56,7 +56,7 @@ Inside a group, a symbol comes before the ones that use it. The index doesn't kn
 
 | Runs | Files |
 |---|---|
-| At the next build, which rust-analyzer can start by itself | `build.rs`, a build script the manifest names, the sources of a procedural macro's crate outside its tests |
+| At the next build, which rust-analyzer can start by itself | `build.rs`, a build script the manifest names, the sources of a procedural macro's crate outside its tests, also when only its `crate-type` says that it is one, and the library file that its manifest names |
 | Chooses what a build runs | `Cargo.toml`, `Cargo.lock`, `rust-toolchain`, `rust-toolchain.toml`, `.cargo/` |
 | Names commands for rust-analyzer | `rust-analyzer.toml`, `.rust-analyzer.toml` |
 | At the next commit | `.githooks/`, `.husky/`, `.pre-commit-config.yaml` |
@@ -83,6 +83,8 @@ Inside a group, a symbol comes before the ones that use it. The index doesn't kn
 ## 4. Pointing at a change
 
 A review target has the first and last line of the symbol (Ruvi decision 0028), and Ruvi finds the changes itself. A node about a whole file has only the file. A Ruvi older than decision 0061 ignores the lines.
+
+The id of a node has the path and the name of its symbol. When Ruvi would not take that (80 characters, no control characters), it has a hash of each instead, so ids stay unique and the same.
 
 **Rejected:** computing Ruvi's diff here. It breaks silently when Ruvi changes its own.
 
