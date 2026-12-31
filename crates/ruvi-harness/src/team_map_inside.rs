@@ -3,20 +3,79 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use super::{Drawing, MIDDLE, goal_id, goal_map, is_busy, link, team_map};
+use super::{
+    Drawing, MIDDLE, goal_id, goal_map, is_busy, link, plan_id, plan_map, team_id, team_map,
+};
 use crate::agents_map_cards::{MUTED, OK, card_id};
 use crate::team_list::{Area, Goal, Gone, Task, TaskState, in_area, uses};
 use crate::team_map_cards::{On, goal_card, team_card, working_in};
 use crate::team_map_drafts::gone_card;
 use crate::team_map_tasks::task_card;
-use crate::team_places::{beyond, numbered, side_slots, slot, team_slots};
+use crate::team_places::{Slot, beyond, numbered, side_slots, slot, team_slots};
 
 impl Drawing<'_, '_> {
+    /// The teams with something to do, beside the project's card `hub`.
+    pub(super) fn teams(
+        &mut self,
+        hub: &str,
+        map: Option<&str>,
+        areas: &[&Area],
+        goals: &[&Goal],
+        places: &BTreeMap<String, Slot>,
+    ) {
+        for area in areas {
+            let id = team_id(area);
+            let goals = in_area(goals, &area.id);
+            let loose = self.loose(area);
+            // An idle team leaves the map. Its place stays its own.
+            if goals.is_empty() && loose.is_empty() {
+                continue;
+            }
+            let card = team_card(area, &goals, &loose.counts(), On::Beside);
+            self.put(
+                &id,
+                map,
+                places.get(&id).copied(),
+                Some(&team_map(area)),
+                card,
+            );
+            // Thick lines are only for a goal and its teams.
+            self.join(hub, &id, MUTED);
+        }
+    }
+
+    /// The agents of `root` on no team's work, and the tasks of none, beside
+    /// the project's card `hub`.
+    pub(super) fn no_teams_work(
+        &mut self,
+        hub: &str,
+        root: &Path,
+        map: Option<&str>,
+        places: &BTreeMap<String, Slot>,
+    ) {
+        for agent in self.no_team(root) {
+            let id = agent.card_id();
+            // Ruvi refuses a map with a card that is there twice.
+            if self.map.agents.contains_key(&id) {
+                self.left_out += 1;
+                continue;
+            }
+            self.lone(&id, agent, map, places.get(&id).copied());
+            self.join(hub, &id, MUTED);
+        }
+        if self.has_plan_map(root) {
+            let id = plan_id(root);
+            self.plan_card(&id, map, places.get(&id).copied(), Some(&plan_map(root)));
+            self.join(hub, &id, MUTED);
+        }
+    }
+
     /// The map of a team: its goals around it, and beyond each goal the
     /// other teams that work on it.
     pub(super) fn team(&mut self, area: &Area, goals: &[&Goal], areas: &[&Area]) {
         let goals = in_area(goals, &area.id);
-        if goals.is_empty() {
+        let loose = self.loose(area);
+        if goals.is_empty() && loose.is_empty() {
             return;
         }
         let map = team_map(area);
@@ -48,16 +107,13 @@ impl Drawing<'_, '_> {
             let first = near.get(&goal_id(on, with[0]));
             wanted.push((id.clone(), first.copied().map(beyond).into_iter().collect()));
         }
+        wanted.extend(self.places_of(&loose));
         let places = self.places.give(&wanted);
         let at = |id: &str| places.get(id).copied();
 
-        self.put(
-            &map,
-            on,
-            Some(MIDDLE),
-            None,
-            team_card(area, &goals, On::Own),
-        );
+        let card = team_card(area, &goals, &loose.counts(), On::Own);
+        self.put(&map, on, Some(MIDDLE), None, card);
+        self.put_loose(&map, &loose, &places);
         for goal in &goals {
             let id = goal_id(on, goal);
             self.goal(&id, goal, on, Some(&area.id), at(&id));
@@ -66,7 +122,7 @@ impl Drawing<'_, '_> {
         for (id, (other, with)) in &shared {
             let all = in_area(&self.goals_of(&other.repo_root), &other.id);
             let opens = team_map(other);
-            let mut card = team_card(other, &all, On::Narrow);
+            let mut card = team_card(other, &all, &self.loose(other).counts(), On::Narrow);
             // A long name goes on in this line.
             card.lines.insert(0, Vec::new());
             self.put(id, on, at(id), Some(&opens), card);
@@ -142,7 +198,7 @@ impl Drawing<'_, '_> {
         for area in &teams {
             let id = team_id(area);
             let all = in_area(&self.goals_of(&area.repo_root), &area.id);
-            let mut card = team_card(area, &all, On::Narrow);
+            let mut card = team_card(area, &all, &self.loose(area).counts(), On::Narrow);
             if teams.len() > 1 {
                 // Its card is narrow: a long name goes on in this line.
                 card.lines.insert(0, Vec::new());

@@ -73,7 +73,7 @@ impl Supervisor {
         let file = RoadmapFile::new(self.collective.data_dir(), &root);
         // Two windows may ask for it at the same time, so all of it is under
         // the plan's lock.
-        file.update(|now| {
+        let kept = file.update(|now| {
             let mut roadmap = file.parse_own(now)?;
             let its = self.plan_task_of(&root, &req.worker)?;
             if its.as_deref().is_some_and(|id| roadmap.has(id)) {
@@ -91,7 +91,9 @@ impl Supervisor {
             // the plan can't be written, a link to no task is still new work.
             self.link(&root, &req.worker, kept)?;
             Ok((text, roadmap))
-        })
+        })?;
+        self.plan_changed();
+        Ok(kept)
     }
 
     /// Refuses a task that is not in the plan of the project at `root`.

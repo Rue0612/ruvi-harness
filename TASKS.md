@@ -36,6 +36,9 @@ Daemon, three zones, quotas, worktrees, driver agents, tool permission dialog, `
   5. Team plans
   6. Notes
   7. Measuring
+- [ ] One screen with everything that waits for you in a project or a team: you mark each answer and send the marked ones together. Approved
+  1. The agent's reason comes with its call ([decision 0131](./docs/decisions/0131-the-reason-of-a-call.md)). Done
+  2. The screen
 - [ ] Agents read the same code again less often, with a free measurement of where the tokens go that can be run again
 
 - [x] Plan mode shows the agent the editing tools and refuses each use, instead of leaving them out. Rule 10 of `AGENTS.md` says so ([decision 0104](./docs/decisions/0104-plan-mode-has-the-same-tools.md))
@@ -124,6 +127,6 @@ No version yet.
 - [ ] Tool plugins, like the agent ones: engines, tools and others, for example to test in a browser or take screenshots of what an agent is testing in its sandbox. Needs its own proposal first. The proposal starts with letting agents test terminal programs. Plugins speak MCP, and the terminal tool comes first, in five pull requests: two in Ruvi, two here and one in a new repository. Approved to start on 2026-12-29; the two in Ruvi are merged. The harness can already take tools you add ([decision 0114](./docs/decisions/0114-tools-you-add-speak-mcp.md)); the terminal tool itself is not written yet. The screens are being redrawn: watching the agent opens a new terminal window. A live picture-in-picture inside Ruvi is for the graphical version only
 - [ ] Test a program together with the agent, smallest version, after the terminal tool: the agent takes it up to the point you ask, in a shared terminal; you use it; you give it back with a note
 - [ ] History mode of the team map: finished goals, search in them, ask the AI about them, and let the AI build a map from old ones. How long they are kept is decided then
-- [ ] The map of the plan, next to the architecture map. The plan lives in the harness: drawn by code from the plan, with no AI, so it costs no tokens and updates by itself. The first screens are done (`:Harness plan`, [screen](./docs/screens/plan.md)): a map by stage and a board by status, not yet showing what each agent is doing. The board is approved: a columns layout of Ruvi's map (Ruvi `T8.20`, done). A task can carry an optional source and its id in an outside service. The plan is already saved for each project and can take the tasks of `TASKS.md`
+- [ ] The map of the plan, next to the architecture map. The plan lives in the harness: drawn by code from the plan, with no AI, so it costs no tokens and updates by itself. The first screens are done (`:Harness project`, [screen](./docs/screens/project.md)): the teams, a board and a timeline of the same work, with what each agent is doing. Still to do: keep a `NEW` card, go from a chat to its card, and a folder for each version. The board is approved: a columns layout of Ruvi's map (Ruvi `T8.20`, done). A task can carry an optional source and its id in an outside service. The plan is already saved for each project and can take the tasks of `TASKS.md`
 - [ ] One connection plugin for each outside service, Jira first: it brings its tasks to the board and, if you allow it, sends the state back
 - [ ] A warning for text that is not real English, as one more layer against prompt injection. No design yet

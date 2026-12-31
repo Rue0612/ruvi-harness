@@ -74,6 +74,7 @@ fn a_message_about_a_goal_is_told_its_tasks_and_no_other_goals() {
             tool: "Edit".to_owned(),
             summary: "src/editor.rs".to_owned(),
             input: "SECRET".to_owned(),
+            reason: "SECRET".to_owned(),
         };
         goal.team.ask_user(AGENT, call).unwrap();
     });

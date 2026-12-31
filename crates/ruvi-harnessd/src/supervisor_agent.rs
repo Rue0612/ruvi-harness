@@ -254,6 +254,7 @@ impl Supervisor {
             "plans": self.list_plans(),
             "access": self.list_access(),
             "opened": self.project_chats.agents.list(&self.agents),
+            "planChanges": self.plan_changes.load(Ordering::Relaxed),
             "seen": seen,
         })
     }

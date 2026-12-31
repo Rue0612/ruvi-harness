@@ -5,6 +5,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
+use std::time::Duration;
 
 use ruvi_harness_sandbox::{MCP_SOCKET_NAME, ZONE_A_MCP_DIR};
 use ruvi_harnessd::agent_chat_read::TOOL_CHAT_READ;
@@ -23,7 +24,7 @@ use super::contracts::{is_shared_prompt, work_on_shared};
 use super::draft::{PROPOSE_PROMPT, propose};
 use super::explain::EXPLAIN_ANSWER;
 use super::fixed_files::{TAMPER_PROMPT, tamper};
-use super::forms::{is_form_prompt, talk};
+use super::forms::{self, is_form_prompt, talk};
 use super::git::{GIT_PROMPT, look};
 use super::help::HELP_PROMPT;
 use super::models::BARE_ENV;
@@ -45,6 +46,9 @@ use super::{
     FLOOD_DELTAS, FLOOD_PROMPT, GIT_HELPERS_ENV, INPUT_TOKENS, LOGIN_TARGET, LOGIN_TEXT,
     OUTPUT_TOKENS, PRIVATE_ENV, SILENT_PROMPT, STREAM_PROMPT, WAIT_PROMPT,
 };
+
+/// How long the fake agent takes from its words to its call.
+const TO_WRITE_A_CALL: Duration = Duration::from_millis(500);
 
 /// The fake driver: speaks driver protocol v1 and reports what it sees.
 pub fn run_fake_driver() {
@@ -126,6 +130,7 @@ pub fn run_fake_driver() {
                 reply(&mut out, &id.unwrap(), json!({ "stopReason": "end_turn" }));
             }
             "driver/prompt" => {
+                give_reason(&mut out, &msg["params"]["prompt"]);
                 emit(
                     &mut out,
                     &json!({ "type": "text_delta", "text": answer(&msg, &opened) }),
@@ -169,15 +174,33 @@ fn needs_a_command(prompt: &Value) -> bool {
 /// Asks the daemon to let a command run, as a driver does, and answers with
 /// the decision and its message.
 fn ask_permission(out: &mut std::io::Stdout, lines: &mut impl Iterator<Item = String>) -> String {
+    let summary = "Run a command";
+    emit(
+        out,
+        &json!({ "type": "text_delta", "text": team_asks::REASON }),
+    );
+    emit(
+        out,
+        &json!({ "type": "tool_call", "tool": team_asks::TOOL, "summary": summary }),
+    );
     let ask = json!({ "jsonrpc": "2.0", "id": "driver-2",
         "method": "driver/request_permission", "params": {
-            "sessionId": "s-1", "tool": team_asks::TOOL, "summary": "Run a command",
+            "sessionId": "s-1", "tool": team_asks::TOOL, "summary": summary,
             "input": { "command": team_asks::COMMAND }, "toolUseId": "t-2" } });
     writeln!(out, "{ask}").unwrap();
     out.flush().unwrap();
     let answer: Value = serde_json::from_str(&lines.next().unwrap()).unwrap();
     let text = |field| answer["result"][field].as_str().unwrap_or_default();
     format!("{} {}", text("decision"), text("message"))
+}
+
+/// Writes why the agent sends the form that it sends for `prompt`.
+fn give_reason(out: &mut std::io::Stdout, prompt: &Value) {
+    if let Some(reason) = prompt.as_str().and_then(forms::reason) {
+        emit(out, &json!({ "type": "text_delta", "text": reason }));
+        // A model takes longer than this to write the call after it.
+        std::thread::sleep(TO_WRITE_A_CALL);
+    }
 }
 
 /// The answer to a prompt that needs no steps of its own, in the session
