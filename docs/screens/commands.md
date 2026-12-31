@@ -26,7 +26,7 @@ The same field and the same rules as when an agent asks ([access.md](access.md))
 
 A caution question first (the command can be added again), with "Keep it" selected by default and no single-key shortcut to confirm. Once you confirm, the line is gone and no agent can run it from then on. What already runs goes on to its end.
 
-![The question before a command is removed](https://raw.githubusercontent.com/Rue0612/ruvi-media/ce38df80c0ee456fa45d5a664a15d40419ad27c6/ruvi-harness/stitch-round-2026-12-31/423-remove-confirm.png)
+![The question before a command is removed](https://raw.githubusercontent.com/Rue0612/ruvi-media/d4a5ddcdf43b42a9372304f825a79af611f8c8af/ruvi-harness/stitch-round-2026-12-31/423-remove-confirm-caution.png)
 
 ## Actions
 
