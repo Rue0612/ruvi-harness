@@ -6,7 +6,9 @@ use collective::cartography::symbol::LineSpan;
 use serde_json::{Value, json};
 
 use super::{Gate, GateResult, Proof, Unprovable};
-use crate::walkthrough::{MAX_NODE_BODY_CHARS, Status, card, clip, symbol_node_id, symbol_title};
+use crate::walkthrough::{
+    MAX_NODE_BODY_CHARS, MAX_NODE_TITLE_CHARS, Status, card, clip, symbol_node_id, symbol_title,
+};
 
 /// Filter tag every proof and gate node carries.
 pub const PROOFS_TAG: &str = "proofs";
@@ -27,6 +29,9 @@ pub const TESTS_COUNT_LABEL: &str = "Red→Green";
 const GATES_TITLE: &str = "Checks";
 /// What the gates node says of a gate that fails with and without the change.
 const ALREADY_FAILING: &str = "failed, and it also fails without this change";
+/// What a gate says when a crate is not on this computer.
+const MISSING_CRATE: &str =
+    "did not run, because a crate is not downloaded (`cargo fetch` in the project downloads them)";
 /// Title of the node in its place when nothing was tested.
 const UNTESTED_TITLE: &str = "Not tested";
 /// Start of that node's body.
@@ -61,6 +66,11 @@ const fn wording(proof: Proof) -> (&'static str, &'static str) {
         Proof::NotProvable(Unprovable::NotInOldCode) => (
             "Not provable",
             "The old code does not build its module, so there is nothing to fail.",
+        ),
+        Proof::NotProvable(Unprovable::MissingCrate) => (
+            "Not provable",
+            "It did not run, because a crate is not downloaded (`cargo fetch` in \
+             the project downloads them).",
         ),
         Proof::Unfinished => (
             "Unfinished",
@@ -103,9 +113,13 @@ pub fn proof_node(test: &TestNode<'_>, proof: Proof) -> Value {
     } else {
         json!({ "kind": "none" })
     };
+    // A long name is cut, never the badge.
+    let badge = format!(" · {badge}");
+    let room = MAX_NODE_TITLE_CHARS - badge.chars().count();
+    let name = clip(&symbol_title(&test.key.qualname, test.lines), room);
     json!({
         "id": symbol_node_id(test.key),
-        "title": format!("{} · {badge}", symbol_title(&test.key.qualname, test.lines)),
+        "title": name + &badge,
         "body": body,
         "kind": kind,
         "card": test_card(test.status),
@@ -192,6 +206,7 @@ pub fn gate_node(results: &[(Gate, GateResult)]) -> Value {
                 GateResult::Passed => "passed",
                 GateResult::Failed => "failed",
                 GateResult::AlreadyFailing => ALREADY_FAILING,
+                GateResult::MissingCrate => MISSING_CRATE,
                 GateResult::Unfinished => "hit its time limit",
             };
             format!("{}: {word}.", gate.name)

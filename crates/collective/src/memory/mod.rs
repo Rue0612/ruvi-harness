@@ -4,9 +4,14 @@
 pub mod anchor;
 pub mod events;
 pub mod format;
+pub mod history;
 pub mod note;
+pub mod proposals;
 pub mod provenance;
 pub mod scoring;
+pub mod search;
+pub mod store;
+mod trim;
 
 #[cfg(test)]
 mod anchor_tests;

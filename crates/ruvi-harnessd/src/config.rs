@@ -4,16 +4,21 @@
 
 use std::collections::BTreeMap;
 
-use serde::{Deserialize, Serialize};
+use collective::team::AccessLimits;
+use serde::de::Error as _;
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
 use crate::chats::DEFAULT_SAVED_CHATS_DAYS;
 use crate::config_agents::AgentConfig;
 pub use crate::config_home::{HomeConfig, KeysConfig, TeamKeys};
+pub use crate::config_memory::MemoryConfig;
+use crate::config_tools::ToolConfig;
 
 use crate::quotas::{
     DEFAULT_MAX_DISK_BYTES, DEFAULT_MAX_GLOBAL_AGENTS, DEFAULT_MAX_GLOBAL_COMMANDS,
-    DEFAULT_MAX_SESSION_COST_MICROS, DEFAULT_MAX_SESSION_TOKENS, GlobalQuotas,
+    DEFAULT_MAX_GLOBAL_SMALL_COMMANDS, DEFAULT_MAX_SESSION_COST_MICROS, DEFAULT_MAX_SESSION_TOKENS,
+    GlobalQuotas,
 };
 use crate::worktrees::{DEFAULT_MAX_FINISHED_WORKTREES, Identity};
 
@@ -29,6 +34,43 @@ pub const DEFAULT_MAX_MUTATED_FUNCTIONS: usize = 10;
 
 /// Default most sensitive values of a worktree's `.env` an agent starts with.
 pub const DEFAULT_MAX_ENV_SECRETS: usize = 1000;
+
+/// Default most requests for access of one agent that wait at once.
+pub const DEFAULT_ACCESS_WAITING: usize = 1;
+/// Default most requests for access that reach the user for one task.
+pub const DEFAULT_ACCESS_EACH_TASK: usize = 3;
+
+/// After how many failed tests the user may choose to be told, by default.
+pub const DEFAULT_NOTIFY_AFTER_TRIES: [usize; 4] = [1, 2, 3, 4];
+/// Most of these choices: they are on one line.
+const MAX_NOTIFY_CHOICES: usize = 10;
+/// Largest of them.
+const MAX_NOTIFY_TRIES: usize = 99;
+
+/// Reads the choices, from the fewest tries to the most.
+fn tries<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<usize>, D::Error> {
+    let mut tries = Vec::<usize>::deserialize(deserializer)?;
+    tries.sort_unstable();
+    tries.dedup();
+    let fit = tries.iter().all(|n| (1..=MAX_NOTIFY_TRIES).contains(n));
+    if tries.is_empty() || tries.len() > MAX_NOTIFY_CHOICES || !fit {
+        return Err(D::Error::custom(format!(
+            "notify_after_tries takes 1 to {MAX_NOTIFY_CHOICES} numbers from 1 to {MAX_NOTIFY_TRIES}"
+        )));
+    }
+    Ok(tries)
+}
+
+/// Reads how many places there are. With none, a review would wait for one
+/// for ever.
+fn places<'de, D: Deserializer<'de>>(deserializer: D) -> Result<usize, D::Error> {
+    match usize::deserialize(deserializer)? {
+        0 => Err(D::Error::custom(
+            "max_global_commands and max_global_small_commands must be at least 1",
+        )),
+        places => Ok(places),
+    }
+}
 
 /// Post-turn write application policy configured in trusted user config
 /// (`docs/decisions/0001-opt-in-write-policy.md`).
@@ -99,8 +141,13 @@ pub struct HarnessConfig {
     pub fallback_agents: Vec<String>,
     /// Global maximum concurrent agents across all projects and clients.
     pub max_global_agents: usize,
-    /// Global maximum concurrent Zone C console commands across all projects.
+    /// Global maximum concurrent builds and tests across all projects. More
+    /// wait for their turn.
+    #[serde(deserialize_with = "places")]
     pub max_global_commands: usize,
+    /// Global maximum concurrent small commands across all projects.
+    #[serde(deserialize_with = "places")]
+    pub max_global_small_commands: usize,
     /// Aggregate disk budget across worktrees and caches, in bytes.
     pub max_disk_bytes: u64,
     /// Aggregate session token budget before tripping the circuit breaker.
@@ -114,6 +161,12 @@ pub struct HarnessConfig {
     /// Most sensitive values a worktree's `.env` may have. Above it the agent
     /// is not started, as the secret check's memory grows with each one.
     pub max_env_secrets: usize,
+    /// Requests for access of one agent that may wait for the user at once
+    /// (harness decision `0102`). With `0` none reaches them.
+    pub access_waiting: usize,
+    /// Requests for access that may reach the user for one task of a team,
+    /// or for one message in a chat.
+    pub access_each_task: usize,
     /// Days a chat is kept after its last use. `0` deletes it when its agent
     /// ends (harness decision `0024`). An idle team is kept as long, and with
     /// `0` none is written to disk (`0033`).
@@ -121,14 +174,24 @@ pub struct HarnessConfig {
     /// Has the agent explain its work on the map of each review, for tokens
     /// (`docs/walkthrough-design.md` §5).
     pub explain_reviews: bool,
+    /// Whether agents keep what they find out about a project (decision
+    /// `0103`).
+    pub memory: MemoryConfig,
     /// Gives agents `propose_team` (harness decision `0031`). Off until a whole team was tried (`0038`).
     pub teams: bool,
+    /// After how many failed tests of a task the user may choose to be told
+    /// (harness decision `0097`).
+    #[serde(deserialize_with = "tries")]
+    pub notify_after_tries: Vec<usize>,
     /// The user's own rules, told to every agent at the start of a
     /// conversation (harness decision `0090`).
     pub rules: String,
     /// Agents `agent/start` can launch, by id
     /// (`[plugin.ruvi-harness.config.agents.<id>]`, harness ADR `0006`).
     pub agents: BTreeMap<String, AgentConfig>,
+    /// Tools that agents get besides the harness's own, by id
+    /// (`[plugin.ruvi-harness.config.tools.<id>]`, harness ADR `0114`).
+    pub tools: BTreeMap<String, ToolConfig>,
     /// The home tab's logo animation (harness ADR `0022`).
     pub home: HomeConfig,
     /// Keys of the home tab and of the chat's text box.
@@ -146,17 +209,23 @@ impl Default for HarnessConfig {
             fallback_agents: Vec::new(),
             max_global_agents: DEFAULT_MAX_GLOBAL_AGENTS,
             max_global_commands: DEFAULT_MAX_GLOBAL_COMMANDS,
+            max_global_small_commands: DEFAULT_MAX_GLOBAL_SMALL_COMMANDS,
             max_disk_bytes: DEFAULT_MAX_DISK_BYTES,
             max_session_tokens: DEFAULT_MAX_SESSION_TOKENS,
             max_session_cost_micros: DEFAULT_MAX_SESSION_COST_MICROS,
             max_finished_worktrees: DEFAULT_MAX_FINISHED_WORKTREES,
             max_mutated_functions: DEFAULT_MAX_MUTATED_FUNCTIONS,
             max_env_secrets: DEFAULT_MAX_ENV_SECRETS,
+            access_waiting: DEFAULT_ACCESS_WAITING,
+            access_each_task: DEFAULT_ACCESS_EACH_TASK,
             saved_chats_days: DEFAULT_SAVED_CHATS_DAYS,
             explain_reviews: true,
+            memory: MemoryConfig::default(),
             teams: false,
+            notify_after_tries: DEFAULT_NOTIFY_AFTER_TRIES.to_vec(),
             rules: String::new(),
             agents: BTreeMap::new(),
+            tools: BTreeMap::new(),
             home: HomeConfig::default(),
             keys: KeysConfig::default(),
         }
@@ -186,12 +255,22 @@ impl HarnessConfig {
         }
     }
 
+    /// How many requests for access reach the user.
+    #[must_use]
+    pub const fn access_limits(&self) -> AccessLimits {
+        AccessLimits {
+            waiting: self.access_waiting,
+            each_task: self.access_each_task,
+        }
+    }
+
     /// Cross-project global quota limits derived from this config.
     #[must_use]
     pub const fn global_quotas(&self) -> GlobalQuotas {
         GlobalQuotas {
             max_global_agents: self.max_global_agents,
             max_global_commands: self.max_global_commands,
+            max_global_small_commands: self.max_global_small_commands,
             max_disk_bytes: self.max_disk_bytes,
             max_session_tokens: self.max_session_tokens,
             max_session_cost_micros: self.max_session_cost_micros,
@@ -225,7 +304,11 @@ mod tests {
             "max_global_agents": 8,
             "max_finished_worktrees": 3,
             "saved_chats_days": 7,
+            "access_waiting": 2,
+            "access_each_task": 5,
             "explain_reviews": false,
+            "memory": { "off_in": ["/p/secret"] },
+            "notify_after_tries": [5, 2, 5],
         }));
         assert_eq!(problem, None);
         assert_eq!(config.checkpoint_name, "Rue");
@@ -236,7 +319,12 @@ mod tests {
         assert_eq!(config.global_quotas().max_global_agents, 8);
         assert_eq!(config.max_finished_worktrees, 3);
         assert_eq!(config.saved_chats_days, 7);
+        let limits = config.access_limits();
+        assert_eq!((limits.waiting, limits.each_task), (2, 5));
         assert!(!config.explain_reviews);
+        assert!(config.memory.on);
+        assert_eq!(config.memory.off_in, ["/p/secret"]);
+        assert_eq!(config.notify_after_tries, [2, 5]);
     }
 
     #[test]
@@ -254,6 +342,10 @@ mod tests {
             json!({ "checkpoint_nam": "x" }),
             json!({ "checkpoint_name": 1 }),
             json!({ "write_policy": "unsafe_everything" }),
+            json!({ "notify_after_tries": [] }),
+            json!({ "notify_after_tries": [0] }),
+            json!({ "max_global_commands": 0 }),
+            json!({ "max_global_small_commands": 0 }),
         ] {
             let (config, problem) = HarnessConfig::from_value(&bad);
             assert_eq!(config, HarnessConfig::default());

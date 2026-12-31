@@ -12,7 +12,8 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use collective::private_fs::{create_private_dir, process_tag};
+use collective::private_fs::process_tag;
+use ruvi_harness_sandbox::private_fs::ensure_private_dir;
 use sha2::{Digest, Sha256};
 
 /// `HEAD` of the shim: an unborn branch (the shim has no refs).
@@ -80,10 +81,10 @@ pub fn prepare(
         lines.extend(alternates_line(dir)?);
     }
     let shim = shim_root.join(shim_name(&objects));
-    create_private_dir(shim_root)?;
-    create_private_dir(&shim)?;
+    ensure_private_dir(shim_root)?;
+    ensure_private_dir(&shim)?;
     for dir in SHIM_DIRS {
-        create_private_dir(&shim.join(dir))?;
+        ensure_private_dir(&shim.join(dir))?;
     }
     write_atomically(&shim.join(HEAD_FILE), SHIM_HEAD.as_bytes())?;
     write_atomically(&shim.join(CONFIG_FILE), SHIM_CONFIG.as_bytes())?;

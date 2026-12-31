@@ -13,6 +13,7 @@ fn run(exit_code: i32, stdout: &str, stderr: &str) -> ConsoleRun {
         stdout: stdout.to_owned(),
         stderr: stderr.to_owned(),
         timed_out: false,
+        ..ConsoleRun::default()
     }
 }
 
@@ -133,6 +134,13 @@ fn what_both_sides_hear_has_no_word_of_the_output() {
     assert_eq!(told.at.as_deref(), Some("crates/a/src/tests.rs"));
     let elsewhere = together(&run(101, &stdout("secret words:6:5"), ""));
     assert_eq!(elsewhere.at, None);
+    let stdout_of_root = stdout("src/lib.rs:6:5");
+    let failure = |known: [&'static str; 2]| {
+        failure_together(&run(101, &stdout_of_root, ""), PATH, known.into_iter()).unwrap()
+    };
+    // A member of the workspace may have a file of the same name.
+    let root = failure(["crates/a/src/lib.rs", "src/lib.rs"]);
+    assert_eq!(root.at.as_deref(), Some("src/lib.rs"));
     let part = together(&run(101, &stdout("ests.rs:6:5"), ""));
     assert_eq!(part.at, None, "only a whole name counts");
 

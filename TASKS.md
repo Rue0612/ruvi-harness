@@ -10,7 +10,7 @@ Daemon, three zones, quotas, worktrees, driver agents, tool permission dialog, `
 
 **1.C The Collective: teams of agents on one map** ([design](./docs/collective-design.md), [decision 0013](./docs/decisions/0013-collective.md)). After the open chat work and fixes, and before what is left of 1.1 to 1.4.
 - [x] A. Joined reviews: join with your text and accepted work, prove the joined tree, test again when it moves
-- [ ] B. One team: a plan with owned pieces, contracts and tests that you approve; an agent for each ready piece; a shared map. Built and reachable, but off by default (`teams`) until a whole team is tried with a real model. Missing: notifications; for a stuck piece, changing it in the plan or leaving it out; on the map, pausing or stopping one agent, giving its piece to another and writing to all of them
+- [ ] B. One team: a plan with owned pieces, contracts and tests that you approve; an agent for each ready piece; a shared map. Built and reachable, but off by default (`teams`) until a whole team is tried with a real model. Missing: on the map, pausing or stopping one agent, giving its piece to another and writing to all of them
 - [ ] Benchmark: one agent, uncoordinated agents, a queue and one orchestrator in charge; each role
 - [ ] C. Direct talk in fixed forms; accepted work reaches running agents. Done: both. Missing: the *settle* form for two agents that disagree, which waits for the benchmark
 - [ ] D. Several teams: queue for busy files, background joins, limits, roles, an orchestrator on call for each. Benchmark with and without it. Done: goals take turns on the same code, a warning when two goals fail together, a token limit per goal, teams for areas of the code, stopping a goal. Missing: the tester and reviewer roles, the orchestrator and the benchmark
@@ -28,6 +28,25 @@ Daemon, three zones, quotas, worktrees, driver agents, tool permission dialog, `
 - [ ] The Antigravity driver, brought forward from 3.2
 - [ ] A page for every screen and each choice on it (Ruvi `T8.5`)
 
+- [ ] One chat per project: you talk in one place, it starts the agents and brings back their answers. Each new agent shows as one thin line under the reply. Approved. It includes the orchestrator of 1.C part D
+  1. A capsule of each chat, written after every turn (1.4). Done
+  2. The project chat that answers and renews its conversation. Done
+  3. Agents opened from it, one line each ([decision 0117](./docs/decisions/0117-the-projects-chat-opens-agents.md)). Done
+  4. Their questions in the chat ([decision 0118](./docs/decisions/0118-an-opened-agent-waits-for-your-yes.md)). Done
+  5. Team plans
+  6. Notes
+  7. Measuring
+- [ ] One screen with everything that waits for you in a project or a team: you mark each answer and send the marked ones together. Approved
+  1. The agent's reason comes with its call ([decision 0131](./docs/decisions/0131-the-reason-of-a-call.md)). Done
+  2. The screen, with the calls that wait ([decision 0137](./docs/decisions/0137-one-window-for-everything-that-waits.md)). Done
+  3. Requests for access, with the command you write
+  4. Questions of a chat that you opened
+- [ ] Agents read the same code again less often, with a free measurement of where the tokens go that can be run again
+
+- [x] Plan mode shows the agent the editing tools and refuses each use, instead of leaving them out. Rule 10 of `AGENTS.md` says so ([decision 0104](./docs/decisions/0104-plan-mode-has-the-same-tools.md))
+
+**Being worked on since 2026-12-29:** memory (1.3, a proposal first; the most important of these), the rest of the Collective (1.C B and C, then the tester and reviewer), agents asking for access (1.2) and a proposal for tool plugins.
+
 **1.0 Agent chat tab:** done.
 
 **1.1 Code maps** ([cartography](./docs/cartography-design.md), [walkthrough](./docs/walkthrough-design.md))
@@ -35,27 +54,43 @@ Daemon, three zones, quotas, worktrees, driver agents, tool permission dialog, `
 - [x] Diagnostics from Ruvi's LSP
 - [x] Walkthrough of each review
 - [x] Explanations and their cache, in the daemon
+- [x] A call by a name that the standard library has too is not a sure link ([decision 0108](./docs/decisions/0108-a-common-name-proves-no-link.md))
+- [x] Links follow a module's `use`, and a path through a type uses the type ([decision 0109](./docs/decisions/0109-links-through-use-and-types.md))
+- [ ] The review map tells an unsure link from a sure one
+- [ ] Whose method a call is, from the types written in the code
+- [ ] The code map next, in this order. First, agents can ask it who uses something and what may break. Done (`find_uses`)
+- [ ] Then your own map, opened on what changed since your last look
+- [ ] Code map in levels: programs, then their parts, then functions. The drawing comes first
+- [ ] Follow an action step by step, for you and for agents
+- [ ] The map of all projects, and the messages between programs
 - [ ] Ask for explanations from the map. The agent already explains every node when a review opens ([decision 0068](./docs/decisions/0068-the-agent-explains-its-review.md)). Missing: asking for one; the service answers, but nothing asks it
 
 **1.2 Tools and checks**
 - [x] `verify` tool, with the line and column of a syntax error ([design](./docs/verification-design.md))
 - [x] `git` and `cargo` shims, with compact output ([design](./docs/command-shims-design.md))
 - [x] `shell` tool: any command, in Zone C, after you allow it ([decision 0015](./docs/decisions/0015-shell-tool.md)), taken out again ([0089](./docs/decisions/0089-no-shell-tool.md))
-- [ ] Agents ask for access, and you name each command they may run
+- [x] Agents ask for access, and you name each command they may run ([design](./docs/access-design.md))
 - [x] Wasted calls in the flight recorder ([design](./docs/flight-recorder-design.md))
 - [x] Surgical reads and edits for agents ([design](./docs/surgical-tools-design.md))
 - [x] `repo_map` for agents, of the code as it is now ([design](./docs/surgical-tools-design.md))
+- [x] `find_uses` for agents: who uses a symbol, asked before changing it ([design](./docs/surgical-tools-design.md))
 - [x] `list_files`, `search_text` and `create_file` for agents without a terminal ([design](./docs/surgical-tools-design.md))
 - [x] Red→Green proofs and gate badges in the review ([design](./docs/test-proofs-design.md))
 - [x] Review signals without a model: untested functions, new use of processes, network and files ([design](./docs/reviewer-design.md))
 - [x] Mutation testing on demand, from the review map ([design](./docs/reviewer-design.md))
 - [ ] LSP quickfix step in `verify`, once Ruvi's API can apply code actions
 
-**1.3 Memory** ([design](./docs/memory-design.md)). Needs the MCP socket from 1.4.
-- [ ] Notes, event log and single writer: the formats are done
-- [ ] Trust set by the daemon, promotion, surprise and decay
+**1.3 Memory** ([design](./docs/memory-design.md)). Needs the MCP socket from 1.4. Always on; being built.
+- [x] Notes, event log and single writer, on by default ([decision 0103](./docs/decisions/0103-memory-is-on-by-default.md))
+- [x] The daemon opens each project's memory, with a switch for each project
+- [x] The daemon notes by itself which test failed with which change, with surprise, promotion and decay
+- [x] Agents get the titles that fit their task and `memory_search`; a note that is used lasts longer
+- [x] Agents propose notes with `memory_propose`; you read, change and keep them as text
+- [x] A screen of all notes, to read, change and delete them
+- [ ] Surprise of a test outside the blast radius of an edit, once the code graph resolves more links
+- [x] A note with a command that worked, or a name that doesn't match the code, can pass to other tasks, each only after your yes. No note when the code map already answers
 - [ ] Quarantine and purge
-- [ ] Stable first-prompt block
+- [x] Stable first-prompt block
 - [ ] Export notes, and read committed ones as `repo`
 - [ ] `:harnessstats`
 - [ ] Benchmark gates (§8 of the design)
@@ -63,12 +98,17 @@ Daemon, three zones, quotas, worktrees, driver agents, tool permission dialog, `
 **1.4 MCP**
 - [x] One MCP socket for each agent
 - [ ] Capsules, code graph, explanations and test results for outside tools
+- [x] Write each chat's capsule after every turn
+- [x] One chat for each project that answers questions, with short conversations for the AI ([decision 0110](./docs/decisions/0110-one-chat-for-each-project.md))
+- [x] The project's chat opens agents, shows a line for each, and answers their questions
+- [ ] Offer agents `collective_read_capsule` again, for their own chat only. Until then no agent gets it
 - [ ] README and demo GIF for v1
 
 ## v2: agents working together
 
 - [x] 2.3 Many tasks on one screen, as part of the team map (with `teams` on)
-- [ ] 2.4 AI reviewer on demand, after the Collective ([design](./docs/reviewer-design.md))
+- [x] "Test the tests" is the `t` key of the whole review map instead of a node, and each function shows its result
+- [ ] 2.4 AI reviewer on demand, after the Collective ([design](./docs/reviewer-design.md)). On the review map it is the `f` key, "Find problems with another AI", and runs only when asked
 - [ ] README and demo GIF for v2
 
 ## v3: remote, routing and proofs
@@ -86,7 +126,9 @@ No version yet.
 - [ ] Time-Travel: go back to earlier states of an agent's work
 - [ ] A/B Duel: two models on the same task
 - [ ] `:harnessteach`: skip what you already know
-- [ ] Tool plugins, like the agent ones: engines, tools and others, for example to test in a browser or take screenshots of what an agent is testing in its sandbox. Needs its own proposal first
+- [ ] Tool plugins, like the agent ones: engines, tools and others, for example to test in a browser or take screenshots of what an agent is testing in its sandbox. Needs its own proposal first. The proposal starts with letting agents test terminal programs. Plugins speak MCP, and the terminal tool comes first, in five pull requests: two in Ruvi, two here and one in a new repository. Approved to start on 2026-12-29; the two in Ruvi are merged. The harness can already take tools you add ([decision 0114](./docs/decisions/0114-tools-you-add-speak-mcp.md)); the terminal tool itself is not written yet. The screens are being redrawn: watching the agent opens a new terminal window. A live picture-in-picture inside Ruvi is for the graphical version only
+- [ ] Test a program together with the agent, smallest version, after the terminal tool: the agent takes it up to the point you ask, in a shared terminal; you use it; you give it back with a note
 - [ ] History mode of the team map: finished goals, search in them, ask the AI about them, and let the AI build a map from old ones. How long they are kept is decided then
-- [ ] The map of the plan inside Ruvi, next to the architecture map: drawn by code from the plan, with no AI, so it costs no tokens and updates by itself. No design yet
+- [ ] The map of the plan, next to the architecture map. The plan lives in the harness: drawn by code from the plan, with no AI, so it costs no tokens and updates by itself. The first screens are done (`:Harness project`, [screen](./docs/screens/project.md)): the teams, a board and a timeline of the same work, with what each agent is doing. Still to do: keep a `NEW` card, go from a chat to its card, and a folder for each version. The board is approved: a columns layout of Ruvi's map (Ruvi `T8.20`, done). A task can carry an optional source and its id in an outside service. The plan is already saved for each project and can take the tasks of `TASKS.md`. The service lists the project's decisions, and a task can have the number of one ([decision 0129](./docs/decisions/0129-decisions-beside-the-plan.md)); the timeline doesn't show them yet
+- [ ] One connection plugin for each outside service, Jira first: it brings its tasks to the board and, if you allow it, sends the state back
 - [ ] A warning for text that is not real English, as one more layer against prompt injection. No design yet

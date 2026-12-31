@@ -4,7 +4,20 @@ use super::*;
 const ROLL_EVERY_APPEND: u64 = 1;
 
 fn note(id: &str) -> EventKind {
-    EventKind::NoteCreated { note_id: id.into() }
+    EventKind::NoteCreated {
+        note_id: id.into(),
+        evidence: None,
+    }
+}
+
+/// A log that starts a segment at every append.
+fn small(dir: &Path, log: u64, results: u64) -> EventLog {
+    let sizes = Sizes {
+        segment: ROLL_EVERY_APPEND,
+        log,
+        results,
+    };
+    EventLog::open_with(dir, sizes, WriterLock::take(dir).unwrap()).unwrap()
 }
 
 fn segments(dir: &Path) -> Vec<PathBuf> {
@@ -139,7 +152,7 @@ fn newer_version_errors() {
 #[test]
 fn segments_roll_over() {
     let tmp = tempfile::tempdir().unwrap();
-    let mut log = EventLog::open_with_cap(tmp.path(), ROLL_EVERY_APPEND).unwrap();
+    let mut log = small(tmp.path(), LOG_SIZE_CAP_BYTES, KEPT_RESULTS_BYTES);
     for i in 0..3 {
         log.append(i, note("a")).unwrap();
     }
@@ -175,18 +188,80 @@ fn permissions_are_private() {
 /// Verifies the exact on-disk JSON shape, which is a wire format.
 #[test]
 fn json_shape_is_stable() {
-    let event = Event {
-        v: 1,
-        seq: 7,
-        at_ms: 9,
-        kind: EventKind::Observation {
-            key: "k".into(),
-            pass: true,
+    let shapes = [
+        (
+            EventKind::Observation {
+                key: "k".into(),
+                pass: true,
+                tree: "t".into(),
+                failed: vec![],
+            },
+            r#""kind":"observation","key":"k","pass":true,"tree":"t""#,
+        ),
+        (
+            EventKind::Observation {
+                key: "k".into(),
+                pass: false,
+                tree: "t".into(),
+                failed: vec!["f".into()],
+            },
+            r#""kind":"observation","key":"k","pass":false,"tree":"t","failed":["f"]"#,
+        ),
+        (
+            EventKind::NoteCreated {
+                note_id: "n7".into(),
+                evidence: Some(Evidence {
+                    seq: 6,
+                    millibits: 4459,
+                }),
+            },
+            r#""kind":"note_created","note_id":"n7","evidence":{"seq":6,"millibits":4459}"#,
+        ),
+        (note("n7"), r#""kind":"note_created","note_id":"n7""#),
+        (
+            EventKind::Tombstone {
+                target_seq: 6,
+                reason: PurgeReason::Forgotten,
+                content_hash: "sha256:0".into(),
+            },
+            r#""kind":"tombstone","target_seq":6,"reason":"forgotten","content_hash":"sha256:0""#,
+        ),
+    ];
+    for (kind, shape) in shapes {
+        let event = Event {
+            v: 1,
+            seq: 7,
+            at_ms: 9,
+            kind,
+        };
+        let line = serde_json::to_string(&event).unwrap();
+        assert_eq!(line, format!(r#"{{"v":1,"seq":7,"at_ms":9,{shape}}}"#));
+        assert_eq!(serde_json::from_str::<Event>(&line).unwrap(), event);
+    }
+}
+
+/// Verifies that appending without an end keeps the log near its cap, goes on
+/// counting and never loses what happened to a note.
+#[test]
+fn a_log_that_only_grows_stays_small() {
+    const CAP: u64 = 2_000;
+    let tmp = tempfile::tempdir().unwrap();
+    let mut log = small(tmp.path(), CAP, CAP / 2);
+    log.append(0, note("n1")).unwrap();
+    for run in 0..300 {
+        let kind = EventKind::Observation {
+            key: format!("command-{run}"),
+            pass: false,
             tree: "t".into(),
-        },
-    };
-    assert_eq!(
-        serde_json::to_string(&event).unwrap(),
-        r#"{"v":1,"seq":7,"at_ms":9,"kind":"observation","key":"k","pass":true,"tree":"t"}"#
-    );
+            failed: vec![],
+        };
+        assert_eq!(log.append(0, kind).unwrap(), run + 2);
+        let size = trim::size(&tmp.path().join(EVENTS_DIR)).unwrap();
+        assert!(size < CAP + 200, "{size}");
+    }
+    drop(log);
+    assert_eq!(EventLog::open(tmp.path()).unwrap().next_seq(), 302);
+    let events = replay(tmp.path()).unwrap();
+    assert_eq!(events[0].kind, note("n1"));
+    assert_eq!(events.last().unwrap().seq, 301);
 }

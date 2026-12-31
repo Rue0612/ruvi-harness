@@ -11,12 +11,18 @@ use std::path::Path;
 use ruvi_harnessd::agent_output::{
     CHUNK_LIMIT_BYTES, TURN_OUTPUT_LIMIT_BYTES, floor_char_boundary,
 };
+use ruvi_harnessd::backend::permission::cut_chars;
+use ruvi_harnessd::project_chat::opened::OPENED_OUTPUT;
+use ruvi_harnessd::project_chat::{PROJECT_CHAT, TITLE};
 use ruvi_harnessd::spend_format::{TurnSpendSummary, format_turn_spend};
 use serde::Deserialize;
 use serde_json::Value;
 
+use crate::chat::one_line;
 use ruvi_plugin_sdk::protocol::ChatBlockKind;
 
+/// Longest name and task of an agent that a turn opened, in characters.
+const LINE_CHARS: usize = 200;
 /// Shown once a turn reaches [`TURN_OUTPUT_LIMIT_BYTES`].
 const LIMIT_NOTICE: &str = "live output limit reached; the rest of this turn is not shown";
 
@@ -46,6 +52,11 @@ pub fn tool(line: &str, worktree: &str) -> ChatOut {
 /// How the daemon names the limits in a message that one can raise.
 const LIMITS_NAME: &str = "spending limits";
 
+/// What the user calls the agent `id`: its id, but for the project's chat.
+fn name(id: &str) -> &str {
+    if id == PROJECT_CHAT { TITLE } else { id }
+}
+
 /// How a turn ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TurnEnd {
@@ -67,6 +78,8 @@ pub enum ChatOut {
     /// More of the agent's text, at the end of its open block (a new one
     /// when the last block is not the agent's text).
     Stream(String),
+    /// An agent that the turn opened, by its id, and what it does.
+    Opened { agent: String, task: String },
 }
 
 /// The user's message.
@@ -79,6 +92,16 @@ pub fn user_text(text: &str) -> ChatOut {
 #[must_use]
 pub fn note(tag: &str, text: &str) -> ChatOut {
     ChatOut::Block(ChatBlockKind::Notice, format!("{tag}: {}", clean(text)))
+}
+
+/// The agent that an `agent/output` of kind [`OPENED_OUTPUT`] names.
+fn opened(text: &str) -> Option<ChatOut> {
+    let one: Value = serde_json::from_str(text).ok()?;
+    let line = |key: &str| Some(cut_chars(&one_line(one[key].as_str()?), LINE_CHARS));
+    Some(ChatOut::Opened {
+        agent: line("id")?,
+        task: line("title")?,
+    })
 }
 
 /// Filters and bounds the `agent/output` notifications of one turn.
@@ -148,7 +171,7 @@ impl TurnOutput {
     }
 
     fn accept_one(&mut self, params: &Value) -> Option<Vec<ChatOut>> {
-        if self.limited || params["id"].as_str() != Some(self.id.as_str()) {
+        if params["id"].as_str() != Some(self.id.as_str()) {
             return None;
         }
         let turn = params["turn"].as_u64()?;
@@ -157,6 +180,13 @@ impl TurnOutput {
         }
         let kind = params["kind"].as_str()?;
         let raw = params["text"].as_str()?;
+        if kind == OPENED_OUTPUT {
+            // Few and short, and the chat has to show each.
+            return Some(vec![opened(raw)?]);
+        }
+        if self.limited {
+            return None;
+        }
         let chunk = &raw[..floor_char_boundary(raw, CHUNK_LIMIT_BYTES)];
         let left = TURN_OUTPUT_LIMIT_BYTES - self.written;
         let kept = &chunk[..floor_char_boundary(chunk, left)];
@@ -228,9 +258,9 @@ impl TurnOutput {
         let normal = NORMAL_STOPS.contains(&reason);
         let spend = turn_spend(&res["turnUsage"]);
         let base = if normal {
-            format!("{} · turn ended", self.id)
+            format!("{} · turn ended", name(&self.id))
         } else {
-            format!("{} · turn ended: {}", self.id, clean(reason))
+            format!("{} · turn ended: {}", name(&self.id), clean(reason))
         };
         let text = match spend {
             Some(spend) => format!("{base} · {spend}"),

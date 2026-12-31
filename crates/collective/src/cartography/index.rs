@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use super::graph::{GraphFile, NodeId};
+use super::graph::{GraphFile, MAX_CANDIDATES, NodeId};
 use super::names::{in_scope, path_key_into, qualname_segments};
 use super::refs::Import;
 use super::symbol::SymbolKind;
@@ -23,6 +23,7 @@ struct NameEntry {
     node: NodeId,
     start: usize,
     len: usize,
+    kind: SymbolKind,
 }
 
 impl<'a> NameIndex<'a> {
@@ -71,6 +72,7 @@ impl<'a> NameIndex<'a> {
                     },
                     start,
                     len,
+                    kind: symbol.kind,
                 });
                 file_bucket.entry(last).or_default().push(entry_index);
                 crate_bucket.entry(last).or_default().push(entry_index);
@@ -99,6 +101,19 @@ impl<'a> NameIndex<'a> {
             .last()
             .and_then(|last| self.by_file.get(file as usize)?.get(last));
         self.matching_bucket(bucket, key)
+    }
+
+    /// Nodes whose full name ends with `key`: those of `file`'s crate, else
+    /// those anywhere in the tree. None when there are too many.
+    pub(super) fn across(&self, file: u32, key: &[&str]) -> Vec<NodeId> {
+        match collect_bounded(self.matching_in_crate(file, key)) {
+            TierMatch::Bounded(nodes) => nodes,
+            TierMatch::TooMany => Vec::new(),
+            TierMatch::Empty => match collect_bounded(self.matching_global(key)) {
+                TierMatch::Bounded(nodes) => nodes,
+                TierMatch::Empty | TierMatch::TooMany => Vec::new(),
+            },
+        }
     }
 
     /// Nodes in `file`'s crate whose full name ends with `key`.
@@ -137,6 +152,58 @@ impl<'a> NameIndex<'a> {
                     && self.segments[entry.start..entry.start + entry.len].ends_with(key)
             })
             .map(|entry| entry.node)
+    }
+
+    /// Whether `nodes` are one item and nothing else but `impl` blocks: a
+    /// type and its own blocks share a name, which still says one type.
+    pub(super) fn is_one_type(&self, nodes: &[NodeId]) -> bool {
+        let mut items = nodes
+            .iter()
+            .filter(|&&node| self.kind(node) != Some(SymbolKind::Impl));
+        items.next().is_some() && items.next().is_none()
+    }
+
+    /// Whether `node` is a type or one of its `impl` blocks.
+    pub(super) fn is_type(&self, node: NodeId) -> bool {
+        matches!(
+            self.kind(node),
+            Some(
+                SymbolKind::Struct
+                    | SymbolKind::Enum
+                    | SymbolKind::Union
+                    | SymbolKind::Trait
+                    | SymbolKind::Type
+                    | SymbolKind::Impl
+            )
+        )
+    }
+
+    fn kind(&self, node: NodeId) -> Option<SymbolKind> {
+        // The entries were added in node order.
+        let entry = self.entries.binary_search_by_key(&node, |entry| entry.node);
+        entry.ok().map(|at| self.entries[at].kind)
+    }
+}
+
+/// Outcome of scanning one tier up to [`MAX_CANDIDATES`] + 1 matches.
+enum TierMatch {
+    Empty,
+    Bounded(Vec<NodeId>),
+    TooMany,
+}
+
+fn collect_bounded(iter: impl Iterator<Item = NodeId>) -> TierMatch {
+    let mut nodes = Vec::new();
+    for node in iter {
+        if nodes.len() == MAX_CANDIDATES {
+            return TierMatch::TooMany;
+        }
+        nodes.push(node);
+    }
+    if nodes.is_empty() {
+        TierMatch::Empty
+    } else {
+        TierMatch::Bounded(nodes)
     }
 }
 

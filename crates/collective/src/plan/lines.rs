@@ -94,6 +94,54 @@ impl Plan {
         problems.sort_by_key(|problem| problem.line);
         Err(problems)
     }
+
+    /// Where this plan, read from `text`, is not `old` with another task
+    /// `id`: the agents of the others have what `old` says.
+    pub(crate) fn only_changes(&self, id: &str, old: &Self, text: &str) -> Vec<LineProblem> {
+        let mut problems = Vec::new();
+        let mut wrong = |line, what: &str| {
+            let message = format!("only task `{id}` can change now, not {what}");
+            problems.push(LineProblem { line, message });
+        };
+        if self.goal != old.goal {
+            wrong(1, "the goal");
+        }
+        if self.conventions != old.conventions {
+            wrong(1, "the conventions");
+        }
+        if self.contracts != old.contracts {
+            wrong(1, "the contracts");
+        }
+        let ids =
+            |plan: &Self| -> Vec<String> { plan.tasks.iter().map(|t| t.id.clone()).collect() };
+        if ids(self) == ids(old) {
+            for (now, was) in self.tasks.iter().zip(&old.tasks) {
+                if now.id != id && now != was {
+                    let what = format!("task `{}`", now.id);
+                    wrong(Self::line_of_task(&now.id, text), &what);
+                }
+            }
+        } else {
+            wrong(1, "which tasks there are, their names or their order");
+        }
+        problems
+    }
+
+    /// The line of `text`, which says a plan, where the task `id` is named.
+    pub(crate) fn line_of_task(id: &str, text: &str) -> usize {
+        let places = toml::from_str::<Places>(text).ok();
+        let span = places.and_then(|places| Some(places.task(id)?.id.span()));
+        span.map_or(1, |span| line_of(text, span.start))
+    }
+
+    /// The whole plan as text, for an editor. [`Self::read`] takes it back.
+    ///
+    /// # Errors
+    ///
+    /// When it has no such form, which no plan that was read has.
+    pub fn to_toml(&self) -> Result<String, toml::ser::Error> {
+        toml::to_string_pretty(self)
+    }
 }
 
 /// The line of the byte `at`, from 1.

@@ -62,6 +62,60 @@ fn an_account_shows_who_where_and_the_way_out() {
     }
     assert!(!lines.contains('\u{1b}') && !lines.contains("Sign-in ends"));
     assert!(shown.rows.contains(&Row::SignOut(0)));
+    assert!(shown.rows.contains(&Row::Close));
+    assert!(!shown.rows.contains(&Row::Back));
+}
+
+/// An agent's program may tell a moment; the day is enough.
+#[test]
+fn the_end_of_a_sign_in_is_a_day() {
+    for ends in ["2027-06-01T00:00:00Z", "2027-06-01"] {
+        let mut one = claude();
+        one.account = Some(Account {
+            ends_at: Some(ends.to_owned()),
+            ..Account::default()
+        });
+        let lines = text(&screen(&[one], &Page::Agent(0), None, None));
+        let line = lines.lines().find(|line| line.contains("Sign-in ends"));
+        assert!(line.unwrap().trim_end().ends_with(" 2027-06-01"), "{lines}");
+    }
+}
+
+#[test]
+fn multiple_agents_show_back_on_agent_pages() {
+    let mut signed = claude();
+    signed.account = Some(Account {
+        name: Some("me".to_owned()),
+        ..Account::default()
+    });
+    let mut missing = claude();
+    missing.agent = "codex".to_owned();
+    missing.missing = Some(vec!["login.example.com".to_owned()]);
+    let plain = claude();
+
+    let pair = [signed, missing];
+    let on_signed = screen(&pair, &Page::Agent(0), None, None);
+    assert!(on_signed.rows.contains(&Row::Back));
+    assert!(on_signed.rows.contains(&Row::Close));
+    assert!(text(&on_signed).contains("Back") && text(&on_signed).contains("Close"));
+
+    let on_missing = screen(&pair, &Page::Agent(1), None, None);
+    assert!(on_missing.rows.contains(&Row::Back));
+    assert!(on_missing.rows.contains(&Row::Close));
+
+    let on_plain = screen(&[plain, claude()], &Page::Agent(0), None, None);
+    assert!(on_plain.rows.contains(&Row::Back));
+    assert!(on_plain.rows.contains(&Row::Close));
+}
+
+#[test]
+fn signing_out_page_shows_loading_message_without_action_rows() {
+    let shown = screen(&[claude()], &Page::SigningOut(0), None, None);
+    assert_eq!(shown.title, "Sign out of Claude");
+    let lines = text(&shown);
+    assert!(lines.contains("Signing out of Claude"), "{lines}");
+    assert!(lines.contains("Waiting for Claude Code"), "{lines}");
+    assert!(shown.rows.iter().all(|row| *row == Row::Text));
 }
 
 #[test]

@@ -274,3 +274,47 @@ fn an_env_file_with_too_many_sensitive_keys_is_refused() {
     write_canary_env_file(&src, &dst, &mut reg, 2).unwrap();
     assert_eq!(reg.tokens().len(), 2);
 }
+
+#[test]
+fn env_file_rejects_oversized_and_non_utf8() {
+    let dir = tempfile::tempdir().unwrap();
+    let oversized = dir.path().join("oversized.env");
+    let file = fs::File::create(&oversized).unwrap();
+    file.set_len(MAX_ENV_FILE_BYTES + 1).unwrap();
+    let err = read_regular_env_file(&oversized).unwrap_err();
+    assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+    assert!(err.to_string().contains("maximum allowed size"), "{err}");
+
+    let non_utf8 = dir.path().join("bad.env");
+    fs::write(&non_utf8, [0xff, 0xfe]).unwrap();
+    let err = read_regular_env_file(&non_utf8).unwrap_err();
+    assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+}
+
+#[cfg(unix)]
+#[test]
+fn env_file_rejects_symlinks_and_fifos_without_blocking() {
+    use std::os::unix::fs::symlink;
+    use std::process::Command;
+
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join("real.env");
+    fs::write(&target, "API_KEY=real-secret-value\n").unwrap();
+    let link = dir.path().join("link.env");
+    symlink(&target, &link).unwrap();
+    let err = read_regular_env_file(&link).unwrap_err();
+    assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+    assert!(err.to_string().contains("regular non-symlink"), "{err}");
+
+    let pipe = dir.path().join("pipe.env");
+    assert!(
+        Command::new("mkfifo")
+            .arg(&pipe)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let err = read_regular_env_file(&pipe).unwrap_err();
+    assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+    assert!(err.to_string().contains("regular non-symlink"), "{err}");
+}

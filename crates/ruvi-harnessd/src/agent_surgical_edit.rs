@@ -27,6 +27,7 @@ use crate::agent_file_create::FileCreator;
 use crate::agent_shell_cargo::TurnMode;
 use crate::agent_surgical::{SurgicalReads, kind_arg, line_arg, string_arg};
 use crate::agent_zone_c::{CommandSetup, ZoneCCommand};
+use crate::quotas::LeaseKind;
 
 /// Tool name: replace one symbol of a Rust file.
 pub const TOOL_EDIT_SYMBOL: &str = "edit_symbol";
@@ -102,8 +103,10 @@ impl ZoneCWriter {
             program,
             target_dir: None,
             home: None,
+            fixed: &[],
             env: &[],
             timeout: DEFAULT_CONSOLE_TIMEOUT,
+            place: LeaseKind::Small,
         };
         let args: Vec<String> = args.iter().map(|&arg| arg.to_owned()).collect();
         let run = self.zone.run_with_input(&setup, &args, input)?;

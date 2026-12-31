@@ -77,12 +77,16 @@ fn written(request: &SandboxRequest) -> Vec<String> {
     if request.loopback {
         text.push("--loopback".to_owned());
     }
+    if request.terminals {
+        text.push("--terminals".to_owned());
+    }
     let limits = &request.limits;
     for (option, limit) in [
         ("--rlimit-cpu", limits.cpu_seconds),
         ("--rlimit-fsize", limits.file_bytes),
         ("--rlimit-nofile", limits.open_files),
         ("--rlimit-as", limits.address_space_bytes),
+        ("--nice", limits.nice.map(u64::from)),
     ] {
         text.extend(
             limit

@@ -4,9 +4,12 @@
 
 use std::path::Path;
 
+use ruvi_harnessd::supervisor::Supervisor;
 use serde_json::{Value, json};
 
-use super::team::{MANIFEST, TEAM_PROMPT_START, on, read, task_now, wait_until};
+use super::team::{
+    LOOK_EVERY, MANIFEST, TEAM_PROMPT_START, goal_now, on, read, task_now, wait_until,
+};
 use super::{BACKEND, Fixture, call, git::git};
 
 /// The task that writes the contract, and the one that uses it.
@@ -26,6 +29,12 @@ const STUB: &str = "pub fn count() -> u32 {\n    todo!()\n}\n";
 const OF_THE_WRITER: &str = "word_of_the_writer";
 const OF_THE_READER: &str = "word_of_the_reader";
 const OF_THE_TEST: &str = "word_of_the_test";
+/// The reader's part and check in the first plan, which nothing passes, and
+/// what the user puts in their place.
+const WRONG_PART: &str = "Do a part that never ends";
+const WRONG_CHECK: &str = "starts_with('9')";
+const READER_PART: &str = "Do the part of the reader";
+const READER_CHECK: &str = "starts_with('3')";
 
 /// Whether the agent that got `prompt` has one of these tasks. Runs in it.
 pub fn is_shared_prompt(prompt: &str) -> bool {
@@ -43,6 +52,10 @@ fn is_brief(prompt: &str, task: &str) -> bool {
 pub fn work_on_shared(prompt: &str) -> String {
     let is_writer = is_brief(prompt, WRITER) || Path::new("writer-told").exists();
     let task = if is_writer { WRITER } else { READER };
+    while prompt.contains(WRONG_PART) {
+        // Until the user stops it.
+        std::thread::sleep(LOOK_EVERY);
+    }
     if is_brief(prompt, task) {
         let code = std::fs::read_to_string("src/count.rs").unwrap();
         std::fs::write(format!("{task}{SEEN}"), code).unwrap();
@@ -94,7 +107,7 @@ fn {test}() {{
         )
     };
     let counts = "probe::count::count() > 0";
-    let shows = "probe::show::show().starts_with('3')";
+    let shows = &format!("probe::show::show().{READER_CHECK}");
     [
         "goal = \"Show the count\"\n[[contract]]\nname = \"Count\"\nitem = \"src/count.rs::count\"\n\
          signature = \"pub fn count() -> u32\"\n"
@@ -121,6 +134,23 @@ pub fn project(name: &str) -> Fixture {
     fx
 }
 
+/// Its next agent, and the test on both works, go by the new text.
+fn the_user_mends_the_reader(sup: &Supervisor, fx: &Fixture) {
+    let agent = task_now(&goal_now(sup), READER)["agent"].clone();
+    let stop = json!({ "repoPath": fx.repo, "id": agent });
+    call(sup, "agent/stop", &stop).unwrap();
+    wait_until(sup, |goal| task_now(goal, READER)["state"] == "stuck");
+    let old = on(sup, "team/plan", &json!({})).unwrap();
+    let text = old["text"].as_str().unwrap();
+    let text = text
+        .replace(WRONG_PART, READER_PART)
+        .replace(WRONG_CHECK, READER_CHECK);
+    let new = json!({ "task": READER, "hash": old["hash"], "text": text });
+    let changed = on(sup, "team/change_task", &new).unwrap();
+    assert_eq!(changed["problems"], json!([]));
+    on(sup, "team/retry", &json!({ "task": READER })).unwrap();
+}
+
 pub fn a_broken_contract_fails_both_sides() {
     let fx = project("shared");
     let sup = fx.supervisor(&std::env::current_exe().unwrap());
@@ -128,7 +158,10 @@ pub fn a_broken_contract_fails_both_sides() {
     let bad = plan().replace("-> u32\"", "-> impl Copy\"");
     let refused = call(&sup, "team/start", &start(&bad)).unwrap_err();
     assert!(refused.contains("Count"), "{refused}");
-    call(&sup, "team/start", &start(&plan())).unwrap();
+    let wrong = plan()
+        .replace(READER_PART, WRONG_PART)
+        .replace(READER_CHECK, WRONG_CHECK);
+    call(&sup, "team/start", &start(&wrong)).unwrap();
 
     let state = |goal: &Value, task| task_now(goal, task)["state"].clone();
     // Neither waits for the other to start.
@@ -138,6 +171,7 @@ pub fn a_broken_contract_fails_both_sides() {
             .iter()
             .all(|task| state(goal, task) == "working")
     });
+    the_user_mends_the_reader(&sup, &fx);
     let goal = wait_until(&sup, |goal| {
         assert_eq!(goal["paused"], Value::Null, "{goal}");
         [WRITER, READER]
@@ -159,8 +193,9 @@ pub fn a_broken_contract_fails_both_sides() {
     assert!(reader_told.contains(READER_FAILED), "{reader_told}");
 
     // The same agents went on, each with only the stub of the other.
-    for task in [WRITER, READER] {
-        assert_eq!(task_now(&goal, task)["closed"], json!([]));
+    for (task, stopped) in [(WRITER, 0), (READER, 1)] {
+        let closed = task_now(&goal, task)["closed"].clone();
+        assert_eq!(closed.as_array().unwrap().len(), stopped, "{closed}");
         assert_eq!(file(task, &format!("{task}{SEEN}")), STUB);
     }
     assert_eq!(file(READER, "src/count.rs"), STUB);

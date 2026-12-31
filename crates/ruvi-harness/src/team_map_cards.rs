@@ -10,18 +10,15 @@ use ruvi_harnessd::backend::permission::cut_chars;
 use ruvi_harnessd::config::KeysConfig;
 use serde_json::{Value, json};
 
-use crate::agents_map_cards::{
-    DEFAULT, INFO, MAX_TEXT, MUTED, OK, OPEN, OnMap, SEPARATOR, WARN, agent_actions, count, doing,
-    span,
-};
-use crate::team_asks::asked;
+use crate::agents_map_cards::{DEFAULT, INFO, MAX_TEXT, MUTED, OK, SEPARATOR, WARN, count, span};
+use crate::roadmap_cards::{IMPORT, Plan, Status};
 use crate::team_list::{Area, Goal, GoalState, Task, TaskState};
-use crate::team_map_clashes::{clash_line, turn_line};
-use crate::team_map_drafts::{PLAN, draft_actions, draft_goal_lines, draft_lines, draft_word};
+use crate::team_map_clashes::clash_line;
+use crate::team_map_drafts::{PLAN, draft_actions, draft_goal_lines};
 
 /// Styles of Ruvi's `ui/flow` that only this map uses.
 pub const ACCENT: &str = "accent";
-const RISK: &str = "risk";
+pub const RISK: &str = "risk";
 
 /// What the cards send for each thing they can do.
 pub const PAUSE: &str = "pause";
@@ -34,18 +31,12 @@ pub const READ: &str = "read";
 pub const READ_ALL: &str = "read_all";
 pub const ALL_TEAMS: &str = "all_teams";
 
-/// Longest heading in the list of actions, in characters.
-const MAX_SECTION: usize = 48;
 /// Most agents that a goal's card names.
 const NAMES: usize = 2;
-/// The name of a card whose agent does not exist yet.
-const NONE_YET: &str = "none yet";
 /// The shape of a team's card: a folder, with its label on the tab.
 pub const FOLDER: &str = "folder";
 /// The most lines Ruvi takes in a card.
 pub const MAX_LINES: usize = 4;
-/// What a task of a paused goal waits for.
-const WITH_THE_GOAL: &str = "Goes on with the goal";
 
 /// A card before it has a place.
 pub struct Card {
@@ -54,6 +45,9 @@ pub struct Card {
     pub border: &'static str,
     pub style: &'static str,
     pub status: Option<Value>,
+    /// Whether it is the card to answer. Ruvi counts these over all the maps,
+    /// so each thing to answer is on one of them.
+    pub waits: bool,
     pub lines: Vec<Vec<Value>>,
     pub actions: Vec<Value>,
 }
@@ -92,16 +86,27 @@ pub fn labelled(label: &str, text: &str, style: &str) -> Vec<Value> {
 }
 
 /// The project in the middle of its map, or beside this Ruvi's own.
-pub fn project_card(name: &str, goals: &[&Goal], agents: usize, needs: usize) -> Card {
+pub fn project_card(
+    name: &str,
+    goals: &[&Goal],
+    plan: Option<&Plan>,
+    agents: usize,
+    needs: usize,
+) -> Card {
     let (done, all) = goals.iter().fold((0, 0), |(done, all), goal| {
-        (done + goal.done, all + goal.tasks.len())
+        (done + goal.done, all + goal.total())
     });
-    let running = count(agents, "agent");
-    let mut lines = vec![vec![span(
-        &format!("{}{SEPARATOR}{running}", count(goals.len(), "goal")),
-        MUTED,
-    )]];
-    if all > 0 {
+    let mut running = match agents {
+        0 => "no agents yet".to_owned(),
+        agents => count(agents, "agent"),
+    };
+    if !goals.is_empty() {
+        running = format!("{}{SEPARATOR}{running}", count(goals.len(), "goal"));
+    }
+    let mut lines = vec![vec![span(&running, MUTED)]];
+    if let Some(plan) = plan {
+        lines.push(tasks_bar(plan.count(Status::Done), plan.rows().len()));
+    } else if all > 0 {
         lines.push(vec![span(&format!("{done} of {all} tasks done"), MUTED)]);
     }
     if needs > 0 {
@@ -113,9 +118,33 @@ pub fn project_card(name: &str, goals: &[&Goal], agents: usize, needs: usize) ->
         border: "double",
         style: INFO,
         status: None,
+        waits: false,
         lines,
         actions: Vec::new(),
     }
+}
+
+/// What copies the tasks of `TASKS.md` to the plan.
+pub fn copy_tasks(keys: &KeysConfig) -> Value {
+    action(IMPORT, "copy TASKS.md", &keys.copy_tasks)
+}
+
+/// How many of `all` tasks are `done`, as a bar.
+pub fn tasks_bar(done: usize, all: usize) -> Vec<Value> {
+    let mut bar = span(&format!(" {done} of {all}"), MUTED);
+    bar["progress"] = json!({ "done": done, "total": all });
+    vec![bar]
+}
+
+/// What a team has besides its goals: agents and tasks of the plan.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Besides {
+    /// Its agents that work on no goal.
+    pub agents: usize,
+    /// The tasks of the plan that are left, those of its agents too.
+    pub tasks: usize,
+    /// How many of them wait for the user.
+    pub needs: usize,
 }
 
 /// How many agents work on `goal` in the team `area`, or in all of them.
@@ -136,11 +165,21 @@ pub enum On {
     Narrow,
 }
 
-/// A team with a goal: a folder.
-pub fn team_card(area: &Area, goals: &[&Goal], on: On) -> Card {
+/// A team with something to do: a folder.
+pub fn team_card(area: &Area, goals: &[&Goal], besides: &Besides, on: On) -> Card {
     let agents: usize = goals.iter().map(|g| working_in(g, Some(&area.id))).sum();
+    let agents = agents + besides.agents;
     let needs: usize = goals.iter().map(|goal| goal.needs()).sum();
-    let number = count(goals.len(), "goal");
+    let needs = needs + besides.needs;
+    let number = match (goals.len(), besides.tasks) {
+        (goals, 0) => count(goals, "goal"),
+        (0, tasks) => count(tasks, "task"),
+        (goals, tasks) => format!(
+            "{}{SEPARATOR}{}",
+            count(goals, "goal"),
+            count(tasks, "task")
+        ),
+    };
     let mut lines = Vec::new();
     let mut status = None;
     if on == On::Own {
@@ -177,13 +216,14 @@ pub fn team_card(area: &Area, goals: &[&Goal], on: On) -> Card {
         // Ruvi gives a folder of no style the theme's colour for teams.
         style: DEFAULT,
         status,
+        waits: false,
         lines,
         actions: Vec::new(),
     }
 }
 
 /// Where a goal is, in a few words.
-fn goal_words(goal: &Goal, area: Option<&str>) -> Value {
+pub fn goal_words(goal: &Goal, area: Option<&str>) -> Value {
     let needs = goal.needs();
     match goal.state {
         GoalState::Draft => span("plan needs you", WARN),
@@ -236,7 +276,7 @@ fn names(goal: &Goal, area: Option<&str>) -> Vec<Value> {
 /// A goal on the map of `area` or of the project, or in the `middle` of its
 /// own.
 pub fn goal_card(goal: &Goal, area: Option<&str>, middle: bool, keys: &KeysConfig) -> Card {
-    let all = goal.tasks.len();
+    let all = goal.total();
     let mut first = if goal.state == GoalState::Draft {
         vec![span(&count(all, "task"), MUTED)]
     } else {
@@ -275,6 +315,7 @@ pub fn goal_card(goal: &Goal, area: Option<&str>, middle: bool, keys: &KeysConfi
         },
         style: goal_style(goal),
         status: None,
+        waits: false,
         lines,
         actions: iter::once(action(PLAN, "Read the plan", ""))
             .chain(goal_actions(goal, keys))
@@ -291,7 +332,7 @@ fn goal_style(goal: &Goal) -> &'static str {
     }
 }
 
-fn goal_actions(goal: &Goal, keys: &KeysConfig) -> Vec<Value> {
+pub fn goal_actions(goal: &Goal, keys: &KeysConfig) -> Vec<Value> {
     match goal.state {
         GoalState::Draft => goal
             .draft
@@ -309,165 +350,6 @@ fn goal_actions(goal: &Goal, keys: &KeysConfig) -> Vec<Value> {
             },
             action(STOP, "Stop the goal", &keys.stop_goal),
         ],
-    }
-}
-
-/// The word at the right end of a task's card, and its style.
-const fn task_word(state: TaskState) -> (&'static str, &'static str) {
-    match state {
-        TaskState::Draft => ("draft", WARN),
-        TaskState::Waiting => ("waiting", MUTED),
-        TaskState::Next => ("next", MUTED),
-        TaskState::Paused => ("paused", MUTED),
-        TaskState::Working => ("working", INFO),
-        TaskState::Joining => ("testing", INFO),
-        TaskState::NeedsYes | TaskState::NeedsReview => ("waiting", WARN),
-        TaskState::Stuck => ("stuck", RISK),
-        TaskState::Done => ("done", OK),
-        // A state of a newer daemon is no reason to show nothing.
-        TaskState::Other => ("busy", MUTED),
-    }
-}
-
-/// Whether the agent of `task` was at work and is closed until its paused goal
-/// goes on, as after the harness started again.
-fn is_held(goal: &Goal, task: &Task, agent: Option<&OnMap>) -> bool {
-    task.state == TaskState::Working && goal.state == GoalState::Paused && agent.is_none()
-}
-
-/// What a task does or waits for. `agent` is its agent, when that runs, and
-/// `owed` what this Ruvi has open from it.
-fn task_lines(
-    goal: &Goal,
-    task: &Task,
-    agent: Option<&OnMap>,
-    owed: Option<&str>,
-) -> Vec<Vec<Value>> {
-    let one = |text: &str, style| vec![vec![span(text, style)]];
-    let mut lines = match task.state {
-        TaskState::Draft => draft_lines(task),
-        TaskState::Working if is_held(goal, task, agent) => one(WITH_THE_GOAL, MUTED),
-        TaskState::Working => {
-            vec![vec![agent.map_or_else(|| span("Starting", MUTED), doing)]]
-        }
-        TaskState::Joining => one("Tested with the others next", MUTED),
-        TaskState::NeedsYes => one(&format!("Needs you: {}", asked(task.asks())), WARN),
-        TaskState::NeedsReview => {
-            let owed = owed.unwrap_or("review its work");
-            one(&format!("Needs you: {owed}"), WARN)
-        }
-        TaskState::Stuck => vec![
-            vec![span(
-                &format!("{} gave up", count(task.closed().len(), "agent")),
-                MUTED,
-            )],
-            vec![span("Needs you: decide", WARN)],
-        ],
-        TaskState::Done => one("You accepted it", MUTED),
-        TaskState::Waiting => {
-            let done = |id: &String| {
-                let before = goal.tasks.iter().find(|t| t.id == *id);
-                before.is_none_or(|t| t.state == TaskState::Done)
-            };
-            let left: Vec<&str> = task
-                .after
-                .iter()
-                .filter(|id| !done(id))
-                .map(String::as_str)
-                .collect();
-            vec![labelled("After: ", &left.join(", "), MUTED)]
-        }
-        TaskState::Next => vec![turn_line(task)],
-        TaskState::Paused => one(WITH_THE_GOAL, MUTED),
-        TaskState::Other => Vec::new(),
-    };
-    lines.extend(clash_line([task]));
-    if let Some(spent) = task.tokens.filter(|spent| *spent > 0) {
-        lines.push(vec![span(&format!("{} tokens", tokens(spent)), MUTED)]);
-    }
-    lines
-}
-
-/// The agent of a task, also before there is one.
-pub fn task_card(
-    goal: &Goal,
-    task: &Task,
-    agent: Option<&OnMap>,
-    owed: Option<&str>,
-    keys: &KeysConfig,
-) -> Card {
-    let (word, style) = match task.state {
-        TaskState::Draft => draft_word(task),
-        _ if is_held(goal, task, agent) => task_word(TaskState::Paused),
-        state => task_word(state),
-    };
-    let last = task.closed().last().map(|closed| closed.agent.as_str());
-    let name = task.agent.as_deref().or(last).unwrap_or(NONE_YET);
-    let mut lines = vec![labelled("Task: ", &task.id, DEFAULT)];
-    lines.extend(task_lines(goal, task, agent, owed));
-    let mut actions = task_actions(task, keys);
-    actions.extend(agent.into_iter().flat_map(|a| agent_actions(a, keys)));
-    let section = cut_chars(&format!("The goal: {}", goal.name), MAX_SECTION);
-    actions.extend(goal_actions(goal, keys).into_iter().map(|mut action| {
-        action["section"] = json!(section);
-        action
-    }));
-    Card {
-        title: name.to_owned(),
-        label: "AGENT",
-        border: "none",
-        style: if task.state == TaskState::Draft && !task.read && !task.changed {
-            MUTED
-        } else {
-            style
-        },
-        status: Some(span(word, style)),
-        lines,
-        actions,
-    }
-}
-
-fn task_actions(task: &Task, keys: &KeysConfig) -> Vec<Value> {
-    let mut actions = Vec::new();
-    if task.state == TaskState::Stuck {
-        actions.push(action(DECIDE, "Decide what to do", ""));
-        actions.push(action(RETRY, "Try with a new agent", &keys.retry_task));
-    }
-    if task.agent.is_some() {
-        let label = match task.state {
-            TaskState::NeedsReview => "Review its work",
-            TaskState::NeedsYes => "Answer in its chat",
-            _ => "Open the chat",
-        };
-        actions.push(action(OPEN, label, ""));
-    }
-    if task.state == TaskState::NeedsReview {
-        actions.push(action(ACCEPT, "Mark it as done", &keys.accept_task));
-    }
-    actions.push(action(PLAN, "Read its page of the plan", ""));
-    actions
-}
-
-/// A goal with a single task: the goal's card, with what its agent does.
-pub fn small_goal_card(
-    goal: &Goal,
-    task: &Task,
-    agent: Option<&OnMap>,
-    owed: Option<&str>,
-    keys: &KeysConfig,
-) -> Card {
-    let mut card = task_card(goal, task, agent, owed, keys);
-    let whose = card.title;
-    card.lines[0] = if goal.is_over() || goal.state == GoalState::Draft {
-        vec![goal_words(goal, None)]
-    } else {
-        labelled("Agent: ", &whose, DEFAULT)
-    };
-    let own = goal_card(goal, None, false, keys);
-    Card {
-        lines: card.lines,
-        actions: card.actions,
-        ..own
     }
 }
 
@@ -490,6 +372,7 @@ impl Card {
                 "border": self.border,
                 "style": self.style,
                 "status": self.status,
+                "waits": self.waits,
                 "lines": self.lines,
                 "map": map,
                 "place": { "column": column, "row": row },

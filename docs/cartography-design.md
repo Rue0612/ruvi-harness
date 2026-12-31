@@ -85,10 +85,15 @@ A CI test holds expected hashes. If a new `syn` changes one, the scheme becomes 
 
 - Links: `calls`, `references_type`, `implements`, `contains`. They are found **by name**, not by type.
 - A name is searched in the file, then in `use`, the crate and the whole tree. With several matches, all stay and are marked `ambiguous`. More than 16 (`MAX_CANDIDATES`) is `unresolved`. Both are counted, so you see what the map misses.
+- A call by one name that a method of the standard library has too, such as `items.len()`, is `ambiguous` even with a single match: nothing says whose method it is ([decision 0108](./decisions/0108-a-common-name-proves-no-link.md)). A path (`Store::len`), a `use` of the name or a function of the same file does say it. Checked against the compiler, 97% of the other links are right. It was 80% before.
+- A path is followed through the `use` of the modules it names, so `ui::render` finds `dialog::render` behind `pub use dialog::render`. Up to 32 `use` items for each name ([decision 0109](./decisions/0109-links-through-use-and-types.md)).
+- A path through a type uses the type too: `Disk::new()`, `Disk::default()` and `Disk::Full` all use `Disk`. A type and its `impl` blocks count as one target.
+- A path that isn't called counts as `references_type`: a constant, a variant or a function given as a value. A single lower-case name doesn't, because it is almost always a local variable.
 - A crate goes by the name in its `Cargo.toml`, or by its directory's when the manifest has no plain `name = "…"` line. The daemon only looks for that line, with limits on size and characters; it doesn't parse TOML.
 - A call or a type never points at a module, so `text.parse()` doesn't "use" a module named `parse`.
 - `#[path]`, `cfg` and macro bodies aren't followed, except arguments that are plain expressions (`assert_eq!`, `format!`).
 - Blast radius follows every link but `contains` backwards, 3 deep by default and 16 at most. Symbols reached only through an ambiguous link are uncertain.
+- Known gaps: the review map draws an ambiguous link like any other, a type with more than 16 `impl` blocks in its crate is lost, and a `use` inside a function isn't seen.
 - The architecture diff compares two graphs by `(path, qualname, kind)`.
 
 ## 5. Index storage
@@ -107,7 +112,7 @@ In memory only, for each repository, keyed by `(scheme, syn version, blob id)`, 
 | One changed file, p99 | 10 ms | 3.7 ms | 8.9 ms |
 | Cold index, per 100 kLOC | 1 s | 658 ms | 499 ms |
 | Cache, per 100 kLOC | measured | 4.9 MiB | 4.0 MiB |
-| Links resolved, ambiguous, unresolved | | 29%, 8%, 63% | 38%, 15%, 48% |
+| Links resolved, ambiguous, unresolved, on 2026-12-29 | | 36%, 19%, 45% | 44%, 17%, 39% |
 
 - Most unresolved names are from `std` and dependencies.
 - A miss reopens the parser choice (§1).

@@ -22,6 +22,8 @@ use crate::other_ruvis::{OtherRuvis, RUVIS_DIR};
 pub(super) struct Session {
     pub(super) root: Option<PathBuf>,
     pub(super) data_dir: PathBuf,
+    /// Of Ruvi.
+    pub(super) version: String,
     pub(super) config: Arc<HarnessConfig>,
     #[cfg(unix)]
     pub(super) daemon: Daemon,
@@ -67,6 +69,7 @@ pub(super) const USER_ACTS: &[&str] = &[
     methods::HOME_SHOW,
     methods::HOME_ACTION,
     methods::UI_KEY,
+    methods::UI_FIELD_SUBMIT,
     methods::UI_PENDING_OPEN,
     methods::CHAT_OPEN,
 ];
@@ -98,6 +101,8 @@ impl Plugin {
         self.granted = params.granted;
         #[cfg(unix)]
         let daemon = Daemon::started_by(self.host.clone(), params.service_socket);
+        self.chats.notes.files.keep_in(&params.data_dir);
+        self.windows.notes.files.keep_in(&params.data_dir);
         self.session = Some(Session {
             #[cfg(unix)]
             daemon,
@@ -105,6 +110,7 @@ impl Plugin {
             others: OtherRuvis::new(self.chats.news().clone()),
             root: params.root,
             data_dir: params.data_dir,
+            version: params.ruvi_version,
             config: Arc::new(config),
         });
     }

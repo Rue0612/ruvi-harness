@@ -18,6 +18,9 @@ use ruvi_plugin_sdk::protocol::Position;
 /// title and the description.
 pub(crate) const PROPOSE_BUDGET_BYTES: usize = 7 * 1024 * 1024;
 
+/// Told on the map of a file that needs no change.
+const SAME: &str = "your file has this text already";
+
 /// `review/prepare`'s answer.
 #[derive(Debug, Deserialize)]
 pub(crate) struct Prepared {
@@ -186,6 +189,9 @@ pub(crate) struct Review {
     pub held: Vec<(String, String)>,
     /// Paths with nothing left to propose or merge, and why.
     pub gone: Vec<(String, String)>,
+    /// Nothing is proposed now, but an open review may change that when it
+    /// ends.
+    pub waits: bool,
     /// Why the daemon could not join the files that need it.
     pub join_failed: Option<String>,
     bytes: usize,
@@ -221,15 +227,22 @@ impl Review {
     }
 
     /// Classifies a written file `change` against `current` with a single
-    /// SHA-256 hash: adds clean changes directly to the review, holds
-    /// unreadable/missing-text files, and returns diverged files for
-    /// `review/join`.
+    /// SHA-256 hash: records already-matching files as gone, adds clean
+    /// changes directly to the review, holds unreadable/missing-text files,
+    /// and returns diverged files for `review/join`.
     pub(crate) fn classify_change(
         &mut self,
         root: &Path,
         change: Change,
         current: Current,
     ) -> Option<(Change, Current)> {
+        if change
+            .text
+            .as_deref()
+            .is_some_and(|text| self.has_already(&change.path, &current, text))
+        {
+            return None;
+        }
         if change.text.is_none() {
             self.hold(change.path, "left out");
             return None;
@@ -258,6 +271,16 @@ impl Review {
         None
     }
 
+    /// Whether the user's `current` copy of `path` is `text`, so there is
+    /// nothing to propose. A file they don't have is not: it may be empty.
+    pub fn has_already(&mut self, path: &str, current: &Current, text: &str) -> bool {
+        let same = matches!(current, Current::Text { text: old, .. } if old == text);
+        if same {
+            self.gone.push((path.to_owned(), SAME.to_owned()));
+        }
+        same
+    }
+
     /// Adds the daemon's `review/join` result for one diverged file.
     pub fn add_joined(
         &mut self,
@@ -272,6 +295,9 @@ impl Review {
                     self.hold(path, "changed on both sides");
                     return;
                 };
+                if self.has_already(&path, &current, &text) {
+                    return;
+                }
                 self.befores.push(Before::new(&path, &current));
                 let (old, buffer) = match current {
                     Current::Text { text: old, buffer } => (old, buffer),
@@ -328,6 +354,7 @@ impl Review {
                 "too_large" => "too large to review",
                 "review_full" => "the review is full",
                 "replaced" => "now a link or a submodule",
+                "permissions" => "only its permissions changed",
                 _ => "left out",
             };
             self.hold(path, why);

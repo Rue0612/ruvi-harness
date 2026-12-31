@@ -3,8 +3,11 @@
 use std::path::Path;
 use std::process::Command;
 
-use super::super::WorktreeStore;
+use super::super::tests::fixture;
+use super::super::{WorktreeError, WorktreeStore};
 use super::{EXCLUDES_FILE, MAX_RULES, from_ruvi, last_of_the_user, read_rules, seen};
+use crate::git::GitError;
+use crate::git::tests::{pipe, soon};
 
 #[test]
 fn a_service_takes_the_rules_for_every_project_only_from_ruvi() {
@@ -96,4 +99,36 @@ fn the_rules_for_every_project_are_not_the_projects_own() {
     assert_eq!(last_of_the_user(listed).unwrap(), Path::new("/etc/a"));
     assert!(last_of_the_user(b"local\0/project/c\0").is_none());
     assert!(last_of_the_user(b"").is_none());
+}
+
+/// Why: with the user's rules in place of the project's, a file that is never
+/// committed would be copied.
+#[test]
+fn a_git_that_is_stopped_does_not_say_that_the_project_names_no_file() {
+    let f = fixture();
+    let store = WorktreeStore::open(&f.repo, &f.data).unwrap();
+    pipe(&f.repo.join(".git/config"));
+    let rules = soon(|| store.ignore_file());
+    assert!(matches!(
+        rules,
+        Err(WorktreeError::Git(GitError::Late { .. }))
+    ));
+    // The same for what the harness's own repository says of the project.
+    pipe(&f.own().join("config"));
+    let config = f.repo.join(".git/config");
+    std::fs::remove_file(&config).unwrap();
+    std::fs::write(&config, "").unwrap();
+    let rules = soon(|| store.ignore_file());
+    assert!(matches!(
+        rules,
+        Err(WorktreeError::Git(GitError::Late { .. }))
+    ));
+    // Nor is the project taken for none.
+    pipe(&config);
+    let opened = soon(|| WorktreeStore::open(&f.repo, &f.data));
+    let err = opened.err().unwrap();
+    assert!(
+        matches!(err, WorktreeError::Git(GitError::Late { .. })),
+        "{err}"
+    );
 }

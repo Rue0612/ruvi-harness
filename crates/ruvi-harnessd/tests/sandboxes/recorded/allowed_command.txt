@@ -1,0 +1,66 @@
+--hide $ROOT/allowed/worktree/.cargo
+--hide $ROOT/allowed/worktree/.claude
+--mount $ROOT/allowed/canary.env $ROOT/allowed/worktree/.env
+--mount /dev/null $ROOT/allowed/worktree/.envrc
+--mount $ROOT/allowed/git/gitlink $ROOT/allowed/worktree/.git
+--mount /dev/null $ROOT/allowed/worktree/.gitattributes
+--mount /dev/null $ROOT/allowed/worktree/.gitmodules
+--mount /dev/null $ROOT/allowed/worktree/.mcp.json
+--hide $ROOT/allowed/worktree/.ruvi
+--mount $ROOT/allowed/console/fixed-0/0 $ROOT/allowed/worktree/gen.sh
+--chdir $ROOT/allowed/worktree
+--setenv CARGO_INCREMENTAL 0
+--setenv CARGO_PROFILE_DEV_DEBUG 0
+--setenv CARGO_PROFILE_TEST_DEBUG 0
+--setenv CARGO_TERM_COLOR never
+--setenv GIT_CONFIG_GLOBAL /dev/null
+--setenv HOME $ROOT/home
+--setenv PATH $ROOT/bin
+--setenv TMPDIR $ROOT/allowed/console/cmd-1
+--setenv XDG_CACHE_HOME $ROOT/allowed/console/cmd-1/cache
+--read /usr
+--read /lib
+--read /lib32
+--read /lib64
+--read /bin
+--read /sbin
+--read /etc
+--read /opt
+--read /nix/store
+--read /dev/urandom
+--read /dev/random
+--read /dev/zero
+--read /proc/self
+--read $ROOT/allowed/git/.git
+--read $ROOT/allowed/canary.env
+--read $ROOT/bin
+--read $ROOT/home/.cargo/bin
+--read $ROOT/home/.cargo/registry
+--read $ROOT/home/.cargo/git
+--read $ROOT/home/.rustup
+--write /dev/null
+--write $ROOT/allowed/worktree
+--write $ROOT/allowed/console/cmd-1
+--execute /lib
+--execute /lib32
+--execute /lib64
+--execute /usr/lib
+--execute /usr/lib32
+--execute /usr/lib64
+--execute /nix/store
+--execute /usr
+--execute /bin
+--execute /sbin
+--execute /opt
+--execute $ROOT/allowed/worktree
+--execute $ROOT/bin
+--execute $ROOT/home/.cargo/bin
+--execute $ROOT/home/.cargo/registry
+--execute $ROOT/home/.cargo/git
+--execute $ROOT/home/.rustup
+--rlimit-cpu 300
+--rlimit-fsize 268435456
+--rlimit-nofile 1024
+--nice 10
+-- $ROOT/allowed/worktree/gen.sh
+--all

@@ -12,6 +12,7 @@ use crate::chats::{Chat, ChatKey};
 use crate::git_reader::ObjectId;
 use crate::lifetime::Kind;
 use crate::supervisor::Supervisor;
+use crate::supervisor_project_chat::is_project_chat;
 use crate::worktrees::{AgentWorktree, WorktreeStore};
 
 impl Supervisor {
@@ -87,6 +88,9 @@ impl Supervisor {
         id: &str,
         then: impl FnOnce(&AgentWorktree, u64) -> T,
     ) -> Option<T> {
+        if is_project_chat(id) {
+            return None;
+        }
         let key = ChatKey::new(store.repo_root(), id).ok()?;
         let alone = self.chats.alone();
         let _hold = alone.hold(&key).ok()?;

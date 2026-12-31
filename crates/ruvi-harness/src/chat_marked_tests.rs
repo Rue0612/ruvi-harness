@@ -1,6 +1,7 @@
 //! A message that replies to marked blocks.
 
 use super::*;
+use std::path::Path;
 
 const ANSWER: &str = "the last answer";
 

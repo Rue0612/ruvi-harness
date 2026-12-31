@@ -28,6 +28,8 @@ All agents together (today), each new agent, and, from a chat or a card, this ag
 | Back from the values | `<BS>` | `back` |
 | Close | `q`, `<Esc>` | Ruvi |
 
+`j` and `k` stop only on lines that can be chosen, and a click chooses one.
+
 ## Colors
 
 | On screen | Theme key |

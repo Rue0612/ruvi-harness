@@ -7,8 +7,14 @@ use super::*;
 #[test]
 fn parse_subcommands() {
     assert_eq!(parse(""), Ok(Subcommand::Home), "bare :harness is the home");
-    assert_eq!(parse("map"), Ok(Subcommand::Map));
+    assert_eq!(parse("project"), Ok(Subcommand::Project));
     assert_eq!(parse("teams"), Ok(Subcommand::Teams));
+    assert_eq!(parse("sign-in"), Ok(Subcommand::SignIn(None)));
+    assert_eq!(
+        parse("sign-in claude"),
+        Ok(Subcommand::SignIn(Some("claude".into())))
+    );
+    assert_eq!(parse("notifications"), Ok(Subcommand::Notifications));
     assert_eq!(parse("list"), Ok(Subcommand::List));
     assert_eq!(parse("new claude"), Ok(Subcommand::New("claude".into())));
     assert_eq!(parse("open a-1"), Ok(Subcommand::Open("a-1".into())));
@@ -59,6 +65,8 @@ fn parse_subcommands() {
         "stop",
         "running x",
         "usage x",
+        "sign-in a b",
+        "notifications extra",
     ] {
         assert!(parse(bad).is_err(), "{bad}");
     }
@@ -75,6 +83,9 @@ fn only_git_commands_take_the_busy_flag() {
         Subcommand::Stop("a".into()),
         Subcommand::Running,
         Subcommand::Usage,
+        Subcommand::SignIn(None),
+        Subcommand::SignIn(Some("claude".into())),
+        Subcommand::Notifications,
     ] {
         assert!(!sub.uses_git(), "{sub:?}");
     }
@@ -234,9 +245,14 @@ fn start_without_a_name_asks_for_an_agent() {
 
 #[test]
 fn a_subcommand_is_typed_in_any_case_and_keeps_its_argument() {
-    assert_eq!(parse("MAP"), Ok(Subcommand::Map));
+    assert_eq!(parse("PROJECT"), Ok(Subcommand::Project));
     assert_eq!(
         parse("Open Claude-1"),
         Ok(Subcommand::Open("Claude-1".to_owned()))
     );
+    assert_eq!(
+        parse("SIGN-IN Claude"),
+        Ok(Subcommand::SignIn(Some("Claude".to_owned())))
+    );
+    assert_eq!(parse("NOTIFICATIONS"), Ok(Subcommand::Notifications));
 }

@@ -1,49 +1,51 @@
-//! The map of agents in its tab: every running agent of every project, what
-//! it works on and whether it needs you (harness decision `0023`, Ruvi
-//! decision 0042).
+//! The project's tab: its teams and running agents with what each works on
+//! and whether it needs you, and the same work with the rest of the plan as a
+//! board and a timeline (harness decisions `0023` and `0128`). The projects of
+//! the other Ruvis are on the map too.
 //!
-//! Ruvi draws it and moves in it. While it is open, one call at a time waits
+//! Ruvi draws the three and moves in it. While it is open, one call at a time waits
 //! in the daemon for something to change, so an idle map costs nothing.
 
-use crate::daemon::Daemon;
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use crate::daemon::DaemonClient;
+use crate::daemon::Daemon;
 use ruvi_harnessd::config::KeysConfig;
 use ruvi_plugin_sdk::protocol::{INVALID_PARAMS, Level, methods};
 use ruvi_plugin_sdk::tokio::host::{Host, HostError};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use tokio::sync::{Notify, oneshot};
+use tokio::sync::Notify;
 
 pub use crate::agents_map_cards::OnMap;
-use crate::agents_map_cards::{Cards, LIMIT, MODEL, MUTED, NEW, OPEN, Running, WARN, cards, span};
+use crate::agents_map_cards::{LIMIT, MODEL, MUTED, NEW, OPEN, Running, WARN, span};
 use crate::agents_map_changes::Shown;
 use crate::chat::Chats;
-use crate::home_facts::{Place, told};
+use crate::home_facts::Place;
 use crate::limits_view::Agent;
-use crate::other_ruvis_join::{Elsewhere, join};
+use crate::other_ruvis_join::Elsewhere;
 use crate::plan_view::PlanView;
+use crate::roadmap_cards::{IMPORT, READ_TASK, columns, stages};
 use crate::team_list::OnTeam;
 use crate::team_map::Born;
 use crate::team_map_cards::ALL_TEAMS;
 use crate::team_places::Places;
 use crate::team_tidy::Tidy;
+use crate::waits_list::Scope;
+use crate::waits_on_map::{ALL_WAITS, Scopes};
 
 /// The tab's title.
-const TITLE: &str = "Harness map";
+const TITLE: &str = "Project";
+/// What Ruvi calls its first view, beside the board and the timeline.
+const MAP_NAME: &str = "Teams";
 /// Changes this close together show at once.
 pub const GROUPED: Duration = Duration::from_millis(200);
 /// How long the open map waits to look for a daemon that stopped.
 pub const RETRY: Duration = Duration::from_secs(5);
 /// Why no map opens in a Ruvi without its layout.
 const OLD_RUVI: &str = "this Ruvi has no map of agents (Ruvi decision 0042); update it";
-/// Why there is no map with a daemon that doesn't say what agents do.
-const OLD_DAEMON: &str = "the harness's service is older than this plugin: run :Harness restart";
-
 /// The open map.
 struct Open {
     flow: u64,
@@ -53,8 +55,12 @@ struct Open {
     elsewhere: HashMap<PathBuf, String>,
     /// The goal or the task of each card of a team.
     teams: HashMap<String, OnTeam>,
+    /// What the window of a card with the key for what waits is about.
+    scopes: Scopes,
     /// The project's map, to tidy it, and the daemon that keeps its places.
     tidy: Option<Tidy>,
+    /// All the text of the task of each card.
+    tasks: HashMap<String, String>,
     socket: Daemon,
 }
 
@@ -69,6 +75,12 @@ pub enum Chosen {
     Tidy,
     /// Put them back.
     Untidy,
+    /// Copy the tasks of `TASKS.md` to the plan.
+    Import,
+    /// Show all this text of a task.
+    Read(String),
+    /// Show everything that waits in this project or team, called so.
+    Waits(Scope, String),
     /// Open this one's chat.
     Agent(OnMap),
     /// Say in which Ruvi this is.
@@ -119,71 +131,9 @@ struct FlowRef {
     flow: u64,
 }
 
-/// What the map is drawn from, besides the agents.
-struct Source {
-    host: Host,
-    chats: Chats,
-    place: Place,
-    keys: KeysConfig,
-    places: Arc<Mutex<Places>>,
-    plans: PlanView,
-    undo: Arc<Mutex<Vec<Born>>>,
-}
-
 /// An update with the whole map.
 fn whole(flow: u64, nodes: &[Value], edges: &[Value], summary: &[Value]) -> Value {
     json!({ "flow": flow, "nodes": nodes, "edges": edges, "summary": summary })
-}
-
-impl Source {
-    fn cards(&self, running: &Running) -> Cards {
-        let root = self.place.root.as_ref();
-        let own = root.map(|r| r.canonicalize().unwrap_or_else(|_| r.clone()));
-        let mut places = self.places.lock().unwrap_or_else(PoisonError::into_inner);
-        let needs = self.chats.needs();
-        let mut running = running.clone();
-        self.plans.mark(&mut running.teams);
-        let others = self.place.others.projects(own.as_deref());
-        join(&mut running, others);
-        let mut map = cards(&running, &needs, own.as_deref(), &self.keys, &mut places);
-        self.keep(&map.born);
-        let undo = self.undo.lock().unwrap_or_else(PoisonError::into_inner);
-        keys_on(&mut map, &self.keys, !undo.is_empty());
-        map
-    }
-
-    /// Has the daemon keep the places picked for new cards. A thread of its
-    /// own waits for the answer, so that the map never does.
-    fn keep(&self, born: &[Born]) {
-        for born in born {
-            let (socket, born) = (self.place.socket.clone(), born.clone());
-            std::thread::spawn(move || {
-                if let Err(err) = set_places(&socket, &born) {
-                    eprintln!("ruvi-harness: the places of the map are not kept: {err}");
-                }
-            });
-        }
-    }
-
-    async fn ask(&self, pause: Duration, seen: Option<u64>) -> Result<Running, String> {
-        running_after(pause, &self.place.socket, seen).await
-    }
-}
-
-/// Asks the daemon for the agents, or for the next change after `seen`.
-/// A thread of its own waits, so that it never keeps the plugin running.
-pub async fn running(socket: &Daemon, seen: Option<u64>) -> Result<Running, String> {
-    let client = DaemonClient::new(socket);
-    let (tx, rx) = oneshot::channel();
-    std::thread::spawn(move || {
-        let params = seen.map_or(Value::Null, |seen| json!({ "seen": seen }));
-        let answer = client.call("agent/list", &params);
-        let running = answer
-            .map_err(|err| told(&err))
-            .and_then(|answer| serde_json::from_value(answer).map_err(|_| OLD_DAEMON.to_owned()));
-        let _ = tx.send(running);
-    });
-    rx.await.unwrap_or_else(|err| Err(err.to_string()))
 }
 
 async fn go_to_card(host: &Host, params: &Value) {
@@ -191,17 +141,6 @@ async fn go_to_card(host: &Host, params: &Value) {
     if let Err(err) = went.await {
         eprintln!("ruvi-harness: cannot go to the card: {}", err.message);
     }
-}
-
-/// Like [`running`], after a `pause`. Meanwhile the caller can go on showing
-/// what it hears from elsewhere.
-pub async fn running_after(
-    pause: Duration,
-    socket: &Daemon,
-    seen: Option<u64>,
-) -> Result<Running, String> {
-    tokio::time::sleep(pause).await;
-    running(socket, seen).await
 }
 
 impl AgentsMap {
@@ -236,6 +175,21 @@ impl AgentsMap {
                 return;
             };
             json!({ "flow": open.flow, "node": card })
+        };
+        go_to_card(host, &params).await;
+    }
+
+    /// Goes to the card of the agent `id` of the project at `root`, if the
+    /// map has one: an agent that rests has none.
+    pub async fn go_to_agent(&self, host: &Host, root: &Path, id: &str) {
+        let params = {
+            let open = self.lock();
+            let mut agents = open.iter().flat_map(|open| &open.agents);
+            let its = |on: &OnMap| !on.elsewhere && on.repo_root == root && on.id == id;
+            let Some((card, _)) = agents.find(|(_, on)| its(on)) else {
+                return;
+            };
+            json!({ "flow": open.as_ref().map(|open| open.flow), "node": card })
         };
         go_to_card(host, &params).await;
     }
@@ -280,16 +234,20 @@ impl AgentsMap {
             places: Arc::clone(&self.places),
             plans: self.plans.clone(),
             undo: Arc::clone(&self.undo),
+            plan: Arc::default(),
         };
         let running = source
             .ask(Duration::ZERO, None)
             .await
             .map_err(|err| (Level::Warn, err))?;
-        let map = source.cards(&running);
+        let map = source.cards_async(&running).await;
         let params = json!({
             "title": TITLE,
             "layout": "around",
             "mode": "map",
+            "mapName": MAP_NAME,
+            "columns": columns(),
+            "stages": stages(),
             "nodes": map.nodes,
             "edges": map.edges,
             "summary": map.summary,
@@ -301,16 +259,15 @@ impl AgentsMap {
                 _ => (Level::Error, format!("cannot open the map: {message}")),
             },
         )?;
-        let shown = Shown::new(
-            whole(flow, &map.nodes, &map.edges, &map.summary),
-            map.placed,
-        );
+        let shown = Shown::new(whole(flow, &map.nodes, &map.edges, &map.summary));
         *self.lock() = Some(Open {
             flow,
             agents: map.agents,
             elsewhere: map.elsewhere,
             teams: map.teams,
             tidy: map.tidy,
+            tasks: map.tasks,
+            scopes: map.scopes,
             socket: source.place.socket.clone(),
         });
         tokio::spawn(self.clone().follow(source, flow, running, shown));
@@ -326,11 +283,7 @@ impl AgentsMap {
         let mut heard = source.chats.news().listen();
         loop {
             {
-                let late = if problem.is_some() {
-                    RETRY
-                } else {
-                    Duration::ZERO
-                };
+                let late = problem.as_ref().map_or(Duration::ZERO, |_| RETRY);
                 let next = source.ask(late, problem.is_none().then_some(running.seen));
                 tokio::pin!(next);
                 // Shows what this Ruvi knows while the daemon has no news.
@@ -369,7 +322,7 @@ impl AgentsMap {
         problem: Option<&str>,
         shown: &mut Shown,
     ) -> bool {
-        let map = source.cards(running);
+        let map = source.cards_async(running).await;
         let summary = problem.map_or(map.summary, |problem| vec![span(problem, WARN)]);
         let update = whole(flow, &map.nodes, &map.edges, &summary);
         {
@@ -378,9 +331,10 @@ impl AgentsMap {
                 return false;
             };
             (open.agents, open.teams, open.tidy) = (map.agents, map.teams, map.tidy);
-            open.elsewhere = map.elsewhere;
+            (open.elsewhere, open.tasks) = (map.elsewhere, map.tasks);
+            open.scopes = map.scopes;
         }
-        shown.send(&source.host, update, map.placed).await;
+        shown.send(&source.host, update).await;
         true
     }
 
@@ -409,8 +363,17 @@ impl AgentsMap {
             match (action, open.agents.get(node), open.teams.get(node)) {
                 (NEW, ..) => Chosen::New,
                 (ALL_TEAMS, ..) => Chosen::Teams,
+                (ALL_WAITS, ..) => {
+                    let its = open.scopes.get(node).cloned();
+                    its.map_or(Chosen::Nothing, |(scope, name)| Chosen::Waits(scope, name))
+                }
                 (TIDY, ..) => Chosen::Tidy,
                 (UNTIDY, ..) => Chosen::Untidy,
+                (IMPORT, ..) => Chosen::Import,
+                (READ_TASK, ..) => {
+                    let text = open.tasks.get(node).cloned();
+                    text.map_or(Chosen::Nothing, Chosen::Read)
+                }
                 (OPEN, Some(agent), _) => Chosen::Agent(agent.clone()),
                 (MODEL, Some(agent), _) => Chosen::Model(OnModel {
                     root: agent.repo_root.clone(),
@@ -418,15 +381,14 @@ impl AgentsMap {
                     in_team: false,
                 }),
                 (MODEL, None, Some(team)) => {
-                    let agent = team.task.as_ref().and_then(|task| task.agent.clone());
-                    match agent {
-                        Some(id) => Chosen::Model(OnModel {
+                    let id = team.task.as_ref().and_then(|task| task.agent.clone());
+                    id.map_or(Chosen::Nothing, |id| {
+                        Chosen::Model(OnModel {
                             root: team.root.clone(),
                             id,
                             in_team: true,
-                        }),
-                        None => Chosen::Nothing,
-                    }
+                        })
+                    })
                 }
                 (LIMIT, Some(agent), _) => Chosen::Limit(Agent {
                     root: agent.repo_root.clone(),
@@ -456,7 +418,12 @@ impl AgentsMap {
 
 #[path = "agents_map_tidy.rs"]
 mod tidy;
-use tidy::{TIDY, UNTIDY, keys_on, set_places};
+use tidy::{TIDY, UNTIDY};
+
+#[path = "agents_map_source.rs"]
+mod source;
+use source::Source;
+pub use source::{running, running_after};
 
 #[cfg(test)]
 #[path = "agents_map_tests.rs"]

@@ -30,6 +30,7 @@ fn the_dialog_names_the_agent_tool_and_input() {
     assert_eq!(params.cancel_id.as_deref(), Some(DENY));
     let wire = serde_json::to_value(&params).unwrap();
     assert_eq!(wire["cancelId"], DENY);
+    assert_eq!(wire["kind"], "caution");
     assert_eq!(wire["choices"][0]["shortcut"], "d");
     assert!(wire["choices"][1].get("shortcut").is_none());
 }
@@ -115,7 +116,7 @@ fn maximum_valid_daemon_confirm_params_never_drop_in_dialog() {
         summary: "s".repeat(SUMMARY_LIMIT * 2),
         input: json!({ "command": "x".repeat(room) }),
     };
-    let params = confirm_params(&info, &req, Duration::from_secs(300))
+    let params = confirm_params(&info, &req, "", Duration::from_secs(300))
         .expect("maximum valid request must be accepted by daemon");
     let shown = dialog(&params).expect("daemon-accepted confirm_params must fit in dialog");
     assert!(shown.message.chars().count() <= super::MESSAGE_LIMIT);

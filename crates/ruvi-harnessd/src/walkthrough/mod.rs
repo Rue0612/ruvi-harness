@@ -13,6 +13,7 @@ mod deleted;
 mod hidden;
 mod layout;
 mod moves;
+mod node_id;
 mod runs;
 mod test_reach;
 
@@ -21,6 +22,8 @@ pub(crate) use self::change_line::card;
 use self::change_line::{counted, verb};
 pub use self::cohort::{Cohort, UI_PATH_SEGMENTS, file_cohort, is_risk_path, symbol_cohort};
 use self::moves::Moves;
+pub(crate) use self::node_id::names_file;
+pub use self::node_id::{MAX_NODE_ID_CHARS, file_node_id, symbol_node_id};
 pub use self::runs::{Runs, runs_by_path};
 use self::test_reach::{NO_TEST_FOUND, TestReach};
 
@@ -73,15 +76,6 @@ impl Status {
             Self::Removed => "removed",
         }
     }
-
-    /// The theme color of the change, as `ui/flow` names it.
-    pub(crate) const fn style(self) -> &'static str {
-        match self {
-            Self::Added => "ok",
-            Self::Changed => "warn",
-            Self::Removed => "risk",
-        }
-    }
 }
 
 /// One changed file of the turn.
@@ -102,11 +96,12 @@ pub struct ChangedFile {
     pub same_text: Option<String>,
 }
 
-/// Id of the node that runs mutation testing.
-pub const MUTATE_NODE_ID: &str = "mutate";
-/// Id of its action, as `ui/flow/action` names it.
+/// Id of the map's action that runs mutation testing, as `ui/flow/action`
+/// names it.
 pub const MUTATE_ACTION_ID: &str = "mutate";
-/// Key of its action.
+/// What the bar under the map says that it does.
+pub const MUTATE_HINT: &str = "test the tests";
+/// Its key.
 const MUTATE_KEY: &str = "t";
 
 /// What a walkthrough is built from.
@@ -157,13 +152,6 @@ pub(crate) struct Item {
     pub key: Option<SymbolKey>,
     /// Statuses of the changes a collapsed node holds besides `status`.
     pub also: BTreeSet<Status>,
-}
-
-/// The id of a symbol's node, so later updates (such as test proofs) can
-/// replace that node.
-#[must_use]
-pub fn symbol_node_id(key: &SymbolKey) -> String {
-    format!("sym:{}:{}:{}", key.path, key.qualname, key.kind)
 }
 
 /// The title of a symbol's node: its qualname and line range.
@@ -231,7 +219,7 @@ pub fn build_flow(input: &WalkthroughInput<'_>) -> Value {
     let blast = input.base.blast_radius(&changed_nodes, DEFAULT_BLAST_DEPTH);
     let facts = layout::Facts {
         blast: blast.affected.len(),
-        uncertain: blast.uncertain,
+        uncertain: blast.uncertain.len(),
         coverage: input.head.coverage(),
         held: input.held,
         runs: runs::summary(input.files),
@@ -430,9 +418,9 @@ fn changed_facts(
     };
     let blast = input.base.blast_radius(&[old], DEFAULT_BLAST_DEPTH);
     // Direct callers are said above, so only what is behind them is new.
-    if blast.affected.len() > users.len() || blast.uncertain > 0 {
+    if blast.affected.len() > users.len() || !blast.uncertain.is_empty() {
         let reach = counted(blast.affected.len(), "symbol");
-        let sure = match blast.uncertain {
+        let sure = match blast.uncertain.len() {
             0 => String::new(),
             unsure => format!(", {unsure} not for sure"),
         };
@@ -447,10 +435,6 @@ pub(crate) fn add_line(text: &mut String, line: &str) {
         text.push('\n');
     }
     text.push_str(line);
-}
-
-fn file_node_id(path: &str) -> String {
-    format!("file:{path}")
 }
 
 fn file_item(input: &WalkthroughInput<'_>, file: &ChangedFile) -> Item {

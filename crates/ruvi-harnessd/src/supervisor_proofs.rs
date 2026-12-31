@@ -11,8 +11,8 @@
 use std::cell::LazyCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
-use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use collective::cartography::arch_diff::ArchDiff;
@@ -22,7 +22,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::agent_shell_cargo_zone::ZoneCCargo;
-use crate::agent_zone_c::{CommandConsole, ConsoleRun, ZoneCCommand};
+use crate::agent_zone_c::{Caller, CommandConsole, ConsoleRun, ZoneCCommand};
 use crate::agents::AGENTS_DIR;
 use crate::git_reader::{BlobRead, GitReader, ObjectId, TreeListing};
 use crate::proofs::run::{CrateInfo, ProofConsole, ProofReport, Side, package_name, run_proofs};
@@ -35,6 +35,7 @@ use crate::supervisor::{
     parse_params,
 };
 use crate::supervisor_joined::{Held, Work};
+use crate::supervisor_proof_runs::{ProvenKey, RunSlot, Trees};
 use crate::supervisor_proofs_cleanup::remove_proofs;
 use crate::walkthrough::Status;
 use crate::worktrees::closed::delete;
@@ -66,30 +67,6 @@ const BIN_DIR: &str = "src/bin/";
 const PATH_ENV: &str = "PATH";
 const HOME_ENV: &str = "HOME";
 
-/// The directories where proofs or mutants run, so two runs never share a
-/// scratch tree. Agents of two projects can have the same id, not the same
-/// directory.
-static RUNNING: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
-
-/// Takes a directory's place in [`RUNNING`] and gives it back on drop.
-pub(crate) struct RunSlot(PathBuf);
-
-impl RunSlot {
-    pub(crate) fn take(dir: &Path) -> Option<Self> {
-        let mut running = RUNNING.lock().unwrap_or_else(PoisonError::into_inner);
-        running.insert(dir.to_owned()).then(|| Self(dir.to_owned()))
-    }
-}
-
-impl Drop for RunSlot {
-    fn drop(&mut self) {
-        RUNNING
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(&self.0);
-    }
-}
-
 /// Build directories of one run, which go when it ends: gigabytes that only
 /// another review would use.
 pub(crate) struct Builds(pub(crate) Vec<PathBuf>);
@@ -117,6 +94,31 @@ pub(crate) struct ReviewProofsParams {
     /// hold accepted code that the user has not saved.
     #[serde(default)]
     pub open: Vec<OpenText>,
+    /// The caller's id for this run, for `review/proofs_stop`. No two runs
+    /// have the same.
+    #[serde(default)]
+    pub run: Option<String>,
+}
+
+impl ReviewProofsParams {
+    /// `base` and `head`, checked.
+    pub(crate) fn commits(&self) -> Result<[ObjectId; 2], RpcError> {
+        let parse = |name: &str, id: &str| {
+            ObjectId::parse(id).map_err(|e| (INVALID_PARAMS, format!("{name}: {e}")))
+        };
+        if self.open.len() > MAX_REVIEW_FILES {
+            return Err((INVALID_PARAMS, "too many open files".to_owned()));
+        }
+        Ok([parse("base", &self.base)?, parse("head", &self.head)?])
+    }
+}
+
+/// The user's files with the agent's work joined in, ready to compare.
+pub(crate) struct JoinedTrees {
+    reader: GitReader,
+    /// The commits of the copy without the review's change and with it.
+    commits: [ObjectId; 2],
+    pub trees: Trees,
 }
 
 /// Whether a scratch worktree is ready, or why not.
@@ -149,25 +151,22 @@ impl Supervisor {
     /// and answers `{ nodes, errors }`.
     pub(crate) fn handle_review_proofs(&self, params: Value) -> RpcResult {
         let req: ReviewProofsParams = parse_params(params)?;
-        let base =
-            ObjectId::parse(&req.base).map_err(|e| (INVALID_PARAMS, format!("base: {e}")))?;
-        let head =
-            ObjectId::parse(&req.head).map_err(|e| (INVALID_PARAMS, format!("head: {e}")))?;
+        let [base, head] = req.commits()?;
         let store = WorktreeStore::open(&req.repo_path, self.collective.data_dir())
             .map_err(err_code(WORKTREE_ERROR))?;
         // Also checks that `id` names an agent, so it is safe in a path.
         let agent = store.get(&req.id).map_err(err_code(WORKTREE_ERROR))?;
         let dir = self.agents_dir(&store).join(&agent.id).join(PROOFS_DIR);
-        let _slot = RunSlot::take(&dir).ok_or_else(|| {
+        let slot = RunSlot::take_for(&dir, req.run.as_deref()).ok_or_else(|| {
             (
                 REVIEW_ERROR,
                 format!("proofs of `{}` are already running", agent.id),
             )
         })?;
-        if req.open.len() > MAX_REVIEW_FILES {
-            return Err((INVALID_PARAMS, "too many open files".to_owned()));
-        }
-        let done = self.done_before(&store, &agent.id, base.as_str())?;
+        let range = store
+            .review_range(&agent.id)
+            .map_err(err_code(WORKTREE_ERROR))?;
+        let done = self.done_before(&store, &agent.id, &range, base.as_str())?;
         let _builds = Builds(
             [RED_TARGET_DIR, HEAD_TARGET_DIR]
                 .map(|name| dir.join(name))
@@ -177,11 +176,12 @@ impl Supervisor {
             let photo = Photo::new(&store, &dir, SCRATCH_DIRS, head.as_str())
                 .map_err(err_code(WORKTREE_ERROR))?;
             let work = Work {
+                start: &range.fork,
                 done: &done,
                 base: base.as_str(),
                 head: head.as_str(),
             };
-            self.prove(&agent.id, &photo, &req.open, &work)
+            self.prove(&agent.id, &photo, &req.open, &work, &slot)
         };
         if store.get(&agent.id).is_err() {
             // The worktree was removed while the proofs ran, and its sweep
@@ -191,18 +191,58 @@ impl Supervisor {
         answer
     }
 
-    /// Runs the proofs and gates of `work` on the user's files in `photo`.
-    fn prove(&self, id: &str, photo: &Photo<'_>, open: &[OpenText], work: &Work<'_>) -> RpcResult {
+    /// The user's files in `photo` without `work` and with it, or the files
+    /// that can't be joined.
+    pub(crate) fn joined_trees(
+        &self,
+        photo: &Photo<'_>,
+        open: &[OpenText],
+        work: &Work<'_>,
+    ) -> Result<Result<JoinedTrees, Vec<Held>>, RpcError> {
         let mut joiner = self.joiner(self.photo_reader(photo)?)?;
         let sides = match self.join_with_files(photo, &mut joiner, open, work)? {
             Ok(sides) => sides,
-            Err(held) => return Ok(untested(&held)),
+            Err(held) => return Ok(Err(held)),
         };
         let commit = |id: &str| ObjectId::parse(id).map_err(err_code(REVIEW_ERROR));
-        let (base, head) = (commit(&sides.before)?, commit(&sides.after)?);
+        let commits = [commit(&sides.before)?, commit(&sides.after)?];
         let mut reader = joiner.reader;
-        let base_tree = reader.tree_of(base).map_err(err_code(REVIEW_ERROR))?;
-        let head_tree = reader.tree_of(head).map_err(err_code(REVIEW_ERROR))?;
+        let mut tree = |commit| reader.tree_of(commit).map_err(err_code(REVIEW_ERROR));
+        let trees = [tree(commits[0])?, tree(commits[1])?];
+        Ok(Ok(JoinedTrees {
+            reader,
+            commits,
+            trees,
+        }))
+    }
+
+    /// Runs the proofs and gates of `work` on the user's files in `photo`,
+    /// or answers what they showed when everything passed on the same files.
+    fn prove(
+        &self,
+        id: &str,
+        photo: &Photo<'_>,
+        open: &[OpenText],
+        work: &Work<'_>,
+        slot: &RunSlot,
+    ) -> RpcResult {
+        let joined = match self.joined_trees(photo, open, work)? {
+            Ok(joined) => joined,
+            Err(held) => return Ok(untested(&held)),
+        };
+        slot.tests(joined.trees);
+        let commit = |id: &str| ObjectId::parse(id).map_err(err_code(REVIEW_ERROR));
+        let key = ProvenKey {
+            dir: photo.dir().to_owned(),
+            review: [commit(work.base)?, commit(work.head)?],
+            trees: joined.trees,
+        };
+        if let Some(answer) = self.proven.get(&key) {
+            return Ok(answer);
+        }
+        slot.check()?;
+        let mut reader = joined.reader;
+        let ([base, head], [base_tree, head_tree]) = (joined.commits, joined.trees);
         let diff = reader
             .changed_files(base_tree, head_tree)
             .map_err(err_code(REVIEW_ERROR))?;
@@ -232,10 +272,13 @@ impl Supervisor {
             .prepare_scratch(&dir.join(RED_DIR), base.as_str(), Some(&overlay))
             .and_then(|()| store.prepare_scratch(&dir.join(HEAD_DIR), head.as_str(), None))
             .map_err(err_code(WORKTREE_ERROR))?;
-        let console = self.scratch_console(id, photo, &sides.before)?;
+        let console = self.scratch_console(id, photo, base.as_str(), slot.stop())?;
         let gates = crates.contains_key("");
         let report = run_proofs(&plan, &crates, &console, gates);
-        Ok(answer(&report, &arch, &head_graph, &changed))
+        slot.check()?;
+        let answer = answer(&report, &arch, &head_graph, &changed);
+        self.proven.keep(key, &report, &answer);
+        Ok(answer)
     }
 
     /// `<data>/agents/<project key>`: the agent directories of `store`'s
@@ -254,8 +297,9 @@ impl Supervisor {
         id: &str,
         photo: &'a Photo<'_>,
         before: &'a str,
+        stop: &RunStop,
     ) -> Result<ScratchConsole<'a>, RpcError> {
-        let side = |names| self.zone_cargo(id, photo.dir(), names, PROOF_RUN_TIMEOUT);
+        let side = |names| self.zone_cargo(id, photo.dir(), names, (PROOF_RUN_TIMEOUT, stop));
         Ok(ScratchConsole {
             red: side((RED_DIR, RED_TARGET_DIR))?,
             head: side((HEAD_DIR, HEAD_TARGET_DIR))?,
@@ -268,13 +312,13 @@ impl Supervisor {
     }
 
     /// A Zone C `cargo` console of the scratch worktree `dir/worktree`,
-    /// building into `dir/target`.
+    /// building into `dir/target`, until `timeout` or `stop`.
     pub(crate) fn zone_cargo(
         &self,
         id: &str,
         dir: &Path,
         (worktree, target): (&str, &str),
-        timeout: Duration,
+        (timeout, stop): (Duration, &RunStop),
     ) -> Result<ZoneCCargo, RpcError> {
         let own_program = self.own_program.clone().ok_or_else(|| {
             (
@@ -295,7 +339,8 @@ impl Supervisor {
                 canary_env_file: None,
                 path_var,
                 seq: AtomicU64::new(0),
-                stop: RunStop::default(),
+                stop: stop.clone(),
+                caller: Caller::Review,
             }),
             target_dir: dir.join(target),
             home,

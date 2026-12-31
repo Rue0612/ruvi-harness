@@ -10,8 +10,7 @@
 //! the environment. Whatever repository configuration remains runs inside
 //! Zone C, offline and confined, like a build script under `shell_cargo`.
 
-use std::fmt::Write as _;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use ruvi_harness_sandbox::{
@@ -22,9 +21,10 @@ use serde_json::{Value, json};
 
 use crate::agent_shell_cargo::TurnMode;
 use crate::agent_zone_c::{
-    CommandConsole, CommandSetup, ConsoleRun, ShellAnswer, ZoneCCommand, answer_with, plain_lines,
+    CommandConsole, CommandSetup, ConsoleRun, ShellAnswer, ZoneCCommand, answer_with, first_lines,
     string_args,
 };
+use crate::quotas::LeaseKind;
 
 /// Tool name: run one read-only `git` command.
 pub const TOOL_SHELL_GIT: &str = "shell_git";
@@ -67,6 +67,11 @@ impl ShellGit {
         }
     }
 
+    /// Where the agent works.
+    pub(crate) fn worktree(&self) -> &Path {
+        &self.worktree
+    }
+
     /// Classifies and runs `arguments` (`{ "args": [...] }`).
     ///
     /// # Errors
@@ -95,8 +100,6 @@ impl ShellGit {
             args: requested,
             cwd: &self.worktree,
             worktree: &self.worktree,
-            writable_paths: &[],
-            wants_network: false,
         };
         if !matches!(
             ConsolePolicyBroker.evaluate(&request),
@@ -129,14 +132,7 @@ pub fn definition() -> Value {
 
 /// The first lines of the output, a count of the rest, then the status line.
 fn answer(run: &ConsoleRun) -> ShellAnswer {
-    let text = format!("{}\n{}", run.stdout, run.stderr);
-    let mut body = plain_lines(&text, MAX_GIT_LINES);
-    let total = text.lines().filter(|line| !line.trim().is_empty()).count();
-    if total > MAX_GIT_LINES {
-        let rest = total - MAX_GIT_LINES;
-        let _ = write!(body, "\n[{rest} more lines in the full output]");
-    }
-    answer_with(GIT_PROGRAM, &body, run)
+    answer_with(GIT_PROGRAM, &first_lines(run, MAX_GIT_LINES), run)
 }
 
 /// Runs `shell_git` commands for real in the agent's Zone C.
@@ -152,8 +148,10 @@ impl CommandConsole for ZoneCGit {
             program: GIT_PROGRAM,
             target_dir: None,
             home: None,
+            fixed: &[],
             env: GIT_ENV,
             timeout: DEFAULT_CONSOLE_TIMEOUT,
+            place: LeaseKind::Small,
         };
         self.zone.run(&setup, args)
     }

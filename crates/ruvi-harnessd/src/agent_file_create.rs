@@ -3,7 +3,7 @@
 //!
 //! The file is written in the agent's own Zone C, never by the daemon, and
 //! takes its name in one step that fails when the name is taken. A file the
-//! review could not show is refused. Plan mode neither lists nor runs the
+//! review could not show is refused. Plan mode lists but never runs the
 //! tool.
 
 use std::fmt::Debug;
@@ -81,19 +81,13 @@ impl FileCreates {
         Self::new(Arc::clone(reads), Box::new(creator), git, Arc::clone(mode))
     }
 
-    /// Whether the agent sees the tool now: only in a Build turn.
-    #[must_use]
-    pub fn is_offered(&self) -> bool {
-        self.mode.get() == ExecutionMode::Build
-    }
-
     /// `create_file`'s answer to `arguments`. The file is read back, so the
     /// answer's hash is of what it really holds.
     ///
     /// # Errors
     /// A line for the agent.
     pub fn create_file(&self, arguments: &Value) -> Result<String, String> {
-        if !self.is_offered() {
+        if self.mode.get() != ExecutionMode::Build {
             return Err(PLAN_REFUSAL.to_owned());
         }
         let text = string_arg(arguments, "text")?;

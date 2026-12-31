@@ -22,6 +22,7 @@ use collective::stats::{TokenSource, WastedReason};
 use serde_json::Value;
 
 use crate::agent_stats_calls::{SeenCalls, call_record};
+use crate::agent_turn_facts::TurnFacts;
 use crate::backend::permission::{PermissionDecision, PermissionRequest};
 use crate::backend::{AgentEvent, TurnHooks};
 
@@ -33,6 +34,8 @@ pub struct AgentStats {
     agent: String,
     turn: AtomicU64,
     seen: Mutex<SeenCalls>,
+    /// What the turn in progress did so far.
+    facts: Mutex<TurnFacts>,
 }
 
 impl AgentStats {
@@ -52,6 +55,7 @@ impl AgentStats {
             agent: task_id.to_owned(),
             turn: AtomicU64::new(0),
             seen: Mutex::default(),
+            facts: Mutex::default(),
         };
         stats.record(vec![StatsRecord::Start { at_ms: now_ms() }]);
         stats
@@ -65,17 +69,29 @@ impl AgentStats {
             agent: String::new(),
             turn: AtomicU64::new(0),
             seen: Mutex::default(),
+            facts: Mutex::default(),
         }
     }
 
     /// Marks `turn` as the turn in progress, for the calls served during it.
     pub fn set_turn(&self, turn: u64) {
         self.turn.store(turn, Ordering::Relaxed);
+        self.take_facts();
+    }
+
+    /// What the turn did so far. Told once.
+    pub fn take_facts(&self) -> TurnFacts {
+        let mut facts = self.facts.lock().unwrap_or_else(PoisonError::into_inner);
+        std::mem::take(&mut *facts)
     }
 
     /// Records one call an MCP tool of this agent answered, when it was
     /// refused, gave no result, failed its tests or repeated an earlier one.
+    /// Notes its facts for [`Self::take_facts`], also without a log.
     pub fn record_call(&self, tool: &str, arguments: &Value, result: &Value) {
+        let mut facts = self.facts.lock().unwrap_or_else(PoisonError::into_inner);
+        facts.note(tool, arguments, result);
+        drop(facts);
         let turn = self.turn.load(Ordering::Relaxed);
         let mut seen = self.seen.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(record) = call_record(&self.agent, turn, tool, arguments, result, &mut seen) {
@@ -203,7 +219,7 @@ impl<H: TurnHooks> TurnHooks for Recorded<H> {
 }
 
 /// Unix time in milliseconds; 0 if the clock is before 1970.
-fn now_ms() -> u64 {
+pub(crate) fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))

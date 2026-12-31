@@ -1,0 +1,21 @@
+# Tasks stay in this order. `id` is written for you.
+
+[[task]]
+id = "k3f9"
+number = "T8.1"
+name = "Review to PR"
+stage = "Now"
+owner = "rue"
+state = "doing"
+
+[[task]]
+number = "T8.2"
+name = "GitHub plugin"
+stage = "Now"
+needs = ["T8.1"]
+adr = "0107"
+
+[[task]]
+name = "Sign in on two computers"
+stage = "Later"
+source = { service = "jira", id = "RUVI-12" }
