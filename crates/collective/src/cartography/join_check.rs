@@ -15,6 +15,7 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
+use super::arch_diff::SymbolKey;
 use super::symbol::{FileSymbols, SymbolKind};
 use crate::memory::anchor::TaggedHash;
 
@@ -58,6 +59,18 @@ pub struct MarkedSymbol {
     pub qualname: String,
     /// Harness symbol kind.
     pub kind: SymbolKind,
+}
+
+impl MarkedSymbol {
+    /// Its identity, as a symbol of the file `path`.
+    #[must_use]
+    pub fn key(&self, path: &str) -> SymbolKey {
+        SymbolKey {
+            path: path.to_owned(),
+            qualname: self.qualname.clone(),
+            kind: self.kind,
+        }
+    }
 }
 
 /// Why the AST symbol check refused a 3-way line merge (fail closed).

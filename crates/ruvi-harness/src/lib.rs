@@ -115,6 +115,8 @@ mod review_accepted;
 mod review_again;
 mod review_delete;
 mod review_heads;
+#[cfg(unix)]
+mod review_io;
 mod review_mutants;
 mod review_proofs;
 mod review_rejoin;
@@ -163,6 +165,14 @@ mod team_waits;
 #[cfg(all(test, unix))]
 mod test_daemon;
 mod usage;
+#[cfg(unix)]
+mod waits_cards;
+#[cfg(unix)]
+mod waits_list;
+#[cfg(unix)]
+mod waits_on_map;
+#[cfg(unix)]
+mod waits_view;
 #[cfg(unix)]
 mod worktrees_view;
 

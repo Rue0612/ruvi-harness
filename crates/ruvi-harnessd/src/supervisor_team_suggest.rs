@@ -6,7 +6,7 @@ use collective::team::areas::{AreaError, FileCounts, WantedArea, count_files};
 use collective::team::suggest::{Evidence, Suggestion, suggest, uses_of};
 
 use crate::cartography::{DEFAULT_BLOB_TIMEOUT, index_tree_with};
-use crate::git_reader::{GitReadError, ObjectId, TreeDiff};
+use crate::git_reader::{GitReadError, ObjectId, ObjectReader, TreeDiff};
 use crate::supervisor::Supervisor;
 use crate::worktrees::WorktreeStore;
 
@@ -28,8 +28,7 @@ impl Supervisor {
         let mut reader = self.shared_object_reader(&objects);
         let sandbox = self.indexer_sandbox()?;
 
-        let tree = reader.request(|reader| reader.tree_of(head));
-        let tree = tree.map_err(|err| err.to_string())?;
+        let tree = reader.tree_of(head).map_err(|err| err.to_string())?;
         let index = index_tree_with(
             &mut reader,
             &self.cartography.blobs,
@@ -38,7 +37,7 @@ impl Supervisor {
             tree,
         );
         let index = index.map_err(|err| err.to_string())?;
-        let history = match reader.request(|reader| reader.history(head)) {
+        let history = match reader.history(head) {
             Ok(commits) => commits,
             // A shallow clone lacks its older commits. The code alone still
             // says enough.
@@ -67,12 +66,9 @@ impl Supervisor {
         let head = store.head().map_err(|err| err.to_string())?;
         let head = ObjectId::parse(&head).map_err(|err| err.to_string())?;
         let objects = [store.project_objects()];
-        let reader = self.shared_object_reader(&objects);
-        let files = reader.request(|reader| {
-            let tree = reader.tree_of(head)?;
-            reader.list_tree(tree)
-        });
-        let files = files.map_err(|err| err.to_string())?.files;
+        let mut reader = self.shared_object_reader(&objects);
+        let tree = reader.tree_of(head).map_err(|err| err.to_string())?;
+        let files = reader.list_tree(tree).map_err(|err| err.to_string())?.files;
         Ok(count_files(
             areas,
             files.iter().map(|file| file.path.as_str()),

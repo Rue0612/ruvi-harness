@@ -179,6 +179,7 @@ fn a_card_in_the_projects_chat_says_who_asks_and_leads_to_it() {
         summary: "ls".to_owned(),
         input: "{}".to_owned(),
         hash: String::new(),
+        ..Ask::default()
     };
     let card = crate::team_asks::card_of("a-1", &ask("Bash"), at()).unwrap();
     assert_eq!(card.message, "ls\nInput: {}");

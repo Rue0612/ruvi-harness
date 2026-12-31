@@ -12,14 +12,12 @@ use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use collective::capsule::TaskCapsule;
+use collective::private_fs::write_atomic_private;
 
-use super::turns::write_whole;
 use super::{ChatError, ChatKey, Chats, lock};
 
 /// The capsule, inside the chat's directory.
 const CAPSULE_FILE: &str = "capsule.json";
-/// A new [`CAPSULE_FILE`], before it takes the place of the old one.
-const NEW_CAPSULE_FILE: &str = "capsule.json.new";
 
 /// By chat. One that is missing was not read yet, or has none.
 #[derive(Clone, Debug, Default)]
@@ -103,13 +101,7 @@ fn read_capsule(file: &Path) -> Result<Option<TaskCapsule>, ChatError> {
 }
 
 fn write_capsule(dir: &Path, capsule: &TaskCapsule) -> Result<(), ChatError> {
-    let new = dir.join(NEW_CAPSULE_FILE);
-    let written = write_whole(&new, &serde_json::to_vec(capsule)?);
-    if let Err(err) = written.and_then(|()| fs::rename(&new, dir.join(CAPSULE_FILE))) {
-        // What a full disk left half written.
-        let _ = fs::remove_file(&new);
-        return Err(err.into());
-    }
+    write_atomic_private(&dir.join(CAPSULE_FILE), &serde_json::to_vec(capsule)?)?;
     Ok(())
 }
 

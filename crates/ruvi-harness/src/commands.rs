@@ -201,6 +201,8 @@ fn run_via_client(
         | S::Teams
         | S::SignIn(_)
         | S::Notifications
+        | S::Notes
+        | S::Commands
         | S::Chat
         | S::Restart => Outcome::warn(TABS_NEED_RUVI.to_owned()),
         S::Cancel(id) | S::Stop(id) => end(client, sub, project_root, id)?,
@@ -335,6 +337,8 @@ fn run_in(
         | S::Teams
         | S::SignIn(_)
         | S::Notifications
+        | S::Notes
+        | S::Commands
         | S::Chat
         | S::Restart => Outcome::warn(TABS_NEED_RUVI.to_owned()),
         S::Start(_) | S::Prompt(..) | S::Cancel(_) | S::Stop(_) | S::Running | S::Usage => {

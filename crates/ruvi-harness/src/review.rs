@@ -7,7 +7,7 @@
 //! `review/propose`. Diverged files go through the daemon's confined 3-way
 //! `review/join`; clean joins are proposed (with dual-edited Rust symbols
 //! marked in the description and walkthrough), and conflicts stay on the
-//! agent's branch for `git merge`. A file the agent deleted is proposed as a
+//! agent's branch. A file the agent deleted is proposed as a
 //! deletion while the user's copy is the one the agent started from.
 
 use std::collections::HashMap;
@@ -16,30 +16,31 @@ use std::path::Path;
 use std::sync::Arc;
 
 use crate::daemon::DaemonClient;
-use ruvi_harness_sandbox::plain_file::read_small_text;
 use ruvi_harnessd::join::MarkedSymbol;
-use ruvi_harnessd::review::MAX_REVIEW_BYTES;
 #[cfg(test)]
-use ruvi_harnessd::review::text_sha256;
-use ruvi_harnessd::walkthrough::{MAX_NODE_BODY_CHARS, clip};
+use ruvi_harnessd::review::{MAX_REVIEW_BYTES, text_sha256};
+use ruvi_harnessd::walkthrough::{MAX_NODE_BODY_CHARS, clip, file_node_id, symbol_node_id};
 use ruvi_harnessd::worktrees::BRANCH_PREFIX;
+#[cfg(test)]
+use ruvi_plugin_sdk::protocol::Position;
+use ruvi_plugin_sdk::protocol::methods;
 use ruvi_plugin_sdk::tokio::host::{Host, HostError};
 use serde_json::{Value, json};
 
 use crate::chat::Target;
 use crate::review_delete::GOES;
 pub use crate::review_heads::Reviews;
+use crate::review_io;
 use crate::review_proofs::OpenedReview;
+use crate::review_rejoin::nothing_in;
 pub(crate) use crate::review_wire::{
     Change, Current, JoinFileResult, JoinResponse, OpenBuffer, Opened, Plan, Prepared, Review,
-    needs_join,
 };
 #[cfg(test)]
-pub(crate) use crate::review_wire::{LeftOut, PROPOSE_BUDGET_BYTES, Skipped, end_of};
+pub(crate) use crate::review_wire::{
+    LeftOut, PROPOSE_BUDGET_BYTES, Skipped, end_of, json_byte_len,
+};
 use crate::review_words::with_line;
-#[cfg(test)]
-use ruvi_plugin_sdk::protocol::Position;
-use ruvi_plugin_sdk::protocol::methods;
 
 /// The daemon's `writePolicy` under which a turn ends in a review.
 pub(crate) const REVIEW_POLICY: &str = "review";
@@ -47,6 +48,11 @@ pub(crate) const REVIEW_POLICY: &str = "review";
 const REVIEW_TITLE_PREFIX: &str = "Review";
 /// Said of an open review whose files all changed on the same lines since.
 const NOTHING_LEFT: &str = "nothing left to apply";
+/// Said when the user's files already have all that a turn changed.
+const NOTHING_NEW: &str = "Nothing changed: your files already have this work.";
+/// Said of such work while an open review changes the same files.
+const NOTHING_YET: &str = "Your files already have this work. It waits here because an open \
+    review changes the same files: if you accept that one, this one shows the difference.";
 /// Said of the file of a judging test.
 const JUDGED_THIS_WORK: &str = "is the test of the plan that judged this work. \
     The agent did not write it.";
@@ -99,10 +105,18 @@ pub async fn after_turn(
         head,
         plan,
     });
-    let review = assemble_review(host, &work).await?;
-    if review.proposed.is_empty() {
-        reviews.reviewed(target, work.head.clone()).await;
-        return Ok(work.summary(&review));
+    // Read before the files: a review that ends meanwhile still counts.
+    let also_changed = reviews.tests.also_changed(&work);
+    let mut review = assemble_review(host, &work).await?;
+    let mut changes = review.proposed.clone();
+    if changes.is_empty() {
+        let mut same = review.gone.iter().map(|(path, _)| path);
+        review.waits = same.any(|path| also_changed.contains(path));
+        if !review.waits {
+            reviews.reviewed(target, work.head.clone()).await;
+            return Ok(work.summary(&review));
+        }
+        changes = nothing_in(&work, review.gone.iter().map(|(path, _)| path));
     }
     let shown: Opened = host
         .request(
@@ -110,7 +124,7 @@ pub async fn after_turn(
             &json!({
                 "title": format!("{REVIEW_TITLE_PREFIX} {}", target.id),
                 "description": work.summary(&review),
-                "changes": review.proposed,
+                "changes": changes,
             }),
         )
         .await
@@ -164,14 +178,22 @@ pub(crate) struct Work {
 
 impl Work {
     /// Which file is the test that judged the work, what of `review` stays on
-    /// the agent's branch, and what both sides changed, if anything.
+    /// the agent's branch, what both sides changed, and whether the user has
+    /// it all already, if anything.
     pub(crate) fn summary(&self, review: &Review) -> Option<String> {
         let branch = format!("{BRANCH_PREFIX}{}", self.target.id);
         let test = self.plan.judging_test.as_ref();
         let test = test.filter(|path| review.proposed_paths.contains(*path));
         let test = test.map(|path| format!("{path} {JUDGED_THIS_WORK}"));
         let rest = review.summary(&branch, &self.plan.skipped);
-        let parts: Vec<String> = test.into_iter().chain(rest).collect();
+        let nothing = if !review.proposed.is_empty() || review.gone.is_empty() {
+            None
+        } else if review.waits {
+            Some(NOTHING_YET.to_owned())
+        } else {
+            rest.is_none().then(|| NOTHING_NEW.to_owned())
+        };
+        let parts: Vec<String> = test.into_iter().chain(rest).chain(nothing).collect();
         (!parts.is_empty()).then(|| parts.join("\n\n"))
     }
 
@@ -200,34 +222,70 @@ pub(crate) fn nodes_of(flow: &Value) -> Vec<Value> {
 pub(crate) async fn assemble_review(host: &Host, work: &Work) -> Result<Review, String> {
     let target = &work.target;
     let buffers = open_buffers(host).await.map_err(|err| err.message)?;
-    let mut review = Review::default();
-    let mut diverged = Vec::new();
-    for change in work.plan.changes.iter().cloned() {
-        if change.delete {
-            review.add_deletion(&target.project_root, &buffers, change);
-            continue;
+    let changes = work.plan.changes.clone();
+    let non_delete_paths: Vec<String> = changes
+        .iter()
+        .filter(|change| !change.delete)
+        .map(|change| change.path.clone())
+        .collect();
+    let currents = if non_delete_paths.is_empty() {
+        Vec::new()
+    } else {
+        review_io::resolve_current_files(
+            host,
+            target.project_root.clone(),
+            buffers.clone(),
+            non_delete_paths,
+        )
+        .await?
+    };
+    let root = target.project_root.clone();
+    let left_out = work.plan.left_out.clone();
+    let (mut review, diverged) = tokio::task::spawn_blocking(move || {
+        let mut review = Review::default();
+        let mut diverged = Vec::new();
+        let mut currents = currents.into_iter();
+        for change in changes {
+            if change.delete {
+                review.add_deletion(&root, &buffers, change);
+                continue;
+            }
+            let current = currents.next().unwrap_or(Current::Unreadable);
+            let text = change.text.as_deref();
+            if text.is_some_and(|text| review.has_already(&change.path, &current, text)) {
+                continue;
+            }
+            if let Some(item) = review.classify_change(&root, change, current) {
+                diverged.push(item);
+            }
         }
-        let current = current(host, &target.project_root, &buffers, &change.path).await;
-        if needs_join(&change, &current) {
-            diverged.push((change, current));
-        } else {
-            review.add(&target.project_root, change, current);
-        }
-    }
+        (review, diverged)
+    })
+    .await
+    .map_err(|err| err.to_string())?;
     if !diverged.is_empty() {
-        add_diverged(&mut review, work, diverged).await?;
+        let target = target.clone();
+        let (base, head) = (work.base.clone(), work.head.clone());
+        review = tokio::task::spawn_blocking(move || {
+            apply_joined(&target, &base, &head, &mut review, diverged);
+            review
+        })
+        .await
+        .map_err(|err| err.to_string())?;
     }
-    review.left_out(work.plan.left_out.clone());
+    review.left_out(left_out);
     Ok(review)
 }
 
-/// Joins the `diverged` files in the daemon and adds them to `review`.
-async fn add_diverged(
+/// Calls `review/join` on the daemon for `diverged` files and folds the results
+/// into `review` in `plan.changes` order.
+fn apply_joined(
+    target: &Target,
+    base: &str,
+    head: &str,
     review: &mut Review,
-    work: &Work,
     diverged: Vec<(Change, Current)>,
-) -> Result<(), String> {
-    let target = &work.target;
+) {
     let join_files: Vec<Value> = diverged
         .iter()
         .map(|(change, current)| {
@@ -238,14 +296,7 @@ async fn add_diverged(
             json!({ "path": change.path, "current": text })
         })
         .collect();
-    let joined = {
-        let target = target.clone();
-        let (base, head) = (work.base.clone(), work.head.clone());
-        tokio::task::spawn_blocking(move || join_diverged(&target, &base, &head, &join_files))
-            .await
-            .map_err(|err| err.to_string())?
-    };
-    match joined {
+    match join_diverged(target, base, head, &join_files) {
         Ok(results) => {
             let mut by_path: HashMap<String, JoinFileResult> = results
                 .into_iter()
@@ -267,7 +318,6 @@ async fn add_diverged(
             review.join_failed = Some(err);
         }
     }
-    Ok(())
 }
 
 /// Points the walkthrough's review targets into review `id`. A node whose
@@ -295,10 +345,17 @@ pub(crate) fn point_into(flow: &mut Value, id: &Value, review: &Review) {
             }
             continue;
         }
+        let gone = review.gone.iter().find(|(path, _)| *path == file);
+        if let Some((_, why)) = gone.filter(|_| review.waits) {
+            // The review has the file, with nothing to change.
+            node["target"]["review"] = id.clone();
+            add_to_body(node, &format!("Nothing to change now: {why}."));
+            continue;
+        }
         let why = review
             .held
             .iter()
-            .chain(&review.gone)
+            .chain(gone)
             .find(|(path, _)| *path == file)
             .map_or("not proposed", |(_, why)| why.as_str());
         add_to_body(node, &format!("Not in the review: {why}."));
@@ -310,14 +367,11 @@ pub(crate) fn point_into(flow: &mut Value, id: &Value, review: &Review) {
 /// symbol (or a collapsed file node containing dual-edited symbols).
 fn mark_both_sides(node: &mut Value, file: &str, symbols: &[MarkedSymbol]) {
     let node_id = node["id"].as_str().unwrap_or_default();
-    let detail = if node_id.starts_with("sym:") {
-        let matched = symbols
-            .iter()
-            .any(|sym| format!("sym:{file}:{}:{}", sym.qualname, sym.kind) == node_id);
-        if !matched {
-            return;
-        }
+    let is_node = |symbol: &MarkedSymbol| symbol_node_id(&symbol.key(file)) == node_id;
+    let detail = if symbols.iter().any(is_node) {
         "Both sides changed this symbol.".to_owned()
+    } else if node_id != file_node_id(file) {
+        return;
     } else {
         let names = symbols
             .iter()
@@ -419,39 +473,18 @@ pub(crate) async fn current(
     buffers: &[OpenBuffer],
     path: &str,
 ) -> Current {
-    let file = root.join(path);
-    let same = |open: &Path| {
-        open == file
-            || matches!(
-                (open.canonicalize(), file.canonicalize()),
-                (Ok(a), Ok(b)) if a == b
-            )
-    };
-    if let Some(open) = buffers.iter().find(|b| same(&b.path)) {
-        let read: Result<Value, HostError> = host
-            .request(methods::EDITOR_TEXT, &json!({ "buffer": open.buffer }))
-            .await;
-        return match read {
-            Ok(read) => match (read["text"].as_str(), read["version"].as_u64()) {
-                (Some(text), Some(version)) => Current::Text {
-                    text: text.to_owned(),
-                    buffer: Some((open.buffer, version)),
-                },
-                _ => Current::Unreadable,
-            },
-            Err(_) => Current::Unreadable,
-        };
-    }
-    match read_small_text(&file, MAX_REVIEW_BYTES) {
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Current::Missing,
-        Err(_) => Current::Unreadable,
-        Ok(text) => Current::Text { text, buffer: None },
-    }
+    review_io::resolve_single(host, root.to_path_buf(), buffers.to_vec(), path.to_owned()).await
 }
 
 #[cfg(test)]
 #[path = "review_join_tests.rs"]
 mod join_tests;
+#[cfg(test)]
+#[path = "review_perf_tests.rs"]
+mod perf_tests;
+#[cfg(test)]
+#[path = "review_same_tests.rs"]
+mod same_tests;
 #[cfg(test)]
 #[path = "review_tests.rs"]
 mod tests;

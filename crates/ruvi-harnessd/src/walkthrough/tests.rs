@@ -18,6 +18,8 @@ mod deleted;
 mod hidden;
 #[path = "layout_tests.rs"]
 mod layout_tests;
+#[path = "node_id_tests.rs"]
+mod node_ids;
 #[path = "runs_tests.rs"]
 mod runs;
 

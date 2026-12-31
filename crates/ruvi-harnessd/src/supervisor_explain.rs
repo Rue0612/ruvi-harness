@@ -24,7 +24,7 @@ use crate::explain::{
     ExplanationStore, KeyParts, PendingExplain, Question, StoredExplanation, cache_key, lines_of,
     prompt, sanitize,
 };
-use crate::git_reader::{BlobRead, GitReader, ObjectId};
+use crate::git_reader::{BlobRead, ObjectId, ObjectReader};
 use crate::registry::RepoIdentity;
 use crate::review::hex;
 use crate::supervisor::leases::turn_text;
@@ -131,7 +131,7 @@ impl Supervisor {
             qualname: req.qualname.clone(),
             kind: req.kind,
         };
-        let mut reader = self.object_reader(store)?;
+        let mut reader = self.shared_store_reader(store);
         let trees = [
             reader.tree_of(base).map_err(err_code(REVIEW_ERROR))?,
             reader.tree_of(head).map_err(err_code(REVIEW_ERROR))?,
@@ -229,7 +229,7 @@ impl Supervisor {
 
 /// The symbol's hash and text in one tree, or `None` when it is not there.
 fn side(
-    reader: &mut GitReader,
+    reader: &mut impl ObjectReader,
     tree: ObjectId,
     graph: &SymbolGraph,
     symbol: &SymbolKey,

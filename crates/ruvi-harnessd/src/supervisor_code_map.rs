@@ -20,7 +20,7 @@ use serde_json::{Value, json};
 use crate::backend::permission::cut_chars;
 use crate::code_places::{ProgramPlaces, SavedPlaces, is_places};
 use crate::code_titles::{Titles, by_part};
-use crate::git_reader::{BlobRead, GitReader, ObjectId, TreeFile};
+use crate::git_reader::{BlobRead, ObjectId, ObjectReader, TreeFile};
 use crate::hidden_chars::show_hidden;
 use crate::shared::SharedDir;
 use crate::supervisor::{
@@ -83,8 +83,8 @@ impl Supervisor {
             let seen = ObjectId::parse(&seen).ok()?;
             Some((seen, self.links_at(&objects, seen).ok()?.graph()))
         });
-        let found = programs(&graph, base.as_ref().map(|(_, graph)| graph));
-        let mut reader = self.object_reader(&store)?;
+        let found = programs(&graph, base.as_ref().map(|(_, graph)| &**graph));
+        let mut reader = self.shared_store_reader(&store);
         let about = about(&mut reader, commit, &found).map_err(fail)?;
         // Without them the map still says which functions changed.
         let commits = base.as_ref().and_then(|(seen, _)| {
@@ -153,7 +153,11 @@ pub(crate) struct CodeLinks<'a> {
 
 impl<'a> CodeLinks<'a> {
     /// Those of `commit`, whose code is `graph`.
-    pub(crate) fn of(reader: &mut GitReader, commit: ObjectId, graph: &'a SymbolGraph) -> Self {
+    pub(crate) fn of(
+        reader: &mut impl ObjectReader,
+        commit: ObjectId,
+        graph: &'a SymbolGraph,
+    ) -> Self {
         // A shallow clone lacks its older commits. The code alone still says
         // enough.
         let history = reader.history(commit).unwrap_or_default();
@@ -249,7 +253,7 @@ fn secs(time: SystemTime) -> u64 {
 
 /// What the main file of each part says it is for, by path.
 pub(crate) fn about(
-    reader: &mut GitReader,
+    reader: &mut impl ObjectReader,
     commit: ObjectId,
     programs: &BTreeMap<String, Parts>,
 ) -> Result<HashMap<String, String>, String> {

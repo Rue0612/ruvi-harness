@@ -97,7 +97,7 @@ impl Supervisor {
         let graph = graph.graph();
         let mut found = programs(&graph, None);
         found.retain(|dir, _| *dir == req.dir);
-        let mut reader = self.object_reader(&store)?;
+        let mut reader = self.shared_store_reader(&store);
         if req.how == How::Links {
             let parts = found.get(&req.dir).ok_or_else(no_program)?;
             let folders = CodeLinks::of(&mut reader, commit, &graph).folders_of(parts);

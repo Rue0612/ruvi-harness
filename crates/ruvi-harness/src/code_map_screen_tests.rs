@@ -229,3 +229,17 @@ async fn the_commit_counts_as_seen_only_once_the_map_closes() {
     }
     assert_eq!(asked.lock().unwrap()[1], "code/seen");
 }
+
+#[tokio::test]
+async fn pressing_twice_opens_one_window() {
+    let dir = tempfile::tempdir().unwrap();
+    fake(dir.path(), &answers());
+    let (screen, mut ruvi) = opened(dir.path()).await;
+    press(&screen, &ruvi, ORGANIZE);
+    press(&screen, &ruvi, ORGANIZE);
+    press(&screen, &ruvi, NEXT);
+    let window = json!({ "view": WINDOW });
+    ruvi.take(methods::UI_OPEN, &window).await;
+    ruvi.take(methods::UI_FLOW_UPDATE, &Value::Null).await;
+    assert!(ruvi.is_quiet());
+}

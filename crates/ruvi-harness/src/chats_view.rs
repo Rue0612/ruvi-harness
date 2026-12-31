@@ -4,7 +4,7 @@
 use crate::daemon::Daemon;
 use std::collections::HashSet;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use ruvi_harnessd::agent_confirm::DIALOG_MESSAGE_LIMIT;
@@ -14,9 +14,8 @@ use ruvi_harnessd::client::ClientError;
 use crate::daemon::DaemonClient;
 use ruvi_plugin_sdk::protocol::{
     ConfirmChoice, ConfirmKind, Level, UiConfirmParams, UiConfirmResult, UiKeyParams,
-    UiResizedParams, UiUpdateParams, View, ViewId, ViewKind, ViewRef, methods,
+    UiUpdateParams, View, ViewId, ViewKind, methods,
 };
-use serde::Deserialize as _;
 use serde_json::{Value, json};
 
 use crate::chats_view_rows::{Saved, display_title, lines};
@@ -254,20 +253,13 @@ async fn confirm_delete(host: &Host, chat: &Saved, running: bool) -> bool {
     matches!(answer, Ok(result) if result.choice.as_deref() == Some(expected_choice))
 }
 
-async fn close(host: &Host, view: ViewId) {
-    let _ = host
-        .request::<_, Value>(methods::UI_CLOSE, &ViewRef { view })
-        .await;
-}
-
 async fn tell(host: &Host, level: Level, message: String) {
     crate::plugin::show(host, true, level, message).await;
 }
 
 impl ChatsView {
     fn lock(&self) -> MutexGuard<'_, Option<Open>> {
-        // A panic while holding the lock leaves the state usable.
-        self.open.lock().unwrap_or_else(PoisonError::into_inner)
+        singleton_float::lock(&self.open)
     }
 
     /// Opens the window on the chats of `source`.
@@ -287,47 +279,21 @@ impl ChatsView {
             busy: false,
         };
         if let Some((view, cols)) = singleton_float::show(&self.open, host, open).await {
-            self.lay_out(host, view, cols);
+            singleton_float::lay_out(&self.open, host, view, cols);
         }
     }
 
     /// Takes a `ui/resized`.
     pub fn resized(&self, host: &Host, params: &Value) {
-        if let Ok(params) = UiResizedParams::deserialize(params) {
-            self.lay_out(host, params.view, params.cols);
-        }
-    }
-
-    /// Draws the window again for `cols` columns, when `view` is its own and
-    /// that changes a line.
-    fn lay_out(&self, host: &Host, view: ViewId, cols: u16) {
-        let content = {
-            let mut open = self.lock();
-            let Some(shown) = open.as_mut().filter(|o| o.view == view) else {
-                return;
-            };
-            let now = now();
-            let rows = |shown: &Open| {
-                let to_review = &shown.source.to_review;
-                lines(&shown.chats, to_review, now, shown.cols)
-            };
-            let before = rows(shown);
-            shown.cols = Some(cols);
-            if rows(shown) == before {
-                return;
-            }
-            list(&shown.chats, &shown.source, shown.cols)
-        };
-        let (host, update) = (host.clone(), UiUpdateParams { view, content });
-        tokio::spawn(async move {
-            let _ = host.request::<_, Value>(methods::UI_UPDATE, &update).await;
-        });
+        singleton_float::resized(&self.open, host, params);
     }
 
     /// Takes a `ui/key`: prompts to delete the chat, or closes the window and
     /// returns the chat to go on with.
     pub fn key(&self, host: &Host, params: &Value) -> Option<String> {
-        let UiKeyParams { view, action, line } = serde_json::from_value(params.clone()).ok()?;
+        let UiKeyParams {
+            view, action, line, ..
+        } = serde_json::from_value(params.clone()).ok()?;
         let mut open = self.lock();
         let shown = open.as_mut().filter(|o| o.view == view && !o.busy)?;
         let chat = shown.chats.get(line?)?.clone();
@@ -335,7 +301,7 @@ impl ChatsView {
         match action.as_str() {
             OPEN => {
                 *open = None;
-                tokio::spawn(async move { close(&host, view).await });
+                tokio::spawn(async move { singleton_float::close(&host, view).await });
                 Some(chat.id)
             }
             DELETE => {
@@ -393,7 +359,7 @@ impl ChatsView {
         match fetch(source).await {
             Ok(chats) if chats.is_empty() => {
                 self.closed(&json!({ "view": view }));
-                close(host, view).await;
+                singleton_float::close(host, view).await;
                 if let Err(problem) = deleted {
                     tell(host, Level::Warn, problem).await;
                 }
@@ -412,7 +378,7 @@ impl ChatsView {
             }
             Err(_) => {
                 self.closed(&json!({ "view": view }));
-                close(host, view).await;
+                singleton_float::close(host, view).await;
                 let message = match deleted {
                     Ok(()) => {
                         format!("Deleted chat `{id}`, but could not refresh the saved chats list.")
@@ -428,9 +394,7 @@ impl ChatsView {
 
     /// Takes a `ui/closed`.
     pub fn closed(&self, params: &Value) {
-        if let Ok(ViewRef { view }) = ViewRef::deserialize(params) {
-            self.lock().take_if(|o| o.view == view);
-        }
+        singleton_float::closed(&self.open, params);
     }
 }
 

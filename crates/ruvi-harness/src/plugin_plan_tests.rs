@@ -37,13 +37,31 @@ struct Rig {
 
 impl Rig {
     async fn new() -> Self {
+        let live_limits = json!({
+            "all": {
+                "cost": { "used": 1_500_000, "cap": 10_000_000 },
+                "tokens": { "used": 250_000, "cap": 2_000_000 },
+            },
+            "each": {
+                "cost": { "cap": null, "fromConfig": false },
+                "tokens": { "cap": null, "fromConfig": false },
+            },
+            "agent": null,
+        });
+        Self::with_limits(Some(live_limits)).await
+    }
+
+    async fn with_limits(live_limits: Option<Value>) -> Self {
         let (dir, mut ruvi) = (tempfile::tempdir().unwrap(), Ruvi::new());
-        let answers = [
+        let mut answers = vec![
             ("team/plan", plan()),
             ("team/approve", json!({})),
             ("team/refuse", json!({})),
             ("team/undo", json!({ "hash": "before" })),
         ];
+        if let Some(limits) = live_limits {
+            answers.push(("limit/list", limits));
+        }
         let calls = fake_calls(dir.path(), &answers);
         let mut plugin = Plugin::new(ruvi.host.clone());
         initialize(&mut plugin, &["ui"], dir.path(), &json!("/p"));
@@ -139,4 +157,40 @@ fn the_agent_hears_the_user() {
     let told = wants("goal-5", "put both in one task");
     assert!(told.starts_with("Change your draft plan goal-5: put both in one task\n"));
     assert!(told.contains("only `draft` set to `goal-5`"));
+}
+
+#[tokio::test]
+async fn start_plan_queries_live_daemon_limits_for_tokens_and_usd() {
+    let mut rig = Rig::new().await;
+    rig.plugin.team_action(about("h"), wish(START));
+    let asked = rig
+        .ruvi
+        .take("ui/confirm", &json!({ "choice": NOTHING }))
+        .await;
+    assert_eq!(rig.named("limit/list").len(), 1);
+    let message = asked["message"].as_str().unwrap();
+    assert!(
+        message.contains("Limit: 2M tokens, $10.00, shared with every other agent"),
+        "{message}"
+    );
+    assert!(!message.contains("startup defaults"), "{message}");
+}
+
+#[tokio::test]
+async fn start_plan_falls_back_to_startup_defaults_when_limit_list_fails() {
+    let mut rig = Rig::with_limits(None).await;
+    rig.plugin.team_action(about("h"), wish(START));
+    let asked = rig
+        .ruvi
+        .take("ui/confirm", &json!({ "choice": NOTHING }))
+        .await;
+    assert_eq!(rig.named("limit/list").len(), 1);
+    let defaults = ruvi_harnessd::config::HarnessConfig::default();
+    let expected = format!(
+        "Limit: {} tokens, {} (startup defaults), shared with every other agent",
+        format_tokens(defaults.max_session_tokens),
+        format_usd(defaults.max_session_cost_micros),
+    );
+    let message = asked["message"].as_str().unwrap();
+    assert!(message.contains(&expected), "{message}");
 }

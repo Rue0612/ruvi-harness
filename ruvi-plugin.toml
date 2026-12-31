@@ -51,6 +51,8 @@ commands = [{ name = "Harness", desc = "Go to the project's chat, and manage cod
   { name = "teams", desc = "Name, join, split and confirm the project's teams" },
   { name = "sign-in", desc = "Show and manage agent sign-ins" },
   { name = "notifications", desc = "Choose what team events notify you" },
+  { name = "notes", desc = "Read, edit and delete the notes kept for agents" },
+  { name = "commands", desc = "Show, add and remove commands agents may run" },
   { name = "new", desc = "Create a worktree and branch for an agent name" },
   { name = "list", desc = "Show the agent worktrees" },
   { name = "open", desc = "Open an agent's worktree in a tab" },

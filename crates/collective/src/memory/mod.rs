@@ -11,6 +11,7 @@ pub mod provenance;
 pub mod scoring;
 pub mod search;
 pub mod store;
+mod trim;
 
 #[cfg(test)]
 mod anchor_tests;

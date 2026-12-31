@@ -14,6 +14,7 @@ use serde_json::Value;
 
 use crate::fit;
 use crate::mode::{choices, span, view_key};
+use crate::singleton_float;
 
 const TITLE: &str = "Organize the folders";
 /// Under the ways, and under the field.
@@ -147,6 +148,7 @@ fn view(page: &Page) -> View {
         height: Some(HEIGHT),
         list: !keys.is_empty(),
         details: Vec::new(),
+        cards: Vec::new(),
         field: field.map(|at| ViewField {
             label: LABEL.to_owned(),
             mask: None,
@@ -186,11 +188,15 @@ impl OrganizeWindow {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Opens the window.
+    /// Opens the window, unless it is open: `o` can come twice before Ruvi
+    /// shows it.
     ///
     /// # Errors
     /// When Ruvi doesn't open it.
     pub async fn open(&self, host: &Host) -> Result<(), String> {
+        if self.lock().is_some() {
+            return Ok(());
+        }
         let page = Page::Ways { problem: None };
         let content = view(&page);
         let opened = host.request::<_, UiOpenResult>(methods::UI_OPEN, &content);
@@ -251,7 +257,7 @@ impl OrganizeWindow {
         if self.lock().take_if(|open| open.view == view).is_none() {
             return false;
         }
-        close(host, view).await;
+        singleton_float::close(host, ViewId(view)).await;
         true
     }
 
@@ -262,7 +268,7 @@ impl OrganizeWindow {
             return false;
         };
         let host = host.clone();
-        tokio::spawn(async move { close(&host, open.view).await });
+        tokio::spawn(async move { singleton_float::close(&host, ViewId(open.view)).await });
         matches!(open.page, Page::Works(_))
     }
 
@@ -274,12 +280,6 @@ impl OrganizeWindow {
         let closed = self.lock().take_if(|open| open.view == view.0);
         closed.is_some_and(|open| matches!(open.page, Page::Works(_)))
     }
-}
-
-async fn close(host: &Host, view: u64) {
-    let view = ViewRef { view: ViewId(view) };
-    // The user may have closed it meanwhile.
-    let _ = host.request::<_, Value>(methods::UI_CLOSE, &view).await;
 }
 
 impl Open {
