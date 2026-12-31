@@ -296,7 +296,7 @@ fn blocked_git_is_killed_at_the_deadline() {
 fn history_has_the_files_of_each_commit() {
     let repo = Repo::new();
     repo.write("a.rs", b"1");
-    repo.commit("first");
+    let first = repo.commit("first");
     repo.write("a.rs", b"2");
     repo.write("b.rs", b"2");
     repo.commit("second");
@@ -321,6 +321,13 @@ fn history_has_the_files_of_each_commit() {
     // The other two may have the same second.
     paths.sort();
     assert_eq!(paths, [vec!["a.rs", "b.rs"], vec!["c.rs"]]);
+
+    // What the side branch did is not on the way.
+    let since = reader.history_since(first, last).expect("history");
+    let mut paths = since.iter().flat_map(|diff| &diff.changes);
+    assert_eq!(paths.next().map(|c| c.path.as_str()), Some("a.rs"));
+    assert_eq!(paths.map(|c| &c.path).collect::<Vec<_>>(), ["a.rs", "b.rs"]);
+    assert_eq!(reader.history_since(last, last).expect("history").len(), 0);
 
     let clone = Repo::new();
     let from = format!("file://{}", repo.path().display());

@@ -1,8 +1,6 @@
 //! Unified [`AgentBackend`] abstraction, native ACP client ([`acp`]),
-//! out-of-tree `ruvi-harness-driver` stdio protocol ([`driver`]), hardened
-//! bounded stdio transport ([`stdio`]), and deterministic `TaskCapsule` +
-//! `QuotaExhausted` turn lifecycle ([`lifecycle`]) (Ruvi ADRs `0008`, `0012`,
-//! `0016`).
+//! out-of-tree `ruvi-harness-driver` stdio protocol ([`driver`]), and hardened
+//! bounded stdio transport ([`stdio`]) (Ruvi ADRs `0008`, `0012`, `0016`).
 
 use std::io;
 use std::path::PathBuf;
@@ -18,7 +16,6 @@ mod acp_cost;
 pub mod driver;
 #[cfg(test)]
 mod error_text_tests;
-pub mod lifecycle;
 pub mod mcp_server;
 pub mod permission;
 pub mod stdio;

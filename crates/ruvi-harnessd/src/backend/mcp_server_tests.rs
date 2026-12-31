@@ -34,17 +34,17 @@ fn driver_session_open_carries_the_mcp_field_exactly() {
             r#""non_edit_tools":["output_read","#,
             r#""shell_cargo","shell_git","allowed_command","request_access","verify","lsp_diagnostics","#,
             r#""chat_read","read_slice","read_symbol","repo_map","find_uses","#,
-            r#""list_files","search_text","propose_team","ruvi_help","memory_search"]}]}"#
+            r#""list_files","search_text","propose_team","ruvi_help","memory_search","memory_propose"]}]}"#
         )
     );
 }
 
-/// Verifies `harness_bridge` exposes all 17 non-edit tools from `AGENT_TOOLS`
+/// Verifies `harness_bridge` exposes all 18 non-edit tools from `AGENT_TOOLS`
 /// and excludes file-editing tools.
 #[test]
 fn harness_bridge_lists_all_non_edit_tools_and_excludes_edits() {
     let server = McpServerSpec::harness_bridge(Path::new(TRAMPOLINE)).unwrap();
-    assert_eq!(server.non_edit_tools.len(), 17);
+    assert_eq!(server.non_edit_tools.len(), 18);
     for expected in ["list_files", "search_text", "propose_team"] {
         assert!(
             server.non_edit_tools.iter().any(|tool| tool == expected),

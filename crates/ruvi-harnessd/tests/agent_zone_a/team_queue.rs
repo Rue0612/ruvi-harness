@@ -123,7 +123,7 @@ fn joined(sup: &Supervisor, repo: &Path, task: &Value, current: &str) -> String 
     let review = json!({ "repoPath": repo, "id": task["agent"] });
     let review = call(sup, "review/prepare", &review).unwrap();
     let files = json!([{ "path": BUSY, "current": current }]);
-    let join = json!({ "repoPath": repo, "base": review["base"], "head": review["head"],
+    let join = json!({ "repoPath": repo, "id": task["agent"], "base": review["base"], "head": review["head"],
         "files": files });
     let answer = call(sup, "review/join", &join).unwrap();
     let file = &answer["results"][0];

@@ -13,6 +13,7 @@ use ruvi_plugin_sdk::tokio::host::Host;
 use serde_json::{Value, json};
 
 use crate::chat::Target;
+use crate::review_stop::{new_run, stop};
 use crate::review_words::with_fact;
 use ruvi_plugin_sdk::protocol::methods;
 
@@ -39,7 +40,8 @@ struct Mutable {
     nodes: HashMap<String, Value>,
     /// The action of the map that runs it.
     action: Value,
-    running: bool,
+    /// The run that is going.
+    running: Option<String>,
     /// What the last run answered.
     answer: Option<Value>,
 }
@@ -73,7 +75,7 @@ impl Mutations {
             head: head.to_owned(),
             nodes: nodes.filter_map(by_id).collect(),
             action: action.clone(),
-            running: false,
+            running: None,
             answer: None,
         };
         self.lock().insert(flow.to_string(), mutable);
@@ -95,9 +97,12 @@ impl Mutations {
         nodes.into_iter().map(with_result).collect()
     }
 
-    /// `ui/flow/closed`.
+    /// `ui/flow/closed`: a run has nowhere to show its results then.
     pub fn closed(&self, params: &Value) {
-        self.lock().remove(&params["flow"].to_string());
+        let closed = self.lock().remove(&params["flow"].to_string());
+        if let Some((mutable, run)) = closed.and_then(|m| m.running.clone().map(|run| (m, run))) {
+            stop(&mutable.target, &run);
+        }
     }
 
     /// `ui/flow/action`: starts a run, unless one of this walkthrough is
@@ -112,9 +117,10 @@ impl Mutations {
             let Some(mutable) = open.get_mut(&flow.to_string()) else {
                 return;
             };
-            if std::mem::replace(&mut mutable.running, true) {
+            if mutable.running.is_some() {
                 return;
             }
+            mutable.running = Some(new_run());
             mutable.clone()
         };
         let (mutations, host) = (self.clone(), host.clone());
@@ -132,6 +138,7 @@ impl Mutations {
             "id": mutable.target.id,
             "base": mutable.base,
             "head": mutable.head,
+            "run": mutable.running,
         });
         let answer = tokio::task::spawn_blocking(move || {
             DaemonClient::new(socket).call(REVIEW_MUTANTS, &params)
@@ -155,7 +162,7 @@ impl Mutations {
         for (id, node) in &mut nodes {
             open.nodes[id].clone_into(node);
         }
-        open.running = false;
+        open.running = None;
         let broke_any = answer["results"].as_array().is_some_and(|r| !r.is_empty());
         open.answer = Some(answer);
         nodes.extend(open.found().iter().filter_map(by_id));

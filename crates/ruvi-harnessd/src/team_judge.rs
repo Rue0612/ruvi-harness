@@ -121,12 +121,17 @@ pub fn failure_together<'a>(
 
 /// The path among `known` that `place`, a `path:line:column`, is in. Cargo
 /// may name it from the root of a workspace inside the project.
-fn known_file<'a>(place: &str, mut known: impl Iterator<Item = &'a str>) -> Option<&'a str> {
+fn known_file<'a>(place: &str, known: impl Iterator<Item = &'a str>) -> Option<&'a str> {
     let file = place.split(':').next().filter(|file| !file.is_empty())?;
-    known.find(|path| {
-        let before = path.strip_suffix(file);
-        before.is_some_and(|before| before.is_empty() || before.ends_with('/'))
-    })
+    let mut inside = None;
+    for path in known {
+        match path.strip_suffix(file) {
+            Some("") => return Some(path),
+            Some(before) if before.ends_with('/') => inside = inside.or(Some(path)),
+            _ => {}
+        }
+    }
+    inside
 }
 
 /// The codes of the compiler's first errors, each once.

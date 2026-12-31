@@ -35,6 +35,7 @@ use crate::sign_in_start::SigningIn;
 use crate::supervisor_access::ACCESS_METHODS;
 use crate::supervisor_chats::CHAT_METHODS;
 use crate::supervisor_project_chat::PROJECT_CHAT_METHODS;
+use crate::supervisor_proof_runs::Proven;
 use crate::supervisor_repo_cache::RepoRootCache;
 use crate::supervisor_roadmap::ROADMAP_METHODS;
 use crate::supervisor_sign_in::SIGN_IN_METHODS;
@@ -103,6 +104,8 @@ pub struct Supervisor {
     pub(crate) cartography: CartographyState,
     /// Explanations waiting for their agent's turn.
     pub(crate) explains: PendingExplains,
+    /// What open reviews showed on files that may come again.
+    pub(crate) proven: Proven,
     /// The chats kept on disk.
     pub(crate) chats: Chats,
     /// The project's chat, and its answers that run.
@@ -203,6 +206,7 @@ impl Supervisor {
             sidecars_dir: default_sidecars_dir(),
             cartography: CartographyState::default(),
             explains: PendingExplains::default(),
+            proven: Proven::default(),
             signing_in: Arc::default(),
             help: HelpStore::default(),
         }
@@ -310,9 +314,6 @@ impl Supervisor {
             "task/list" => self.handle_task_list(),
             "task/attach_repo" => self.handle_task_attach(params),
             "task/detach_repo" => self.handle_task_detach(params),
-            "task/record_turn" => self.handle_task_record_turn(params),
-            "task/quota_exhausted" => self.handle_task_quota_exhausted(params),
-            "task/resume" => self.handle_task_resume(params),
             "repo/list" => self.handle_repo_list(),
             "worktree/new" => self.handle_worktree_new(params),
             "worktree/list" => self.handle_worktree_list(params),
@@ -323,6 +324,7 @@ impl Supervisor {
             "review/prepare" => self.handle_review_prepare(params),
             "review/join" => self.handle_review_join(params),
             "review/proofs" => self.handle_review_proofs(params),
+            "review/proofs_stop" => self.handle_proofs_stop(params),
             "review/mutants" => self.handle_review_mutants(params),
             "review/explain" => self.handle_review_explain(params),
             "review/words" => self.handle_review_words(params),
@@ -341,6 +343,11 @@ impl Supervisor {
             "model/set" => self.handle_model_set(params),
             _ if method.starts_with(SIGN_IN_METHODS) => self.dispatch_sign_in(method, params, peer),
             "plan/answer" => self.handle_plan_answer(params),
+            "memory/waiting" => self.handle_memory_waiting(params),
+            "memory/notes" => self.handle_memory_notes(params),
+            "memory/change" => self.handle_memory_change(params),
+            "memory/forget" => self.handle_memory_forget(params),
+            "memory/answer" => self.handle_memory_answer(params),
             "limit/list" => self.handle_limit_list(params),
             "notice/list" => self.handle_notice_list(),
             "notice/set" => self.handle_notice_set(params),
