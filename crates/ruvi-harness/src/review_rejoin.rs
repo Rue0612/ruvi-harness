@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 
 use ruvi_plugin_sdk::protocol::{STALE_VERSION, methods};
 
-use crate::review::{assemble_review, nodes_of, point_into};
+use crate::review::{Work, assemble_review, nodes_of, point_into};
 use crate::review_proofs::OpenedReview;
 
 /// How often a join starts over because the user was typing in the file.
@@ -35,7 +35,7 @@ pub(crate) async fn rejoin(
         }
         let changes = if files.proposed.is_empty() {
             // Ruvi can't show a review of no file, nor close one.
-            nothing_in(opened)
+            nothing_in(&opened.work, opened.files.proposed_paths.iter())
         } else {
             files.proposed.clone()
         };
@@ -62,11 +62,10 @@ pub(crate) async fn rejoin(
     }
 }
 
-/// Changes that propose nothing for each file of `opened`: its description
-/// says why, and the user can end it.
-fn nothing_in(opened: &OpenedReview) -> Vec<Value> {
-    let root = &opened.work.target.project_root;
-    let paths = opened.files.proposed_paths.iter();
+/// Changes that propose nothing for each of `paths` in the review of `work`:
+/// its description says why, and the user can end it.
+pub(crate) fn nothing_in<'a>(work: &Work, paths: impl Iterator<Item = &'a String>) -> Vec<Value> {
+    let root = &work.target.project_root;
     paths
         .map(|path| json!({ "path": root.join(path), "edits": [] }))
         .collect()
