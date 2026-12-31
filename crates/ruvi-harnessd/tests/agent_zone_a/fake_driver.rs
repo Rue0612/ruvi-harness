@@ -30,6 +30,7 @@ use super::help::HELP_PROMPT;
 use super::models::BARE_ENV;
 use super::models::{REFUSED, capabilities};
 use super::opened::{is_open_prompt, open_or_work};
+use super::organize;
 use super::plan::{self, PLAN_PROMPT};
 use super::project_chat::{CHANGE_PROMPT, HEARD_PROMPT, change};
 use super::rules::{TOLD_PROMPT, told};
@@ -81,6 +82,7 @@ pub fn run_fake_driver() {
             "driver/prompt" if msg["params"]["prompt"] == PROBE_PROMPT => {
                 (waiting, probe_turn, probing) = (id, true, true);
             }
+            "driver/prompt" if organize::never_ends(&msg) => waiting = id,
             "driver/prompt" if explanation(&msg).is_some() => {
                 emit(&mut out, &usage());
                 say(&mut out, &id.unwrap(), &explanation(&msg).unwrap());
@@ -315,9 +317,10 @@ fn explanation(msg: &Value) -> Option<String> {
     if prompt.starts_with(WORDS_PROMPT_START) {
         return Some(words_answer(mode));
     }
-    prompt
-        .starts_with(EXPLAIN_PROMPT_START)
-        .then(|| format!("mode={mode} {EXPLAIN_ANSWER}"))
+    if prompt.starts_with(EXPLAIN_PROMPT_START) {
+        return Some(format!("mode={mode} {EXPLAIN_ANSWER}"));
+    }
+    organize::answer(prompt)
 }
 
 fn usage() -> Value {

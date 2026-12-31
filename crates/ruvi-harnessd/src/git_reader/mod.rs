@@ -6,7 +6,7 @@
 //! repository is `objects/info/alternates`. Every git process runs confined
 //! (`confine`): only the shim and the real objects directory are readable,
 //! nothing is writable, no network, a clean environment, a wall-clock deadline
-//! (`watchdog`), and `--no-replace-objects`. Only five commands run:
+//! (`watchdog`), and `--no-replace-objects`. Only six commands run:
 //!
 //! - `git version`, once, against the version floor (`version`);
 //! - one persistent `cat-file --batch-command` per repository (`batch`) for
@@ -14,7 +14,8 @@
 //!   bytes;
 //! - `ls-tree -r -z` and `diff-tree -r -z --raw` (`listing`), whose output is
 //!   size-capped and checked entry by entry;
-//! - `rev-list`, for the last commits, whose ids go back to `diff-tree`.
+//! - `rev-list`, for the last commits, whose ids go back to `diff-tree`;
+//! - `log`, for the titles of commits and the files they changed.
 //!
 //! Only full [`ObjectId`]s reach git. Symlinks and submodules are skipped.
 
@@ -38,7 +39,8 @@ use self::batch::{BatchProcess, Query};
 pub use self::confine::{GIT_PROGRAM_NAME, READER_CPU_SECS, ReaderSandbox, find_git};
 pub use self::error::GitReadError;
 pub use self::listing::{
-    MAX_PATH_BYTES, MalformedOutput, Skipped, TreeChange, TreeDiff, TreeFile, TreeListing,
+    MAX_PATH_BYTES, MalformedOutput, Skipped, TitledCommit, TreeChange, TreeDiff, TreeFile,
+    TreeListing,
 };
 pub use self::object_id::{InvalidObjectId, OBJECT_ID_HEX_LEN, ObjectId};
 pub use self::shim::ShimError;
@@ -70,6 +72,18 @@ const DIFF_TREE_ARGS: [&str; 8] = [
     "--no-abbrev",
     "--no-ext-diff",
     "--no-textconv",
+];
+/// Switches of `log`: the files of each commit, and no program of the
+/// repository.
+const LOG_ARGS: [&str; 8] = [
+    "log",
+    "-z",
+    "--no-merges",
+    "--name-only",
+    "--no-renames",
+    "--no-ext-diff",
+    "--no-textconv",
+    "--no-show-signature",
 ];
 /// Largest `git version` output accepted.
 const MAX_VERSION_BYTES: usize = 256;
@@ -264,6 +278,21 @@ impl GitReader {
         Ok(listing::parse_history(&output)?)
     }
 
+    /// The commits after `old` up to `new`, newest first, at most
+    /// [`MAX_HISTORY_COMMITS`]. Merges are left out: they repeat what others
+    /// did.
+    pub fn titles(
+        &mut self,
+        old: ObjectId,
+        new: ObjectId,
+    ) -> Result<Vec<TitledCommit>, GitReadError> {
+        let count = format!("--max-count={MAX_HISTORY_COMMITS}");
+        let format = format!("--format=%x{:02x}%s", listing::TITLE_MARKER);
+        let range = format!("{old}..{new}");
+        let args = [&LOG_ARGS[..], &[&count, &format, &range]].concat();
+        Ok(listing::parse_titles(&self.run("log", &args)?)?)
+    }
+
     fn run(&self, name: &'static str, args: &[&str]) -> Result<Vec<u8>, GitReadError> {
         oneshot::run(
             self.sandbox.command(args),
@@ -326,6 +355,7 @@ pub(crate) trait ObjectReader {
         start: ObjectId,
         tip: ObjectId,
     ) -> Result<Vec<TreeDiff>, GitReadError>;
+    fn titles(&mut self, old: ObjectId, new: ObjectId) -> Result<Vec<TitledCommit>, GitReadError>;
 }
 
 impl ObjectReader for GitReader {
@@ -355,6 +385,10 @@ impl ObjectReader for GitReader {
         tip: ObjectId,
     ) -> Result<Vec<TreeDiff>, GitReadError> {
         Self::history_since(self, start, tip)
+    }
+
+    fn titles(&mut self, old: ObjectId, new: ObjectId) -> Result<Vec<TitledCommit>, GitReadError> {
+        Self::titles(self, old, new)
     }
 }
 

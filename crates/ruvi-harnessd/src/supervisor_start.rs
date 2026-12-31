@@ -37,6 +37,7 @@ use crate::worktrees::{AgentGit, AgentWorktree, WorktreeStore};
 
 #[path = "supervisor_start_tools.rs"]
 mod tools;
+pub(crate) use tools::Reads;
 
 /// The agent's own git directory, inside its directory.
 const GIT_DIR: &str = "git";
@@ -69,20 +70,21 @@ struct Start<'a> {
     resume: Option<&'a Chat>,
     /// The user's saved files, when they were just looked up.
     saved: Option<&'a str>,
-    /// It answers in the project's chat, and only reads.
+    /// It only reads.
     reads: Option<Reads>,
-}
-
-/// An agent of the project's chat.
-struct Reads {
-    /// What it hears when its conversation starts.
-    told: Option<String>,
 }
 
 impl Start<'_> {
     /// Whether the agent's provider knows nothing of the chat yet.
     fn is_new_talk(&self) -> bool {
         !self.resume.is_some_and(Chat::has_session)
+    }
+
+    /// Whether the project's notes reach it. One that reads only files gets
+    /// nothing else.
+    fn gets_notes(&self) -> bool {
+        let reads = self.reads.as_ref();
+        reads.is_none_or(|reads| reads.in_project_chat)
     }
 }
 
@@ -237,7 +239,7 @@ impl Supervisor {
         (store, worktree, config): (&WorktreeStore, &AgentWorktree, &BackendConfig),
         hold: Hold,
         chat: &Chat,
-        (saved, told): (&str, Option<String>),
+        (saved, reads): (&str, Reads),
     ) -> Result<AgentSlot, RpcError> {
         let started = self.start_apart(Start {
             backend: &chat.backend,
@@ -249,7 +251,7 @@ impl Supervisor {
             hold,
             resume: Some(chat),
             saved: Some(saved),
-            reads: Some(Reads { told }),
+            reads: Some(reads),
         });
         started.map(|(slot, _)| slot)
     }
@@ -363,6 +365,7 @@ impl Supervisor {
             plugins,
         };
         let (tools, accepted, notes) = self.console_tools(place, &turn_mode, (&asks, &waits));
+        let notes = notes.filter(|_| start.gets_notes());
         let accepted = Arc::new(accepted);
         let tools = tools
             .with_stats(Arc::clone(&stats))

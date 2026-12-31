@@ -152,6 +152,14 @@ pub struct KeysConfig {
     /// In the home's window of AI models: goes back, or drops the choice of
     /// a role.
     pub back: String,
+    /// The code map: goes to the next part that changed.
+    pub code_map_next: String,
+    /// The code map: puts the parts in other folders.
+    pub code_map_organize: String,
+    /// The code map: keeps the folders that were suggested.
+    pub code_map_keep: String,
+    /// The code map: goes back to the folders from before.
+    pub code_map_back: String,
     /// The screen of a project's teams.
     pub teams: TeamKeys,
 }
@@ -259,6 +267,10 @@ impl Default for KeysConfig {
             change_limit: "<C-l>".to_owned(),
             next_role: "<Tab>".to_owned(),
             back: "<BS>".to_owned(),
+            code_map_next: "n".to_owned(),
+            code_map_organize: "o".to_owned(),
+            code_map_keep: "y".to_owned(),
+            code_map_back: "u".to_owned(),
             teams: TeamKeys::default(),
         }
     }

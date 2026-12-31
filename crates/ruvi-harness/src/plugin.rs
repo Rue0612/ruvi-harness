@@ -26,9 +26,11 @@ use crate::areas_screen::AreasScreen;
 use crate::chat::Chats;
 #[cfg(unix)]
 use crate::chats_view::ChatsView;
+#[cfg(unix)]
+use crate::code_map_screen::CodeMapScreen;
 use crate::commands::{
-    self, CHAT_COMMAND_NAME, COMMAND_NAME, ConfirmAsk, NEW_COMMAND_NAME, Outcome,
-    PROJECT_COMMAND_NAME, Subcommand, WORKTREES_COMMAND_NAME,
+    self, CHAT_COMMAND_NAME, CODE_MAP_COMMAND_NAME, COMMAND_NAME, ConfirmAsk, NEW_COMMAND_NAME,
+    Outcome, PROJECT_COMMAND_NAME, Subcommand, WORKTREES_COMMAND_NAME,
 };
 use crate::complete;
 pub(crate) use crate::confirm::ask_user;
@@ -149,6 +151,8 @@ struct Plugin {
     #[cfg(unix)]
     teams: AreasScreen,
     #[cfg(unix)]
+    code_map: CodeMapScreen,
+    #[cfg(unix)]
     worktrees: WorktreesView,
     #[cfg(unix)]
     saved: ChatsView,
@@ -182,6 +186,8 @@ impl Plugin {
             waits: TeamWaits::default(),
             #[cfg(unix)]
             teams: AreasScreen::default(),
+            #[cfg(unix)]
+            code_map: CodeMapScreen::default(),
             #[cfg(unix)]
             worktrees: WorktreesView::default(),
             #[cfg(unix)]
@@ -304,6 +310,7 @@ impl Plugin {
             WORKTREES_COMMAND_NAME => return self.list_worktrees(),
             NEW_COMMAND_NAME => return self.open_home(About::Agent, false),
             PROJECT_COMMAND_NAME => return self.open_project_map(),
+            CODE_MAP_COMMAND_NAME => return self.open_code_map(),
             CHAT_COMMAND_NAME => return self.list_chats(),
             _ => {}
         }
@@ -324,6 +331,7 @@ impl Plugin {
         match sub {
             Subcommand::Home => return self.open_project(),
             Subcommand::Project => return self.open_project_map(),
+            Subcommand::CodeMap => return self.open_code_map(),
             Subcommand::Teams => return self.open_teams(false),
             Subcommand::Chat => return self.list_chats(),
             Subcommand::SignIn(agent) => return self.show_sign_ins(agent),

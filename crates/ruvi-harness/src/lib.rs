@@ -46,6 +46,14 @@ mod chat_turn;
 mod chats_view;
 #[cfg(unix)]
 mod chats_view_rows;
+#[cfg(unix)]
+mod code_map_cards;
+#[cfg(unix)]
+mod code_map_detail;
+#[cfg(unix)]
+mod code_map_organize;
+#[cfg(unix)]
+mod code_map_screen;
 pub mod commands;
 #[cfg(unix)]
 mod commands_view;
@@ -131,6 +139,7 @@ mod sign_in_rows;
 mod sign_in_view;
 #[cfg(unix)]
 mod singleton_float;
+mod subcommand;
 #[cfg(unix)]
 mod team_asks;
 mod team_card;

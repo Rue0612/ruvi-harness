@@ -43,6 +43,8 @@ mod leave;
 mod models;
 #[path = "agent_zone_a/opened.rs"]
 mod opened;
+#[path = "agent_zone_a/organize.rs"]
+mod organize;
 #[path = "agent_zone_a/plan.rs"]
 mod plan;
 #[path = "agent_zone_a/project_chat.rs"]
@@ -146,6 +148,7 @@ fn main() {
     opened::the_projects_chat_opens_agents();
     opened::an_opened_agent_saves_no_message();
     opened::an_opened_agent_waits_for_a_yes();
+    organize::an_agent_puts_the_parts_in_folders();
     unknown_backend_is_an_error(&fx);
     failed_start_leaves_nothing_behind(&fx);
     start_prompt_cancel_and_stop(&fx);

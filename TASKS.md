@@ -58,9 +58,9 @@ Daemon, three zones, quotas, worktrees, driver agents, tool permission dialog, `
 - [x] Links follow a module's `use`, and a path through a type uses the type ([decision 0109](./docs/decisions/0109-links-through-use-and-types.md))
 - [ ] The review map tells an unsure link from a sure one
 - [ ] Whose method a call is, from the types written in the code
-- [ ] The code map next, in this order. First, agents can ask it who uses something and what may break. Done (`find_uses`)
-- [ ] Then your own map, opened on what changed since your last look
-- [ ] Code map in levels: programs, then their parts, then functions. The drawing comes first
+- [x] The code map, in this order. First, agents can ask it who uses something and what may break (`find_uses`)
+- [x] Then your own map: the parts of a program, by module and from above, with what changed since your last look ([decision 0115](./docs/decisions/0115-the-code-map-opens-on-what-changed.md))
+- [ ] Code map: the level of the programs. Whether it is worth it is decided after some use of the parts
 - [ ] Follow an action step by step, for you and for agents
 - [ ] The map of all projects, and the messages between programs
 - [ ] Ask for explanations from the map. The agent already explains every node when a review opens ([decision 0068](./docs/decisions/0068-the-agent-explains-its-review.md)). Missing: asking for one; the service answers, but nothing asks it

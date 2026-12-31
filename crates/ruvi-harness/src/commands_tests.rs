@@ -8,6 +8,7 @@ use super::*;
 fn parse_subcommands() {
     assert_eq!(parse(""), Ok(Subcommand::Home), "bare :harness is the home");
     assert_eq!(parse("project"), Ok(Subcommand::Project));
+    assert_eq!(parse("code-map"), Ok(Subcommand::CodeMap));
     assert_eq!(parse("teams"), Ok(Subcommand::Teams));
     assert_eq!(parse("sign-in"), Ok(Subcommand::SignIn(None)));
     assert_eq!(

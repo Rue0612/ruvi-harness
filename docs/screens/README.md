@@ -12,6 +12,7 @@ A page doesn't repeat what [`docs/decisions/`](../decisions/README.md) and the [
 | Chat with an agent, and the saved chats | [chat.md](chat.md) |
 | The project: teams, board and timeline | [project.md](project.md) |
 | Everything that waits | [everything-that-waits.md](everything-that-waits.md) |
+| Code map | [code-map.md](code-map.md) |
 | AI models | [models.md](models.md) |
 | Spending limits | [limits.md](limits.md) |
 | Notifications | [notifications.md](notifications.md) |

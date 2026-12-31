@@ -95,6 +95,7 @@ impl Plugin {
         self.windows.waits.closed(params);
         self.commands_closed(params);
         self.teams.view_closed(params);
+        self.code_map.view_closed(params);
         self.worktrees.closed(params);
     }
 
@@ -130,6 +131,9 @@ impl Plugin {
     /// Takes a `ui/key`, of one of the lists.
     pub(super) fn view_key(&self, params: Value) {
         if self.teams.key(&self.host, &params) || self.chats.access.key(&self.host, &params) {
+            return;
+        }
+        if self.code_map.key(&self.host, &params) {
             return;
         }
         if let Some(pressed) = self.windows.waits.key(&self.host, &params) {

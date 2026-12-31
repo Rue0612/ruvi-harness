@@ -6,9 +6,18 @@ use collective::team::areas::{AreaError, FileCounts, WantedArea, count_files};
 use collective::team::suggest::{Evidence, Suggestion, suggest, uses_of};
 
 use crate::cartography::{DEFAULT_BLOB_TIMEOUT, index_tree_with};
-use crate::git_reader::{GitReadError, ObjectId, ObjectReader};
+use crate::git_reader::{GitReadError, ObjectId, ObjectReader, TreeDiff};
 use crate::supervisor::Supervisor;
 use crate::worktrees::WorktreeStore;
+
+/// The files that each of `commits` changed.
+pub(crate) fn changed_together(commits: Vec<TreeDiff>) -> Vec<Vec<String>> {
+    let paths = |diff: TreeDiff| diff.changes.into_iter().map(|change| change.path);
+    commits
+        .into_iter()
+        .map(|diff| paths(diff).collect())
+        .collect()
+}
 
 impl Supervisor {
     /// The areas that the last commit of the project suggests.
@@ -35,10 +44,7 @@ impl Supervisor {
             Err(GitReadError::Failed { .. }) => Vec::new(),
             Err(err) => return Err(err.to_string()),
         };
-        let history: Vec<Vec<String>> = history
-            .into_iter()
-            .map(|diff| diff.changes.into_iter().map(|change| change.path).collect())
-            .collect();
+        let history = changed_together(history);
         let graph = index.graph();
         Ok(suggest(&Evidence {
             files: index.files.keys().map(String::as_str).collect(),

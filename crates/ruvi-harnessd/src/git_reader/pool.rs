@@ -16,7 +16,9 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use super::{BlobRead, GitReadError, GitReader, ObjectId, ObjectReader, TreeDiff, TreeListing};
+use super::{
+    BlobRead, GitReadError, GitReader, ObjectId, ObjectReader, TitledCommit, TreeDiff, TreeListing,
+};
 
 type ReaderSlot<R> = Arc<Mutex<Option<R>>>;
 
@@ -131,6 +133,10 @@ where
     ) -> Result<Vec<TreeDiff>, GitReadError> {
         self.request(|reader| reader.history_since(start, tip))
     }
+
+    fn titles(&mut self, old: ObjectId, new: ObjectId) -> Result<Vec<TitledCommit>, GitReadError> {
+        self.request(|reader| reader.titles(old, new))
+    }
 }
 
 /// Whether a [`GitReadError`] means the reader process itself failed or timed
@@ -151,7 +157,8 @@ mod tests {
 
     use super::{GitReadError, ReaderPool};
     use crate::git_reader::{
-        BlobRead, ObjectId, ObjectReader, Skipped, TreeChange, TreeDiff, TreeFile, TreeListing,
+        BlobRead, ObjectId, ObjectReader, Skipped, TitledCommit, TreeChange, TreeDiff, TreeFile,
+        TreeListing,
     };
     use crate::review::{BlobSource, build_plan};
 
@@ -250,6 +257,18 @@ mod tests {
         ) -> Result<Vec<TreeDiff>, GitReadError> {
             self.history(tip)
         }
+
+        fn titles(
+            &mut self,
+            _old: ObjectId,
+            _new: ObjectId,
+        ) -> Result<Vec<TitledCommit>, GitReadError> {
+            self.maybe_fail("log")?;
+            Ok(vec![TitledCommit {
+                title: "Add it".to_owned(),
+                paths: vec!["src/lib.rs".to_owned()],
+            }])
+        }
     }
 
     impl BlobSource for FakeReader {
@@ -327,6 +346,12 @@ mod tests {
         assert_eq!(ObjectReader::history(&mut reader, commit).unwrap().len(), 1);
         assert_eq!(
             ObjectReader::history_since(&mut reader, commit, commit)
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(
+            ObjectReader::titles(&mut reader, commit, commit)
                 .unwrap()
                 .len(),
             1
