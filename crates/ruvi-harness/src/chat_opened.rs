@@ -7,6 +7,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use ruvi_plugin_sdk::protocol::{ChatTask, ChatTaskState};
 use serde::Deserialize;
 
+use crate::team_list::Ask;
+
 /// What `<CR>` does on the line of an agent.
 const OPEN_REVIEW: &str = "open the review";
 const OPEN_CHAT: &str = "open its chat";
@@ -38,6 +40,9 @@ pub struct OpenedAgent {
     pub state: OpenedState,
     /// The files it changed that wait for the user's review.
     pub files: usize,
+    /// The calls that wait for the user's yes (decision `0118`).
+    #[serde(default)]
+    pub asks: Vec<Ask>,
 }
 
 impl OpenedAgent {
@@ -108,6 +113,31 @@ impl OpenedHere {
         let mut agents = agents.iter().flatten();
         let agent = agents.find(|agent| agent.id == id && agent.repo_root == self.root);
         agent.cloned()
+    }
+
+    /// All of them.
+    pub fn agents(&self) -> Vec<OpenedAgent> {
+        let agents = self.all.lock();
+        let here = agents.iter().flatten();
+        let here = here.filter(|agent| agent.repo_root == self.root);
+        here.cloned().collect()
+    }
+
+    /// Whether `id` waits for the user's yes.
+    pub fn is_waiting(&self, id: &str) -> bool {
+        let waiting = |agent: OpenedAgent| agent.state == OpenedState::Waiting;
+        self.find(id).is_some_and(waiting)
+    }
+
+    /// The call of `id` that waits for the user first.
+    pub fn asks_first(&self, id: &str) -> Option<Ask> {
+        self.find(id)?.asks.into_iter().next()
+    }
+
+    /// Whether `id` works now.
+    pub fn is_working(&self, id: &str) -> bool {
+        let working = |agent: OpenedAgent| agent.state == OpenedState::Working;
+        self.find(id).is_some_and(working)
     }
 
     /// Whether `id` is one of them.

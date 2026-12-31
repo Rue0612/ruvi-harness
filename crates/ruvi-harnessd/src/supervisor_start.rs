@@ -455,7 +455,7 @@ fn chat_of(info: &AgentInfo, resume: Option<&Chat>) -> Chat {
         works_for: resume.map_or_else(WorksFor::default, |chat| chat.works_for),
         plan_task: resume.and_then(|chat| chat.plan_task.clone()),
         talk: resume.map_or_else(Talk::default, |chat| chat.talk),
-        opened: resume.and_then(|chat| chat.opened),
+        opened: resume.and_then(|chat| chat.opened.clone()),
     }
 }
 

@@ -10,7 +10,7 @@ use super::{
     BACKEND_LIMIT, ConfirmContext, DIALOG_LABELS_OVERHEAD, DIALOG_MESSAGE_LIMIT, INPUT_LIMIT,
     SUMMARY_LIMIT, confirm_params, decide,
 };
-use crate::agent_activity::Activity;
+use crate::agent_activity::{Activity, AgentState};
 use crate::agents::AgentInfo;
 use crate::backend::permission::{PermissionDecision, PermissionRequest};
 use crate::peer::{AGENT_CONFIRM, PeerAsk};
@@ -218,4 +218,49 @@ fn maximum_valid_confirm_params_fits_within_dialog_message_limit() {
         formatted_chars <= DIALOG_MESSAGE_LIMIT,
         "{formatted_chars} > {DIALOG_MESSAGE_LIMIT}"
     );
+}
+
+/// Notes what the agent's activity says while a question is answered.
+struct Watching<'a> {
+    activity: &'a Activity,
+    keeps: bool,
+    seen: Vec<AgentState>,
+}
+
+impl PeerAsk for Watching<'_> {
+    fn ask(&mut self, _method: &str, _params: &Value, _timeout: Duration) -> Option<Value> {
+        self.seen.push(self.activity.doing().state);
+        Some(json!({ "allow": true }))
+    }
+
+    fn keeps(&self, _method: &str) -> bool {
+        self.keeps
+    }
+
+    fn notify(&mut self, _method: &str, _params: &Value) {}
+}
+
+/// The user's yes was there already, and the agent said that it waits for
+/// them while it used it.
+#[test]
+fn an_agent_waits_only_when_the_user_is_asked_now() {
+    let info = info();
+    for (keeps, state) in [(false, AgentState::Waiting), (true, AgentState::Working)] {
+        let activity = Activity::default();
+        let _turn = activity.turn("fix it");
+        let ctx = ConfirmContext {
+            info: &info,
+            mode: ExecutionMode::Build,
+            timeout: WAIT,
+            activity: &activity,
+        };
+        let mut peer = Watching {
+            activity: &activity,
+            keeps,
+            seen: Vec::new(),
+        };
+        let decision = decide(&ctx, Some(&mut peer), &request());
+        assert_eq!(decision, PermissionDecision::Allow);
+        assert_eq!(peer.seen, [state]);
+    }
 }

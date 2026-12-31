@@ -338,6 +338,7 @@ impl Supervisor {
             "agent/cancel" => self.handle_agent_cancel(params),
             "agent/stop" => self.handle_agent_stop(params),
             "agent/accepted" => self.handle_agent_accepted(params),
+            "agent/allow" => self.handle_agent_allow(params),
             "agent/list" => Ok(self.handle_agent_list(&params)),
             "agent/model" => self.handle_agent_model(params),
             "model/list" => Ok(self.handle_model_ask(&params)),
@@ -402,6 +403,7 @@ pub(crate) fn parse_params<T: for<'de> Deserialize<'de>>(params: Value) -> Resul
 pub(crate) fn map_quota_error(err: QuotaError) -> RpcError {
     match err {
         QuotaError::AgentsExhausted { .. }
+        | QuotaError::NoRoomForCommands { .. }
         | QuotaError::CommandsExhausted { .. }
         | QuotaError::Busy(_) => (NOT_NOW, err.to_string()),
         QuotaError::UnknownLease(_) => (INVALID_PARAMS, err.to_string()),

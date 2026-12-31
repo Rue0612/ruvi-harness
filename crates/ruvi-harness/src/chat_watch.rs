@@ -170,7 +170,7 @@ impl Chats {
 
     /// Shows what `watching` tells in the chat `input`, and then does what
     /// follows a turn. Messages wait until it is done.
-    fn follow(&self, host: &Host, input: u64, watching: Watching) {
+    pub(super) fn follow(&self, host: &Host, input: u64, watching: Watching) {
         let chats = self.lock();
         let Some(chat) = chats.get(&input) else {
             return;

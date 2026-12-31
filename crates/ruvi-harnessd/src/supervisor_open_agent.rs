@@ -183,7 +183,7 @@ impl Supervisor {
         self.project_chats
             .agents
             .add(&slot.chat, &info.repo_root, part);
-        self.save_opened(&slot.chat, Opened::default());
+        self.save_opened(&slot.chat);
         self.show_received(&slot.chat, &message.prompt, brief);
         let req = AgentPromptParams {
             repo_path: root.to_owned(),
@@ -226,8 +226,22 @@ impl Supervisor {
         }
     }
 
-    fn save_opened(&self, key: &ChatKey, opened: Opened) {
-        let saved = self.chats.change(key, |chat| chat.opened = Some(opened));
+    /// Keeps what is known of the agent for the next daemon. What it asked
+    /// may repeat the user's message, so it stays off the disk with that.
+    pub(crate) fn save_opened(&self, key: &ChatKey) {
+        let saved = self.chats.change(key, |chat| {
+            chat.opened = self.project_chats.agents.get(key).map(|opened| {
+                if self.keeps_project_chat_in_memory() {
+                    Opened {
+                        ended: opened.ended,
+                        files: opened.files,
+                        ..Opened::default()
+                    }
+                } else {
+                    opened
+                }
+            });
+        });
         if let Err(err) = saved {
             eprintln!("ruvi-harnessd: chat `{}`: {err}", key.id());
         }
@@ -252,6 +266,10 @@ impl Supervisor {
         self.change_opened(&slot.chat, |opened| {
             opened.ended = Some(ended);
             opened.files = files.unwrap_or(opened.files);
+            if ended == Ended::Stopped {
+                // It doesn't go on, so nothing it asked waits.
+                (opened.asks, opened.news) = Default::default();
+            }
         });
     }
 
@@ -264,8 +282,8 @@ impl Supervisor {
     }
 
     fn change_opened(&self, key: &ChatKey, change: impl FnOnce(&mut Opened)) {
-        if let Some(opened) = self.project_chats.agents.change(key, change) {
-            self.save_opened(key, opened);
+        if self.project_chats.agents.change(key, change).is_some() {
+            self.save_opened(key);
             self.agents.changes().tell();
         }
     }
@@ -273,9 +291,7 @@ impl Supervisor {
     /// How far the user is done with the agent's work changed. It also does
     /// when a review opens, which leaves all of its files to do.
     pub(crate) fn opened_was_reviewed(&self, root: &Path, key: &ChatKey) {
-        if let Ok(chat) = self.chats.load(key) {
-            self.project_chats.agents.learn(root, &chat);
-        }
+        self.learn_opened(root, key);
         if !self.project_chats.agents.has(key) {
             return;
         }
