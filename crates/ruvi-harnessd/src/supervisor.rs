@@ -403,6 +403,7 @@ pub(crate) fn parse_params<T: for<'de> Deserialize<'de>>(params: Value) -> Resul
 pub(crate) fn map_quota_error(err: QuotaError) -> RpcError {
     match err {
         QuotaError::AgentsExhausted { .. }
+        | QuotaError::NoRoomForCommands { .. }
         | QuotaError::CommandsExhausted { .. }
         | QuotaError::Busy(_) => (NOT_NOW, err.to_string()),
         QuotaError::UnknownLease(_) => (INVALID_PARAMS, err.to_string()),
