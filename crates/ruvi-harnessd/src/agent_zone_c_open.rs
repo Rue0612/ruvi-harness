@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use ruvi_harness_sandbox::{LongRun, PictureSpec, RunOutcome, RunStop, ZoneTool};
 
 use super::{
-    AGENT_STOPPED, COMMAND_DIR_PREFIX, CommandSetup, LeaseGuard, NOT_STARTED, ZoneCCommand,
+    AGENT_STOPPED, COMMAND_DIR_PREFIX, CommandSetup, NOT_STARTED, ZoneCCommand, lease::LeaseGuard,
 };
 use crate::worktrees::closed::delete;
 
@@ -46,7 +46,7 @@ impl ZoneCCommand {
         if self.stop.is_stopped() {
             return Err(format!("{name}{NOT_STARTED}{AGENT_STOPPED}"));
         }
-        let lease = self.lease(name)?;
+        let lease = self.place_now(setup)?;
         let tmp_dir = self
             .tmp_dir(setup)
             .map_err(|err| format!("{name}{NOT_STARTED}{err}"))?;

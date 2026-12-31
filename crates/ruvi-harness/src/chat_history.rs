@@ -262,7 +262,8 @@ pub fn start_again(target: &Target) -> Result<bool, ClientError> {
     Ok(started["remade"] == true)
 }
 
-/// A name no other tab has, for the blocks it saves.
+/// A name no other tab or test run has.
+/// A tab gives it to the blocks it saves.
 pub fn writer() -> String {
     format!("{:016x}", RandomState::new().hash_one(std::process::id()))
 }

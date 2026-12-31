@@ -24,8 +24,8 @@ fn daemon(dir: &Path, answers: Vec<(Value, Value)>) {
     let listener = DaemonSocket::bind(dir.join(DEFAULT_SOCKET_NAME)).unwrap();
     std::thread::spawn(move || {
         let mut held = Vec::new();
-        let mut iter = answers.into_iter().peekable();
-        while iter.peek().is_some() {
+        let mut iter = answers.into_iter();
+        loop {
             let mut stream = listener.accept().unwrap();
             let mut line = String::new();
             let mut reader = BufReader::new(stream.try_clone().unwrap());
@@ -35,7 +35,16 @@ fn daemon(dir: &Path, answers: Vec<(Value, Value)>) {
                 let _ = writeln!(stream, "{}", json!({ "id": request["id"], "result": null }));
                 continue;
             }
-            let (seen, answer) = iter.next().unwrap();
+            if request["method"] == "roadmap/read" {
+                let tasks = json!([{ "task": { "id": "1", "name": "Fix it" }, "status": "free" }]);
+                let answer = json!({ "id": request["id"], "result": { "tasks": tasks } });
+                let _ = writeln!(stream, "{answer}");
+                continue;
+            }
+            let Some((seen, answer)) = iter.next() else {
+                held.push(stream);
+                continue;
+            };
             assert_eq!(request["method"], "agent/list");
             assert_eq!(request["params"]["seen"], seen);
             if answer.is_null() {
@@ -50,7 +59,6 @@ fn daemon(dir: &Path, answers: Vec<(Value, Value)>) {
             }
             writeln!(stream, "{told}").unwrap();
         }
-        std::thread::park();
     });
 }
 
@@ -113,6 +121,17 @@ async fn the_map_follows_the_daemon_until_it_closes() {
         (&map["layout"], &map["mode"]),
         (&json!("around"), &json!("map"))
     );
+    let columns = map["columns"].as_array().unwrap().iter();
+    let columns: Vec<_> = columns.map(|column| &column["label"]).collect();
+    let all = ["Waits", "Can start", "Working", "Needs you", "Done"];
+    assert_eq!(columns, all, "of its board");
+    assert_eq!(
+        map["stages"],
+        json!([{ "label": "Now" }, { "label": "After" }])
+    );
+    let nodes = map["nodes"].as_array().unwrap();
+    let task = nodes.iter().find(|node| node["title"] == "Fix it").unwrap();
+    assert_eq!(task["group"], "Can start");
     let edge = &map["edges"][0];
     let (project, agent) = (&map["nodes"][0]["id"], &map["nodes"][1]["id"]);
     assert_eq!((&edge["from"], &edge["to"]), (project, agent));
@@ -121,7 +140,7 @@ async fn the_map_follows_the_daemon_until_it_closes() {
 
     let done = json!({ "result": null });
     let works = rig.take(methods::UI_FLOW_UPDATE, &done).await;
-    assert_eq!(works["nodes"][1]["card"]["status"]["text"], "working");
+    assert_eq!(works["upsertNodes"][0]["card"]["status"]["text"], "working");
     assert_eq!(works.get("active"), None, "the user's card stays selected");
 
     let action = |action: &str, flow: u64| json!({ "flow": flow, "node": agent, "action": action });
@@ -131,6 +150,10 @@ async fn the_map_follows_the_daemon_until_it_closes() {
     let asked = rig.map.action(&action(MODEL, FLOW));
     assert!(matches!(asked, Some(Chosen::Model(card)) if card.id == "c-1" && !card.in_team));
     assert_eq!(rig.map.action(&action(OPEN, 9)), None, "a review's map");
+    assert_eq!(rig.map.action(&action(IMPORT, FLOW)), Some(Chosen::Import));
+    let read = json!({ "flow": FLOW, "node": task["id"], "action": READ_TASK });
+    let text = Chosen::Read("Fix it".to_owned());
+    assert_eq!(rig.map.action(&read), Some(text));
 
     // Asking again goes to the open one.
     let again = rig.open();
@@ -149,7 +172,7 @@ async fn an_older_daemon_or_ruvi_is_named() {
     let old = json!({ "agents": [{ "id": "c-1", "repoRoot": "/p", "worktree": "/w" }] });
     let rig = Rig::new(vec![(Value::Null, old)]);
     let err = rig.open().await.unwrap().unwrap_err();
-    assert_eq!(err, (Level::Warn, OLD_DAEMON.to_owned()));
+    assert_eq!(err, (Level::Warn, source::OLD_DAEMON.to_owned()));
 
     let now = json!({ "agents": one("idle"), "seen": 1 });
     let mut rig = Rig::new(vec![(Value::Null, now)]);
@@ -322,7 +345,7 @@ async fn after_a_refused_change_the_whole_map_goes_at_once() {
     let whole = rig.take(methods::UI_FLOW_UPDATE, &done);
     let whole = tokio::time::timeout(RETRY, whole).await.expect("sent");
     let mut nodes = whole["nodes"].as_array().unwrap().iter();
-    assert!(nodes.any(|node| node["title"] == "c-1"), "{whole}");
+    assert!(nodes.any(|node| node["title"] == "Do it"), "{whole}");
 }
 
 /// The next news sends it again, though the map is still the same.
@@ -339,6 +362,8 @@ async fn a_refused_map_goes_again_with_the_next_news() {
     let opened = json!({ "result": { "flow": FLOW } });
     rig.take(methods::UI_FLOW_OPEN, &opened).await;
     opening.await.unwrap().unwrap();
+    // The change, then the whole map.
+    rig.take(methods::UI_FLOW_UPDATE, &refusal()).await;
     let refused = rig.take(methods::UI_FLOW_UPDATE, &refusal()).await;
     let done = json!({ "result": null });
     let next = rig.take(methods::UI_FLOW_UPDATE, &done);
@@ -369,4 +394,29 @@ async fn a_long_error_of_the_daemon_is_shown_cut() {
     let text = map["summary"][0]["text"].as_str().unwrap();
     assert!(text.contains("eee"), "{text}");
     assert_eq!(text.chars().count(), MAX_TEXT);
+}
+
+#[tokio::test]
+async fn an_agent_with_a_card_is_gone_to() {
+    let now = json!({ "agents": one("working"), "seen": 1 });
+    let mut rig = Rig::new(vec![(Value::Null, now), (json!(1), Value::Null)]);
+    let opening = rig.open();
+    let opened = json!({ "result": { "flow": FLOW } });
+    let map = rig.take(methods::UI_FLOW_OPEN, &opened).await;
+    opening.await.unwrap().unwrap();
+    let go = tokio::spawn({
+        let (map, host) = (rig.map.clone(), rig.host.clone());
+        async move {
+            // It rests, so it has no card, and the map stays as it is.
+            map.go_to_agent(&host, Path::new("/p"), "c-2").await;
+            map.go_to_agent(&host, Path::new("/p"), "c-1").await;
+        }
+    });
+    let done = json!({ "result": null });
+    let focus = rig.take(methods::UI_FLOW_FOCUS, &done).await;
+    assert_eq!(
+        focus,
+        json!({ "flow": FLOW, "node": map["nodes"][1]["id"] })
+    );
+    go.await.unwrap();
 }

@@ -10,7 +10,7 @@
 //! the environment. Whatever repository configuration remains runs inside
 //! Zone C, offline and confined, like a build script under `shell_cargo`.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use ruvi_harness_sandbox::{
@@ -24,6 +24,7 @@ use crate::agent_zone_c::{
     CommandConsole, CommandSetup, ConsoleRun, ShellAnswer, ZoneCCommand, answer_with, first_lines,
     string_args,
 };
+use crate::quotas::LeaseKind;
 
 /// Tool name: run one read-only `git` command.
 pub const TOOL_SHELL_GIT: &str = "shell_git";
@@ -66,6 +67,11 @@ impl ShellGit {
         }
     }
 
+    /// Where the agent works.
+    pub(crate) fn worktree(&self) -> &Path {
+        &self.worktree
+    }
+
     /// Classifies and runs `arguments` (`{ "args": [...] }`).
     ///
     /// # Errors
@@ -94,8 +100,6 @@ impl ShellGit {
             args: requested,
             cwd: &self.worktree,
             worktree: &self.worktree,
-            writable_paths: &[],
-            wants_network: false,
         };
         if !matches!(
             ConsolePolicyBroker.evaluate(&request),
@@ -147,6 +151,7 @@ impl CommandConsole for ZoneCGit {
             fixed: &[],
             env: GIT_ENV,
             timeout: DEFAULT_CONSOLE_TIMEOUT,
+            place: LeaseKind::Small,
         };
         self.zone.run(&setup, args)
     }

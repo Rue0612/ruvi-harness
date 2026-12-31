@@ -9,7 +9,8 @@ use super::*;
 use crate::agent_surgical_map::MapFiles;
 use crate::agent_test_note::tests::work;
 
-const TASK: &str = "t-1";
+pub(crate) const TASK: &str = "t-1";
+pub(crate) const CANARY: &str = "RUVI_CANARY_0123456789abcdef";
 const ABOUT: &str = "Look at src/limits.rs";
 
 /// The files of an agent.
@@ -24,6 +25,29 @@ impl MapSource for Files {
             files,
             unindexed: 0,
         })
+    }
+}
+
+/// The text of any file but one that is gone.
+#[derive(Debug)]
+struct Texts;
+
+impl TextSource for Texts {
+    fn texts(&self, paths: &[&str]) -> Vec<Result<(String, String), String>> {
+        let text = |path: &&str| match *path {
+            "gone.md" => Err("cannot read `gone.md`".to_owned()),
+            path => Ok((path.to_owned(), "text\n".to_owned())),
+        };
+        paths.iter().map(text).collect()
+    }
+}
+
+pub(crate) fn task() -> NotesTask {
+    let mut secrets = CanaryRegistry::new();
+    secrets.register_canary(CANARY);
+    NotesTask {
+        id: TASK.to_owned(),
+        secrets: Arc::new(secrets),
     }
 }
 
@@ -66,13 +90,15 @@ pub(crate) fn fixture(notes: Vec<NewNote>, files: Result<Vec<FileSymbols>, Strin
     let notes = AgentNotes::new(
         Arc::new(ProjectMemory::holding(memory)),
         Box::new(Files(files)),
+        Box::new(Texts),
+        "a-1".to_owned(),
     );
     Fixture { tmp, notes }
 }
 
 impl Fixture {
     fn before(&self, message: &str) -> String {
-        self.notes.before(Some(TASK.to_owned()), message.to_owned())
+        self.notes.before(Some(task()), message.to_owned())
     }
 
     fn search(&self, query: &str) -> String {

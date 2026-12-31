@@ -13,8 +13,7 @@
 //! ([`connection`], [`peer`]), the process and its end ([`daemon`],
 //! [`lifetime`], [`daemon_lock`], [`file_lock`]), per-agent MCP sockets ([`agent_mcp`]), and the supervisor dispatcher ([`supervisor`]), backed by
 //! [`collective`] and [`ruvi_harness_sandbox`]. Also hosts the unified agent
-//! backend layer ([`backend`]) for native ACP, `ruvi-harness-driver`, and
-//! `TaskCapsule` / `QuotaExhausted` lifecycle coordination.
+//! backend layer ([`backend`]) for native ACP and `ruvi-harness-driver`.
 
 #![cfg_attr(not(test), warn(clippy::disallowed_methods))]
 
@@ -40,9 +39,13 @@ mod agent_images;
 pub mod agent_mcp;
 pub mod agent_mcp_service;
 #[cfg(unix)]
+pub mod agent_memory_answer;
+pub mod agent_memory_kept;
+pub mod agent_memory_propose;
 pub mod agent_memory_search;
 pub mod agent_output;
 pub mod agent_output_read;
+mod agent_reason;
 pub mod agent_rules;
 pub mod agent_shell_cargo;
 pub mod agent_shell_cargo_zone;
@@ -106,6 +109,7 @@ pub mod file_lock;
 pub mod git;
 pub mod git_config;
 pub mod git_reader;
+mod git_run;
 pub mod hidden_chars;
 pub mod join;
 #[cfg(unix)]
@@ -114,6 +118,7 @@ mod kept_turn;
 mod last_agent;
 pub mod lifetime;
 pub mod limits;
+pub mod line;
 #[cfg(unix)]
 mod log;
 mod model_probe;
@@ -157,9 +162,11 @@ pub mod supervisor;
 mod supervisor_accepted;
 mod supervisor_access;
 mod supervisor_agent;
+mod supervisor_agent_prompt;
 mod supervisor_capsule;
 #[cfg(unix)]
 mod supervisor_chats;
+mod supervisor_chats_waiting;
 #[cfg(unix)]
 mod supervisor_drafts;
 #[cfg(unix)]
@@ -179,10 +186,15 @@ mod supervisor_models;
 #[cfg(unix)]
 mod supervisor_mutants;
 #[cfg(unix)]
+mod supervisor_open_agent;
+#[cfg(unix)]
+mod supervisor_opened_ask;
+#[cfg(unix)]
 mod supervisor_plan;
 #[cfg(unix)]
 mod supervisor_project_chat;
 #[cfg(unix)]
+mod supervisor_proof_runs;
 mod supervisor_proofs;
 mod supervisor_proofs_cleanup;
 #[cfg(unix)]
@@ -242,5 +254,6 @@ mod team_judge;
 mod test_agent;
 pub mod tool_plugins;
 pub mod trusted_config;
+pub mod turn_waits;
 pub mod walkthrough;
 pub mod worktrees;

@@ -54,7 +54,29 @@ async fn the_daemon_keeps_a_change_and_the_window_shows_it() {
     let opened = ruvi.take(methods::UI_OPEN, &json!({ "view": 4 })).await;
     // The notes under the rows take no cursor.
     assert_eq!(opened["selectable"], json!([0, 1, 2, 3]));
+    let keys = opened["keys"].as_array().unwrap();
+    assert!(
+        keys.iter()
+            .any(|k| k["key"] == "<CR>" && k["action"] == CHANGE),
+        "{keys:?}"
+    );
+    assert!(
+        keys.iter()
+            .any(|k| k["key"] == "<Space>" && k["action"] == CHANGE),
+        "{keys:?}"
+    );
     opens.await.unwrap();
+
+    // Reopening while already open updates the existing float in place.
+    let (reopening, host, socket2) = (
+        view.clone(),
+        ruvi.host.clone(),
+        Daemon::from(dir.path().join(DEFAULT_SOCKET_NAME)),
+    );
+    let reopens = tokio::spawn(async move { reopening.show(&host, socket2, vec![1]).await });
+    let updated = ruvi.take(methods::UI_UPDATE, &Value::Null).await;
+    assert_eq!(updated["view"], 4);
+    reopens.await.unwrap();
 
     let key = |view: u64, line: usize| json!({ "view": view, "action": CHANGE, "line": line });
     assert_eq!(view.key(&key(5, 2)), None);

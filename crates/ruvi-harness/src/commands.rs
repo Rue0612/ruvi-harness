@@ -7,8 +7,8 @@
 //! configured agent in its own worktree, inside the Zone A
 //! sandbox; `:harness prompt {id} {text}`, `:harness cancel {id}`,
 //! `:harness stop {id}` and `:harness running` drive it, `:harness chat`
-//! lists the chats, `:harness map` shows the agents, and
-//! `:harness plan` the project's plan. In plugin mode, commands
+//! lists the chats, and `:harness project` shows the project's agents, teams
+//! and plan. In plugin mode, commands
 //! forward over `daemon.sock` to [`ruvi_harnessd`]; [`run`] remains available
 //! for direct in-process callers and tests, without agents.
 
@@ -29,14 +29,14 @@ pub const COMMAND_NAME: &str = "Harness";
 pub const NEW_COMMAND_NAME: &str = "HarnessNew";
 /// The command that lists the worktrees in a window, which a key can run.
 pub const WORKTREES_COMMAND_NAME: &str = "HarnessWorktrees";
-/// The command that opens the map of agents, which a key can run.
-pub const MAP_COMMAND_NAME: &str = "HarnessMap";
+/// The command that opens the project's tab, which a key can run.
+pub const PROJECT_COMMAND_NAME: &str = "HarnessProject";
 /// The command that lists the chats, which a key can run.
 pub const CHAT_COMMAND_NAME: &str = "HarnessChat";
 /// Title prefix of the tab that `open` shows an agent's worktree in.
 const TAB_TITLE_PREFIX: &str = "Agent";
 /// The subcommands, in the order the usage message lists them.
-const SUBCOMMANDS: &str = "map, plan, teams, sign-in, new, list, open, checkpoint, remove, discard, start, prompt, chat, cancel, stop, running, usage, restart";
+const SUBCOMMANDS: &str = "project, teams, sign-in, notifications, new, list, open, checkpoint, remove, discard, start, prompt, chat, cancel, stop, running, usage, restart";
 
 /// Asks you whether an agent may run a tool: gets the daemon's
 /// `agent/confirm` params, returns `true` to allow it once (harness ADR
@@ -61,14 +61,15 @@ const CHAT_TAKES_NO_ID: &str = "chat takes no id: it lists the chats, and Enter 
 pub enum Subcommand {
     /// Open the project's chat (harness decision `0110`).
     Home,
-    /// Open the map of the running agents (harness decision `0023`).
-    Map,
-    /// Open the plan of the project (harness decision `0113`).
-    Plan,
+    /// Open the project's tab: teams, board and timeline (harness decision
+    /// `0128`).
+    Project,
     /// Open the project's teams (harness decision `0044`).
     Teams,
     /// Open the window of sign-ins, optionally on one configured agent.
     SignIn(Option<String>),
+    /// Choose what team events notify you (harness decision `0097`).
+    Notifications,
     /// Create a worktree for this agent name.
     New(String),
     /// Show every agent worktree.
@@ -110,10 +111,10 @@ impl Subcommand {
         !matches!(
             self,
             Self::Home
-                | Self::Map
-                | Self::Plan
+                | Self::Project
                 | Self::Teams
                 | Self::SignIn(_)
+                | Self::Notifications
                 | Self::Prompt(..)
                 | Self::Chat
                 | Self::Cancel(_)
@@ -169,11 +170,11 @@ pub fn parse(args: &str) -> Result<Subcommand, String> {
     // keep theirs.
     match sub.to_ascii_lowercase().as_str() {
         "" => Ok(Subcommand::Home),
-        "map" if rest.is_empty() => Ok(Subcommand::Map),
-        "plan" if rest.is_empty() => Ok(Subcommand::Plan),
+        "project" if rest.is_empty() => Ok(Subcommand::Project),
         "teams" if rest.is_empty() => Ok(Subcommand::Teams),
         "sign-in" if rest.is_empty() => Ok(Subcommand::SignIn(None)),
         "sign-in" => one("an agent name").map(|agent| Subcommand::SignIn(Some(agent))),
+        "notifications" if rest.is_empty() => Ok(Subcommand::Notifications),
         "new" => one("an agent name").map(Subcommand::New),
         "list" if rest.is_empty() => Ok(Subcommand::List),
         "open" => one("an agent id").map(Subcommand::Open),
@@ -208,24 +209,6 @@ pub fn parse(args: &str) -> Result<Subcommand, String> {
         "restart" if rest.is_empty() => Ok(Subcommand::Restart),
         _ => Err(format!("unknown subcommand `{args}` ({SUBCOMMANDS})")),
     }
-}
-
-/// One-line summary of the agent worktrees.
-fn list_text(list: &[AgentWorktree]) -> String {
-    if list.is_empty() {
-        return "no agent worktrees".to_owned();
-    }
-    let items: Vec<String> = list
-        .iter()
-        .map(|w| {
-            if w.missing {
-                format!("{} (worktree gone, branch kept)", w.id)
-            } else {
-                w.id.clone()
-            }
-        })
-        .collect();
-    items.join(", ")
 }
 
 /// Runs `sub` over `daemon.sock` against `ruvi-harnessd`, using the daemon's
@@ -341,9 +324,13 @@ fn run_via_client(
             let prompt = Prompt { id, text, context };
             prompt_outcome(id, &send_prompt(client, project_root, prompt, confirm)?)
         }
-        S::Home | S::Map | S::Plan | S::Teams | S::SignIn(_) | S::Chat | S::Restart => {
-            Outcome::warn(TABS_NEED_RUVI.to_owned())
-        }
+        S::Home
+        | S::Project
+        | S::Teams
+        | S::SignIn(_)
+        | S::Notifications
+        | S::Chat
+        | S::Restart => Outcome::warn(TABS_NEED_RUVI.to_owned()),
         S::Cancel(id) | S::Stop(id) => end(client, sub, project_root, id)?,
         S::Running => {
             let res = call("agent/list", &Value::Null)?;
@@ -415,10 +402,6 @@ fn send_prompt(
     .map_err(|err| err.to_string())
 }
 
-fn branch_stays(id: &str, branch: &str, why: &str) -> String {
-    format!("{id}: removed, but its branch `{branch}` stays: {why}")
-}
-
 /// Runs `sub` directly against the repository of `project_root`, with
 /// worktrees under `data_dir`. Blocks on git.
 #[must_use]
@@ -438,13 +421,14 @@ fn run_in(
     sub: &Subcommand,
     config: &HarnessConfig,
 ) -> Result<Outcome, WorktreeError> {
+    use Subcommand as S;
     Ok(match sub {
-        Subcommand::New(name) => {
+        S::New(name) => {
             let w = store.create(name)?;
             Outcome::info(format!("{}: new worktree on branch {}", w.id, w.branch))
         }
-        Subcommand::List => Outcome::info(list_text(&store.list()?)),
-        Subcommand::Open(id) => {
+        S::List => Outcome::info(list_text(&store.list()?)),
+        S::Open(id) => {
             let w = store.get(id)?;
             if w.missing {
                 return Err(WorktreeError::Gone(w.id));
@@ -454,7 +438,7 @@ fn run_in(
                 ..Outcome::info(format!("{}: opened in a new tab", w.id))
             }
         }
-        Subcommand::Checkpoint(id, message) => {
+        S::Checkpoint(id, message) => {
             let message = message.as_deref().unwrap_or(&config.checkpoint_message);
             match store.checkpoint(id, message, &config.identity())? {
                 Some(commit) => {
@@ -463,8 +447,8 @@ fn run_in(
                 None => Outcome::info(format!("{id}: nothing to commit")),
             }
         }
-        Subcommand::Remove(id) | Subcommand::Discard(id) => {
-            let removed = store.remove(id, matches!(sub, Subcommand::Discard(_)))?;
+        S::Remove(id) | S::Discard(id) => {
+            let removed = store.remove(id, matches!(sub, S::Discard(_)))?;
             match removed.branch_kept {
                 None => Outcome::info(format!("{id}: removed")),
                 Some(why) => {
@@ -473,27 +457,24 @@ fn run_in(
                 }
             }
         }
-        Subcommand::Home
-        | Subcommand::Plan
-        | Subcommand::Map
-        | Subcommand::Teams
-        | Subcommand::SignIn(_)
-        | Subcommand::Chat
-        | Subcommand::Restart => Outcome::warn(TABS_NEED_RUVI.to_owned()),
-        Subcommand::Start(_)
-        | Subcommand::Prompt(..)
-        | Subcommand::Cancel(_)
-        | Subcommand::Stop(_)
-        | Subcommand::Running
-        | Subcommand::Usage => Outcome::warn(AGENTS_NEED_DAEMON.to_owned()),
+        S::Home
+        | S::Project
+        | S::Teams
+        | S::SignIn(_)
+        | S::Notifications
+        | S::Chat
+        | S::Restart => Outcome::warn(TABS_NEED_RUVI.to_owned()),
+        S::Start(_) | S::Prompt(..) | S::Cancel(_) | S::Stop(_) | S::Running | S::Usage => {
+            Outcome::warn(AGENTS_NEED_DAEMON.to_owned())
+        }
     })
 }
 
-#[cfg(unix)]
 #[path = "commands_outcome.rs"]
 mod outcome;
 #[cfg(unix)]
 use outcome::prompt_outcome;
+use outcome::{branch_stays, list_text};
 
 #[cfg(test)]
 #[path = "commands_tests.rs"]

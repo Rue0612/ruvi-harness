@@ -22,7 +22,7 @@ use crate::hidden_chars::show_hidden;
 /// Most plans of one agent that wait at the same time.
 const MAX_WAITING: usize = 5;
 /// The state of a draft and of its tasks.
-const DRAFT: &str = "draft";
+pub(crate) const DRAFT: &str = "draft";
 
 /// A plan that an agent proposes.
 #[derive(Debug)]
@@ -223,16 +223,11 @@ impl Kept {
         }
     }
 
-    /// Whether `agent` has a task of a goal of the project at `root`.
-    fn has_task(&self, root: &Path, agent: &str) -> bool {
-        let mut goals = self.goals.values().filter(|goal| goal.repo_root == root);
-        goals.any(|goal| {
-            let mut tasks = goal.team.plan().tasks.iter();
-            tasks.any(|task| {
-                let work = goal.team.work(&task.id);
-                work.is_some_and(|w| w.its_agent() == Some(agent))
-            })
-        })
+    /// Whether `agent` has a task of a goal of the project at `root` that is
+    /// not over.
+    pub(super) fn has_task(&self, root: &Path, agent: &str) -> bool {
+        self.goals_of(root)
+            .any(|goal| !goal.is_over() && goal.team.has_agent(agent))
     }
 }
 

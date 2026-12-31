@@ -84,10 +84,10 @@ impl Open {
                 mask: None,
                 at: Some(at),
             }),
-            copy: None,
             cursor,
             selectable: Some(choices(&rows, |row| *row == Row::Text)),
             keys: self.keys(),
+            ..View::default()
         }
     }
 
@@ -246,6 +246,7 @@ impl AccessView {
             view: ViewId(view),
             action,
             line,
+            ..
         }) = serde_json::from_value(params.clone())
         else {
             return false;

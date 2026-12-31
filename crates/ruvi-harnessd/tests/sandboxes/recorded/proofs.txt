@@ -65,6 +65,7 @@
 --rlimit-cpu 300
 --rlimit-fsize 268435456
 --rlimit-nofile 1024
+--nice 10
 -- cargo fmt
 --all
 --check
@@ -136,6 +137,7 @@
 --rlimit-cpu 300
 --rlimit-fsize 268435456
 --rlimit-nofile 1024
+--nice 10
 -- cargo fmt
 --all
 --check
@@ -207,6 +209,7 @@
 --rlimit-cpu 300
 --rlimit-fsize 268435456
 --rlimit-nofile 1024
+--nice 10
 -- cargo clippy
 --offline
 --message-format=json
@@ -281,6 +284,7 @@
 --rlimit-cpu 300
 --rlimit-fsize 268435456
 --rlimit-nofile 1024
+--nice 10
 -- cargo clippy
 --offline
 --message-format=json
@@ -355,6 +359,7 @@
 --rlimit-cpu 300
 --rlimit-fsize 268435456
 --rlimit-nofile 1024
+--nice 10
 -- cargo test
 --offline
 --workspace
@@ -426,6 +431,7 @@
 --rlimit-cpu 300
 --rlimit-fsize 268435456
 --rlimit-nofile 1024
+--nice 10
 -- cargo test
 --offline
 --workspace

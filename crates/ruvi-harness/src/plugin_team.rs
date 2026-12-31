@@ -18,6 +18,7 @@ use serde_json::{Value, json};
 
 use super::tabs::{open_asking, open_chat};
 use super::{Plugin, Session, show};
+use crate::access_waits::InChat;
 use crate::agents_map::{AgentsMap, Wish};
 use crate::agents_map_cards::{MAX_TEXT, OPEN};
 use crate::ai_plan::{AiPlan, answer_of};
@@ -25,7 +26,7 @@ use crate::chat::{Chats, Start, Target};
 use crate::confirm::choose;
 use crate::outcome::Agent;
 use crate::plan_text::{PLANS_DIR, PlanTexts};
-use crate::team_list::{Access, OnTeam, Task, TaskState, Teams};
+use crate::team_list::{OnTeam, Task, TaskState, Teams};
 use crate::team_map_cards::{ACCEPT, DECIDE, GO_ON, PAUSE, READ, READ_ALL, RETRY, STOP};
 use crate::team_map_drafts::{ASK, EDIT, PLAN, REFUSE, START, UNDO};
 use crate::team_waits::TeamWaits;
@@ -133,15 +134,15 @@ impl Doing {
                 };
             }
             DECIDE => match task {
-                Some(task) => return self.decide(task, on_task).await,
+                Some(task) => return Box::pin(self.decide(task, on_task)).await,
                 None => return,
             },
             ACCEPT => match task {
-                Some(task) => return self.mark_done(task, on_task).await,
+                Some(task) => return Box::pin(self.mark_done(task, on_task)).await,
                 None => return,
             },
             PLAN => return self.read_plan().await,
-            START => return self.start_plan().await,
+            START => return Box::pin(self.start_plan()).await,
             REFUSE => return self.refuse_plan().await,
             EDIT => return self.edit_plan().await,
             ASK => return self.ask_for_changes(&text).await,
@@ -250,8 +251,11 @@ impl Plugin {
             }
             return;
         }
-        if let Some(access) = self.waits.find_access(&id) {
-            return self.answer_access(access, map);
+        if let Some(asks) = self.waits.find_in_chat(&id) {
+            return self.answer_in_chat(asks, map);
+        }
+        if let Some(one) = self.waits.reviews().find(&id) {
+            return self.open_review(one.id, map);
         }
         let Some(waits) = self.waits.find(&id) else {
             return self.tell_user(Level::Info, NOT_WAITING);
@@ -281,14 +285,14 @@ impl Plugin {
         }));
     }
 
-    /// Opens the chat of the agent on its request for `access`, or shows the
-    /// `map` it is on.
-    fn answer_access(&self, access: Access, map: bool) {
-        let agent = (access.repo_root, access.id);
+    /// Opens the chat of the agent on what it `asks`, or shows the `map` it
+    /// is on.
+    fn answer_in_chat(&self, asks: InChat, map: bool) {
+        let InChat { agent, about } = asks;
         if map {
             match self.waits.about(&agent) {
                 Some(about) => self.show_card(about),
-                None => self.open_map(),
+                None => self.open_project_map(),
             }
             return;
         }
@@ -304,20 +308,48 @@ impl Plugin {
         let in_chats = (self.chats.clone(), self.waits.clone());
         let host = self.host.clone();
         tokio::spawn(async move {
-            open_asking(host, in_chats, target, start, &access.request).await;
+            open_asking(host, in_chats, target, start, &about).await;
         });
     }
 
-    /// Takes a `chat/map`: shows the map, on the card of the chat's agent
-    /// when it has one.
-    pub(super) fn chat_map(&self, params: Value) {
-        let Ok(ChatMapParams { tab }) = serde_json::from_value(params) else {
+    /// Opens the chat of the agent `id`, which opens the review of its work,
+    /// or shows the `map`.
+    fn open_review(&self, id: String, map: bool) {
+        if map {
+            return self.open_project_map();
+        }
+        let Some((project_root, session)) = self.project() else {
             return;
         };
+        let target = Target {
+            id,
+            project_root,
+            socket: session.socket(),
+        };
+        let opened = open_chat(
+            self.host.clone(),
+            self.chats.clone(),
+            target,
+            self.chat_start(),
+        );
+        tokio::spawn(opened);
+    }
+
+    /// Takes a `chat/map`: shows the map, on the card of the chat's agent
+    /// when it has one, or of the agent whose line is selected.
+    pub(super) fn chat_map(&self, params: Value) {
+        let Ok(ChatMapParams { tab, block }) = serde_json::from_value(params) else {
+            return;
+        };
+        if let Some((root, id)) = block.and_then(|block| self.chats.agent_at(tab.0, block)) {
+            let root = root.canonicalize().unwrap_or(root);
+            self.show_map(|map, host| async move { map.go_to_agent(&host, &root, &id).await });
+            return;
+        }
         let agent = self.chats.in_tab(tab.0);
         match agent.and_then(|agent| self.waits.about(&agent)) {
             Some(about) => self.show_card(about),
-            None => self.open_map(),
+            None => self.open_project_map(),
         }
     }
 

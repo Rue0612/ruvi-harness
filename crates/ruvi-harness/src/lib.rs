@@ -35,6 +35,8 @@ mod chat_feed;
 mod chat_history;
 mod chat_marks;
 #[cfg(unix)]
+mod chat_opened;
+#[cfg(unix)]
 mod chat_output;
 mod chat_queue;
 #[cfg(unix)]
@@ -42,6 +44,8 @@ mod chat_showing;
 mod chat_turn;
 #[cfg(unix)]
 mod chats_view;
+#[cfg(unix)]
+mod chats_view_rows;
 pub mod commands;
 #[cfg(unix)]
 mod commands_view;
@@ -72,6 +76,12 @@ mod models_view;
 #[cfg(unix)]
 mod news;
 #[cfg(unix)]
+mod notes;
+mod notes_edit;
+mod notes_review;
+mod notes_text;
+mod notes_view;
+mod notes_view_rows;
 mod notices;
 #[cfg(unix)]
 mod notices_view;
@@ -101,19 +111,24 @@ mod review_mutants;
 mod review_proofs;
 mod review_rejoin;
 mod review_share;
+mod review_stop;
+#[cfg(unix)]
+mod review_waits;
 #[cfg(unix)]
 mod review_wire;
 mod review_words;
 #[cfg(unix)]
 mod roadmap_cards;
 #[cfg(unix)]
-mod roadmap_places;
+mod roadmap_import;
 #[cfg(unix)]
-mod roadmap_view;
+mod roadmap_places;
 #[cfg(unix)]
 mod sign_in_rows;
 #[cfg(unix)]
 mod sign_in_view;
+#[cfg(unix)]
+mod singleton_float;
 #[cfg(unix)]
 mod team_asks;
 mod team_card;
@@ -139,6 +154,14 @@ mod team_waits;
 #[cfg(all(test, unix))]
 mod test_daemon;
 mod usage;
+#[cfg(unix)]
+mod waits_cards;
+#[cfg(unix)]
+mod waits_list;
+#[cfg(unix)]
+mod waits_on_map;
+#[cfg(unix)]
+mod waits_view;
 #[cfg(unix)]
 mod worktrees_view;
 

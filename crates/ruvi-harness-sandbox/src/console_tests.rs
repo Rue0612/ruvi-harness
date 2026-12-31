@@ -1,4 +1,4 @@
-//! Tests for [`ConsolePolicyBroker`] Tier 0/1/2 rules and Plan vs. Build
+//! Tests for [`ConsolePolicyBroker`] Tier 1 rules and Plan vs. Build
 //! enforcement.
 
 use std::fs;
@@ -6,28 +6,11 @@ use std::fs;
 use super::*;
 
 #[test]
-fn broker_routes_tier0_tier1_tier2_and_blocks_plan_mutations() {
+fn broker_enforces_tier1_cargo_and_plan_mode() {
     let tmp = tempfile::tempdir().unwrap();
     let wt = tmp.path().join("wt");
     fs::create_dir_all(wt.join("sub")).unwrap();
     let broker = ConsolePolicyBroker;
-    let writable = [wt.clone()];
-
-    // Tier 0 native tool.
-    assert_eq!(
-        broker.evaluate(&ConsoleRequest {
-            mode: ExecutionMode::Plan,
-            program: "read_symbol",
-            args: &[],
-            cwd: &wt,
-            worktree: &wt,
-            writable_paths: &writable,
-            wants_network: false,
-        }),
-        ConsoleDecision::AllowNative {
-            tool: "read_symbol".into()
-        }
-    );
 
     // Tier 1 offline cargo test in Build mode -> AllowOfflineSandbox; in Plan mode -> Deny.
     let cargo_test_args = vec!["test".to_owned(), "--locked".to_owned()];
@@ -38,8 +21,6 @@ fn broker_routes_tier0_tier1_tier2_and_blocks_plan_mutations() {
             args: &cargo_test_args,
             cwd: &wt,
             worktree: &wt,
-            writable_paths: &writable,
-            wants_network: false,
         }),
         ConsoleDecision::AllowOfflineSandbox { .. }
     ));
@@ -50,58 +31,82 @@ fn broker_routes_tier0_tier1_tier2_and_blocks_plan_mutations() {
             args: &cargo_test_args,
             cwd: &wt,
             worktree: &wt,
-            writable_paths: &writable,
-            wants_network: false,
         }),
         ConsoleDecision::Deny(_)
     ));
 
-    // Read-only `cargo fmt --check` is permitted even in Plan mode.
-    let fmt_check = vec!["fmt".to_owned(), "--check".to_owned()];
-    assert!(matches!(
-        broker.evaluate(&ConsoleRequest {
-            mode: ExecutionMode::Plan,
-            program: "cargo",
-            args: &fmt_check,
-            cwd: &wt,
-            worktree: &wt,
-            writable_paths: &writable,
-            wants_network: false,
-        }),
-        ConsoleDecision::AllowOfflineSandbox { .. }
-    ));
+    // Read-only `cargo fmt --check` and `cargo metadata` are permitted even in Plan mode.
+    for args in [
+        vec!["fmt".to_owned(), "--check".to_owned()],
+        vec!["metadata".to_owned()],
+    ] {
+        assert!(matches!(
+            broker.evaluate(&ConsoleRequest {
+                mode: ExecutionMode::Plan,
+                program: "cargo",
+                args: &args,
+                cwd: &wt,
+                worktree: &wt,
+            }),
+            ConsoleDecision::AllowOfflineSandbox { .. }
+        ));
+    }
 
-    // Opaque shell `sh -c ...` ALWAYS escalates to Tier 2.
-    let sh_args = vec!["-c".to_owned(), "cargo test".to_owned()];
-    let esc = broker.evaluate(&ConsoleRequest {
-        mode: ExecutionMode::Build,
-        program: "sh",
-        args: &sh_args,
-        cwd: &wt,
-        worktree: &wt,
-        writable_paths: &writable,
-        wants_network: false,
-    });
-    assert!(matches!(
-        esc,
-        ConsoleDecision::Escalate(EscalationRequest { ref argv, network: false, .. })
-            if argv == &["sh", "-c", "cargo test"]
-    ));
+    // Disallowed cargo subcommands, bare invocations, leading flags, and unsafe options -> Deny.
+    for args in [
+        vec![],
+        vec!["fetch".to_owned()],
+        vec!["+nightly".to_owned(), "check".to_owned()],
+        vec!["--version".to_owned()],
+        vec![
+            "check".to_owned(),
+            "--config".to_owned(),
+            "build.rustc-wrapper=\"sh\"".to_owned(),
+        ],
+        vec!["check".to_owned(), "-Zunstable-options".to_owned()],
+    ] {
+        assert!(
+            matches!(
+                broker.evaluate(&ConsoleRequest {
+                    mode: ExecutionMode::Build,
+                    program: "cargo",
+                    args: &args,
+                    cwd: &wt,
+                    worktree: &wt,
+                }),
+                ConsoleDecision::Deny(_)
+            ),
+            "expected Deny for cargo {args:?}"
+        );
+    }
 
-    // Network command `cargo fetch` escalates to Tier 2.
-    let fetch_args = vec!["fetch".to_owned()];
-    assert!(matches!(
-        broker.evaluate(&ConsoleRequest {
-            mode: ExecutionMode::Build,
-            program: "cargo",
-            args: &fetch_args,
-            cwd: &wt,
-            worktree: &wt,
-            writable_paths: &writable,
-            wants_network: true,
-        }),
-        ConsoleDecision::Escalate(EscalationRequest { network: true, .. })
-    ));
+    // Non-allowlisted and path-qualified programs are always denied.
+    for program in [
+        "sh",
+        "rg",
+        "fd",
+        "rustfmt",
+        "pytest",
+        "read_symbol",
+        "/usr/bin/cargo",
+        "/usr/bin/git",
+        "./cargo",
+        "../cargo",
+    ] {
+        assert!(
+            matches!(
+                broker.evaluate(&ConsoleRequest {
+                    mode: ExecutionMode::Build,
+                    program,
+                    args: &["status".to_owned()],
+                    cwd: &wt,
+                    worktree: &wt,
+                }),
+                ConsoleDecision::Deny(_)
+            ),
+            "expected Deny for program `{program}`"
+        );
+    }
 }
 
 #[test]
@@ -112,7 +117,6 @@ fn broker_blocks_smuggling_and_path_escapes() {
     fs::create_dir_all(&wt).unwrap();
     fs::create_dir_all(&outside).unwrap();
     let broker = ConsolePolicyBroker;
-    let writable = [wt.clone()];
 
     // cwd outside worktree -> Deny.
     assert!(matches!(
@@ -122,8 +126,6 @@ fn broker_blocks_smuggling_and_path_escapes() {
             args: &["check".into()],
             cwd: &outside,
             worktree: &wt,
-            writable_paths: &writable,
-            wants_network: false,
         }),
         ConsoleDecision::Deny(_)
     ));
@@ -141,65 +143,61 @@ fn broker_blocks_smuggling_and_path_escapes() {
             args: &bad_manifest,
             cwd: &wt,
             worktree: &wt,
-            writable_paths: &writable,
-            wants_network: false,
         }),
         ConsoleDecision::Deny(_)
     ));
 
-    // `git -c core.fsmonitor=evil status` cannot sneak into Tier 1.
-    let git_smuggle = vec![
-        "-c".to_owned(),
-        "core.fsmonitor=evil".to_owned(),
-        "status".to_owned(),
-    ];
+    // Null bytes in program or args -> Deny.
+    assert!(matches!(
+        broker.evaluate(&ConsoleRequest {
+            mode: ExecutionMode::Build,
+            program: "cargo\0",
+            args: &["check".into()],
+            cwd: &wt,
+            worktree: &wt,
+        }),
+        ConsoleDecision::Deny(_)
+    ));
     assert!(matches!(
         broker.evaluate(&ConsoleRequest {
             mode: ExecutionMode::Build,
             program: "git",
-            args: &git_smuggle,
+            args: &["status\0".into()],
             cwd: &wt,
             worktree: &wt,
-            writable_paths: &writable,
-            wants_network: false,
         }),
-        ConsoleDecision::Escalate(_)
+        ConsoleDecision::Deny(_)
     ));
 
-    // `rg --hostname-bin` runs a program of the agent's choice.
-    let rg_hostname = vec!["--hostname-bin=./tool".to_owned(), "x".to_owned()];
-    assert!(matches!(
-        broker.evaluate(&ConsoleRequest {
-            mode: ExecutionMode::Plan,
-            program: "rg",
-            args: &rg_hostname,
-            cwd: &wt,
-            worktree: &wt,
-            writable_paths: &writable,
-            wants_network: false,
-        }),
-        ConsoleDecision::Escalate(_)
-    ));
-
-    // `fd -x sh` cannot bypass Tier 2 through search tools.
-    let fd_exec = vec![".".to_owned(), "-x".to_owned(), "sh".to_owned()];
-    assert!(matches!(
-        broker.evaluate(&ConsoleRequest {
-            mode: ExecutionMode::Plan,
-            program: "fd",
-            args: &fd_exec,
-            cwd: &wt,
-            worktree: &wt,
-            writable_paths: &writable,
-            wants_network: false,
-        }),
-        ConsoleDecision::Escalate(_)
-    ));
+    // `git -c core.fsmonitor=evil status` and forbidden git flags -> Deny.
+    for git_args in [
+        vec![],
+        vec![
+            "-c".to_owned(),
+            "core.fsmonitor=evil".to_owned(),
+            "status".to_owned(),
+        ],
+        vec!["diff".to_owned(), "--ext-diff".to_owned()],
+    ] {
+        assert!(
+            matches!(
+                broker.evaluate(&ConsoleRequest {
+                    mode: ExecutionMode::Build,
+                    program: "git",
+                    args: &git_args,
+                    cwd: &wt,
+                    worktree: &wt,
+                }),
+                ConsoleDecision::Deny(_)
+            ),
+            "expected Deny for git {git_args:?}"
+        );
+    }
 }
 
 /// The broker's read-only git list is the command shim's allow-list, so every
 /// subcommand the shim offers (`ls-files` and `blame` included) runs offline
-/// in Plan mode, and a mutating one still escalates.
+/// in Plan mode, and a mutating one is denied.
 #[test]
 fn broker_allows_every_git_subcommand_the_shim_offers() {
     let tmp = tempfile::tempdir().unwrap();
@@ -211,8 +209,6 @@ fn broker_allows_every_git_subcommand_the_shim_offers() {
             args: &[subcommand.to_owned()],
             cwd: wt,
             worktree: wt,
-            writable_paths: &[],
-            wants_network: false,
         })
     };
     for subcommand in crate::git_shim::GIT_SHIM_ALLOWED_SUBCOMMANDS {
@@ -224,5 +220,5 @@ fn broker_allows_every_git_subcommand_the_shim_offers() {
             "{subcommand}"
         );
     }
-    assert!(matches!(evaluate("commit"), ConsoleDecision::Escalate(_)));
+    assert!(matches!(evaluate("commit"), ConsoleDecision::Deny(_)));
 }

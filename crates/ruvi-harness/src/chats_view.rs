@@ -2,6 +2,7 @@
 //! `0024`): `<CR>` goes on with one, and a key deletes one after confirmation.
 
 use crate::daemon::Daemon;
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -12,15 +13,16 @@ use ruvi_harnessd::client::ClientError;
 
 use crate::daemon::DaemonClient;
 use ruvi_plugin_sdk::protocol::{
-    ConfirmChoice, ConfirmKind, Level, Span, Style, UiConfirmParams, UiConfirmResult, UiKeyParams,
-    UiOpenResult, UiResizedParams, UiUpdateParams, View, ViewId, ViewKind, ViewRef, methods,
+    ConfirmChoice, ConfirmKind, Level, UiConfirmParams, UiConfirmResult, UiKeyParams,
+    UiResizedParams, UiUpdateParams, View, ViewId, ViewKind, ViewRef, methods,
 };
-use serde::Deserialize;
+use serde::Deserialize as _;
 use serde_json::{Value, json};
 
-use crate::chat_output::clean;
-use crate::fit;
-use crate::mode::{span, view_key};
+use crate::chats_view_rows::{Saved, display_title, lines};
+use crate::mode::view_key;
+use crate::review_waits::ReviewWaits;
+use crate::singleton_float::{self, FloatState};
 use ruvi_plugin_sdk::tokio::host::Host;
 
 /// What the window sends for the key that opens a chat.
@@ -40,33 +42,15 @@ const DIALOG_TITLE_LIMIT: usize = 80;
 /// Size of the window, in percent of the screen.
 const WIDTH: u8 = 70;
 const HEIGHT: u8 = 50;
-/// Columns between the parts of a line.
-const GAP: usize = 2;
-/// A title is never cut to less.
-const LEAST_TITLE_COLUMNS: usize = 12;
 /// Told when there is nothing to list.
 const NONE: &str = "no saved chats";
-/// In the place of the first message while there is none.
-const NO_MESSAGE: &str = "no message yet";
-/// In the place of the age of a chat whose agent runs.
-const RUNNING: &str = "running";
 /// Permanent deletion warning for an idle saved chat.
 const IDLE_DELETE_WARNING: &str = "This permanently deletes the chat history and agent memory.";
 /// Permanent deletion warning for a running saved chat.
 const RUNNING_DELETE_WARNING: &str = "This agent is currently running. Stopping it ends its session and permanently deletes the chat history and agent memory.";
 
-/// One saved chat, as `chat/list` has it.
-#[derive(Clone, Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Saved {
-    id: String,
-    title: Option<String>,
-    last_used: u64,
-    running: bool,
-}
-
 /// Whose chats a window lists.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct Source {
     /// The project.
     pub root: PathBuf,
@@ -74,6 +58,10 @@ pub struct Source {
     pub socket: Daemon,
     /// The key that deletes a chat.
     pub delete_key: String,
+    /// The chats with work that waits for a review.
+    pub to_review: HashSet<String>,
+    /// Hears which chats are gone.
+    pub reviews: ReviewWaits,
 }
 
 /// The open window.
@@ -86,6 +74,24 @@ struct Open {
     chats: Vec<Saved>,
     /// A confirmation dialog or delete request is in flight.
     busy: bool,
+}
+
+impl FloatState for Open {
+    fn view_id(&self) -> ViewId {
+        self.view
+    }
+    fn set_view_id(&mut self, id: ViewId) {
+        self.view = id;
+    }
+    fn cols(&self) -> Option<u16> {
+        self.cols
+    }
+    fn set_cols(&mut self, cols: Option<u16>) {
+        self.cols = cols;
+    }
+    fn render(&mut self) -> View {
+        list(&self.chats, &self.source, self.cols)
+    }
 }
 
 /// Resets `Open.busy` when a delete confirmation or request finishes.
@@ -121,53 +127,6 @@ pub(crate) fn age(used: u64, now: u64) -> String {
     }
 }
 
-/// Single-line sanitized title, or [`NO_MESSAGE`] when there is none.
-fn display_title(title: Option<&str>) -> String {
-    match title {
-        Some(title) => clean(title).replace('\n', " "),
-        None => NO_MESSAGE.to_owned(),
-    }
-}
-
-/// One line for each chat: its agent, when it was used, and its first
-/// message, cut to the `cols` columns of the window when Ruvi says them.
-fn lines(chats: &[Saved], now: u64, cols: Option<u16>) -> Vec<Vec<Span>> {
-    let when = |chat: &Saved| {
-        if chat.running {
-            RUNNING.to_owned()
-        } else {
-            age(chat.last_used, now)
-        }
-    };
-    let widest = |of: &dyn Fn(&Saved) -> usize| chats.iter().map(of).max().unwrap_or(0) + GAP;
-    let ids = widest(&|chat| fit::width(&chat.id));
-    let whens = widest(&|chat| fit::width(&when(chat)));
-    let room = cols.map_or(usize::MAX, |cols| {
-        let room = usize::from(cols).saturating_sub(ids + whens);
-        room.max(LEAST_TITLE_COLUMNS)
-    });
-    let line = |chat: &Saved| {
-        let style = if chat.running {
-            Style::Info
-        } else {
-            Style::Muted
-        };
-        vec![
-            span(fit::pad(&chat.id, ids), Style::Normal),
-            span(fit::pad(&when(chat), whens), style),
-            span(
-                fit::cut_end(&display_title(chat.title.as_deref()), room),
-                if chat.title.is_some() {
-                    Style::Normal
-                } else {
-                    Style::Muted
-                },
-            ),
-        ]
-    };
-    chats.iter().map(line).collect()
-}
-
 /// Seconds since 1970.
 pub(crate) fn now() -> u64 {
     let since = SystemTime::now().duration_since(UNIX_EPOCH);
@@ -181,15 +140,12 @@ fn list(chats: &[Saved], source: &Source, cols: Option<u16>) -> View {
         width: Some(WIDTH),
         height: Some(HEIGHT),
         list: true,
-        cursor: None,
-        selectable: None,
-        field: None,
-        copy: None,
-        lines: lines(chats, now(), cols),
+        lines: lines(chats, &source.to_review, now(), cols),
         keys: vec![
             view_key(OPEN_KEY, OPEN, "continue"),
             view_key(&source.delete_key, DELETE, "delete"),
         ],
+        ..View::default()
     }
 }
 
@@ -251,6 +207,7 @@ fn delete_dialog(chat: &Saved, running: bool) -> (UiConfirmParams, &'static str)
 fn format_client_error(err: &ClientError) -> String {
     match err {
         ClientError::NotRunning(_) => "the harness's service is not running".to_owned(),
+        ClientError::Stopped => "the harness's service stopped before it answered".to_owned(),
         ClientError::DaemonError { message, .. } => message.clone(),
         ClientError::MalformedResponse | ClientError::Io(_) | ClientError::Json(_) => {
             "could not communicate with the harness's service".to_owned()
@@ -322,24 +279,15 @@ impl ChatsView {
             Ok(chats) => chats,
             Err(problem) => return tell(host, Level::Warn, problem).await,
         };
-        let shown = list(&chats, &source, None);
-        match host
-            .request::<_, UiOpenResult>(methods::UI_OPEN, &shown)
-            .await
-        {
-            Ok(UiOpenResult { view, cols, .. }) => {
-                *self.lock() = Some(Open {
-                    view,
-                    cols: None,
-                    source,
-                    chats,
-                    busy: false,
-                });
-                if let Some(cols) = cols {
-                    self.lay_out(host, view, cols);
-                }
-            }
-            Err(err) => tell(host, Level::Error, err.message).await,
+        let open = Open {
+            view: ViewId(0),
+            cols: None,
+            source,
+            chats,
+            busy: false,
+        };
+        if let Some((view, cols)) = singleton_float::show(&self.open, host, open).await {
+            self.lay_out(host, view, cols);
         }
     }
 
@@ -359,9 +307,13 @@ impl ChatsView {
                 return;
             };
             let now = now();
-            let before = lines(&shown.chats, now, shown.cols);
+            let rows = |shown: &Open| {
+                let to_review = &shown.source.to_review;
+                lines(&shown.chats, to_review, now, shown.cols)
+            };
+            let before = rows(shown);
             shown.cols = Some(cols);
-            if lines(&shown.chats, now, shown.cols) == before {
+            if rows(shown) == before {
                 return;
             }
             list(&shown.chats, &shown.source, shown.cols)
@@ -375,7 +327,9 @@ impl ChatsView {
     /// Takes a `ui/key`: prompts to delete the chat, or closes the window and
     /// returns the chat to go on with.
     pub fn key(&self, host: &Host, params: &Value) -> Option<String> {
-        let UiKeyParams { view, action, line } = serde_json::from_value(params.clone()).ok()?;
+        let UiKeyParams {
+            view, action, line, ..
+        } = serde_json::from_value(params.clone()).ok()?;
         let mut open = self.lock();
         let shown = open.as_mut().filter(|o| o.view == view && !o.busy)?;
         let chat = shown.chats.get(line?)?.clone();
@@ -420,6 +374,9 @@ impl ChatsView {
                 return;
             }
             deleted = delete(source, &chat.id, true).await;
+        }
+        if deleted.is_ok() {
+            source.reviews.deleted(&chat.id);
         }
         self.refresh_after_delete(host, view, source, &chat.id, deleted)
             .await;

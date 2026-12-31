@@ -3,7 +3,7 @@
 
 [plugin]
 name        = "ruvi-harness"
-version     = "0.2.0"
+version     = "0.3.0"
 protocol    = 1
 description = "Zero-trust AI coding harness for Ruvi: isolated worktrees, supervisor daemon, and bio-temporal collective memory"
 
@@ -48,10 +48,10 @@ config = ["agents", "tools"] # needs Ruvi 0.4.0 or newer: update Ruvi first
 
 [activation]
 commands = [{ name = "Harness", desc = "Go to the project's chat, and manage coding agents", complete = true, args = [
-  { name = "map", desc = "Map of the running agents in every open project" },
-  { name = "plan", desc = "The project's plan: a map of its tasks, and a board" },
+  { name = "project", desc = "The project: its teams and agents, a board and a timeline of its tasks" },
   { name = "teams", desc = "Name, join, split and confirm the project's teams" },
   { name = "sign-in", desc = "Show and manage agent sign-ins" },
+  { name = "notifications", desc = "Choose what team events notify you" },
   { name = "new", desc = "Create a worktree and branch for an agent name" },
   { name = "list", desc = "Show the agent worktrees" },
   { name = "open", desc = "Open an agent's worktree in a tab" },
@@ -68,11 +68,11 @@ commands = [{ name = "Harness", desc = "Go to the project's chat, and manage cod
   { name = "restart", desc = "Restart the harness now, stopping what agents do" },
 ] },
 { name = "HarnessNew", desc = "Start a separate agent, in a chat of its own" },
-{ name = "HarnessMap", desc = "Map of the running agents in every open project" },
+{ name = "HarnessProject", desc = "The project: its teams and agents, a board and a timeline of its tasks" },
 { name = "HarnessWorktrees", desc = "List the agent worktrees and open one" },
 { name = "HarnessChat", desc = "List the chats and go on with one" }]
 keys = [{ mode = "n", lhs = "<leader>hn", command = "HarnessNew", desc = "[H]arness [N]ew agent" },
-        { mode = "n", lhs = "<leader>hm", command = "HarnessMap", desc = "[H]arness [M]ap" },
+        { mode = "n", lhs = "<leader>hm", command = "HarnessProject", desc = "[H]arness [M]ap" },
         { mode = "n", lhs = "<leader>hw", command = "HarnessWorktrees", desc = "[H]arness [W]orktrees" },
         { mode = "n", lhs = "<leader>hc", command = "HarnessChat", desc = "[H]arness [C]hats" }]
 # Starts after Ruvi's first screen, so what the teams wait for is in the pending

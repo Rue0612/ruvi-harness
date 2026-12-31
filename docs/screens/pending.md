@@ -6,7 +6,7 @@ Pictures: Ruvi at `1175f11`, default theme, 100×28 cells, with a scripted test 
 
 ## What it is for
 
-To get to what needs you without looking through tabs: permissions, questions, open reviews, reject reasons not sent and failed turns. It opens with `p` in a chat or in the start screen's menu, `<leader>hp` anywhere, or a click on `N pending`.
+To get to what needs you without looking through tabs: permissions, questions, open reviews, work to review from before Ruvi closed ([0125](../decisions/0125-reviews-wait-after-ruvi-closes.md)), reject reasons not sent and failed turns. It opens with `p` in a chat or in the start screen's menu, `<leader>hp` anywhere, or a click on `N pending`.
 
 ## States
 
@@ -15,6 +15,10 @@ To get to what needs you without looking through tabs: permissions, questions, o
 Each line has the kind, what is asked and where it is. Writing filters it.
 
 ![The pending list with a permission](https://raw.githubusercontent.com/Rue0612/ruvi-media/8980a0f755eff6431bed7e95a4a989840bc80f34/ruvi-harness/screens-other-2/pending.png)
+
+Right after Ruvi opens, it has the work that you have not reviewed. This picture is of Ruvi at `069273d`.
+
+![Two reviews from before Ruvi closed](https://raw.githubusercontent.com/Rue0612/ruvi-media/90751af3af65b4a1f368b2cbfe7ef492a10b5c67/ruvi-harness/reviews-wait/pending-list.png)
 
 ## Actions
 

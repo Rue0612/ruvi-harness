@@ -3,6 +3,7 @@
 
 use std::collections::BTreeSet;
 
+use super::decision::{MAX_NUMBER_DIGITS, is_number};
 use super::{Roadmap, Task};
 
 /// Most tasks of a roadmap.
@@ -44,6 +45,9 @@ pub enum Problem {
     /// Two tasks for one of another service.
     #[error("task {0} has the same source as another")]
     SameSource(usize),
+    /// Not the number of a decision.
+    #[error("the adr of task {0} must be a number of 1 to {MAX_NUMBER_DIGITS} digits, like `0107`")]
+    Adr(usize),
     /// A task needs one that is not there.
     #[error("task {task} needs `{need}`, which is not in the plan")]
     Unknown {
@@ -75,6 +79,9 @@ impl Roadmap {
             }
             if at.source.as_ref().is_some_and(|new| !sources.insert(new)) {
                 problems.push(Problem::SameSource(task));
+            }
+            if at.adr.as_deref().is_some_and(|adr| !is_number(adr)) {
+                problems.push(Problem::Adr(task));
             }
             if at.needs.len() > MAX_NEEDS {
                 problems.push(Problem::TooManyNeeds(task));
@@ -123,6 +130,7 @@ fn wrong_texts(task: usize, at: &Task) -> impl Iterator<Item = Problem> {
         ("name", Some(&at.name), MAX_TEXT_CHARS),
         ("stage", at.stage.as_ref(), MAX_TEXT_CHARS),
         ("owner", at.owner.as_ref(), MAX_TEXT_CHARS),
+        ("team", at.team.as_ref(), MAX_ID_CHARS),
         ("service", source.map(|from| &from.service), MAX_ID_CHARS),
         ("source's id", source.map(|from| &from.id), MAX_ID_CHARS),
     ];

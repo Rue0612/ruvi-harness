@@ -9,10 +9,10 @@ members = [
 ]
 
 [workspace.package]
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
-rust-version = "1.89"
+rust-version = "1.90"
 repository = "https://github.com/Rue0612/ruvi-harness"
 
 [workspace.lints.rust]
@@ -35,11 +35,11 @@ allow_attributes = "warn"
 allow_attributes_without_reason = "warn"
 
 [workspace.dependencies]
-collective = { version = "0.2.0", path = "crates/collective" }
-ruvi-harness-sandbox = { version = "0.2.0", path = "crates/ruvi-harness-sandbox" }
-ruvi-harnessd = { version = "0.2.0", path = "crates/ruvi-harnessd" }
+collective = { version = "0.3.0", path = "crates/collective" }
+ruvi-harness-sandbox = { version = "0.3.0", path = "crates/ruvi-harness-sandbox" }
+ruvi-harnessd = { version = "0.3.0", path = "crates/ruvi-harnessd" }
 # Pinned to a commit on Ruvi's main, so it only moves when this line changes.
-ruvi-plugin-sdk = { version = "0.4.0", git = "https://github.com/Rue0612/ruvi", rev = "cf2895122d7b59363f00e204527cce855993be4a", features = ["tokio", "services"] }
+ruvi-plugin-sdk = { version = "0.5.0", git = "https://github.com/Rue0612/ruvi", rev = "d3a918078d048dc8710b62e94583a889a08cfed5", features = ["tokio", "services"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 # Counts the columns of text as Ruvi does, to fit its windows (decision 0092).

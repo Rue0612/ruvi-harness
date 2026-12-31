@@ -21,6 +21,7 @@ use super::{
     AgentWorktree, BRANCH_PREFIX, DOT_GIT, GIT_WORKTREES_DIR, GITDIR_FILE, WorktreeError,
     WorktreeStore, leftovers,
 };
+use crate::git::GitError;
 
 /// Read while a worktree is made, written to remove one or its record.
 static RECORDS: RwLock<()> = RwLock::new(());
@@ -166,7 +167,7 @@ impl WorktreeStore {
             Checkout::NewBranch(branch, start) => {
                 let commit = format!("{start}^{{commit}}");
                 let args = ["rev-parse", "--verify", "--end-of-options", &commit];
-                let was_there = self.has_branch(branch);
+                let was_there = self.has_branch(branch)?;
                 let start = self.repo().run(&args)?;
                 if let Some(id) = branch.strip_prefix(BRANCH_PREFIX).filter(|_| !was_there) {
                     self.copy_start(id, &start)?;
@@ -188,10 +189,13 @@ impl WorktreeStore {
         made
     }
 
-    fn has_branch(&self, branch: &str) -> bool {
+    pub(super) fn has_branch(&self, branch: &str) -> Result<bool, GitError> {
         let full = format!("refs/heads/{branch}");
         let args = ["show-ref", "--verify", "--quiet", &full];
-        self.repo().run(&args).is_ok()
+        match self.repo().run(&args) {
+            Err(err) if err.is_late() => Err(err),
+            found => Ok(found.is_ok()),
+        }
     }
 
     fn make(

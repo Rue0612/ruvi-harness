@@ -163,10 +163,9 @@ impl Open {
                 mask: None,
                 at: Some(at),
             }),
-            cursor: None,
-            copy: None,
             selectable: Some(choices(&rows, |row| *row == Row::Text)),
             keys,
+            ..View::default()
         }
     }
 
@@ -274,6 +273,7 @@ impl CommandsView {
             view: ViewId(view),
             action,
             line,
+            ..
         }) = serde_json::from_value(params.clone())
         else {
             return false;

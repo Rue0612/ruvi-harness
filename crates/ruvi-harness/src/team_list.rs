@@ -123,6 +123,9 @@ pub struct Goal {
     pub max_tokens: Option<u64>,
     #[serde(default)]
     pub areas: Vec<InArea>,
+    /// The id of the task of the project's plan that it does.
+    #[serde(default)]
+    pub plan_task: Option<String>,
     /// Its number on the project's map, when that shows it.
     #[serde(default)]
     pub place: Option<u32>,
@@ -221,7 +224,7 @@ pub struct Task {
 }
 
 /// A call that an agent makes only with the user's yes.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 pub struct Ask {
     pub tool: String,
     #[serde(default)]
@@ -229,6 +232,10 @@ pub struct Ask {
     /// All that the call has.
     #[serde(default)]
     pub input: String,
+    /// What the agent wrote right before it (decision `0131`). Empty when it
+    /// wrote nothing. It is only the agent's word.
+    #[serde(default)]
+    pub reason: String,
     /// The user's answer names it.
     #[serde(default)]
     pub hash: String,
@@ -290,12 +297,6 @@ impl Task {
 }
 
 impl Teams {
-    /// What `agent` asked access for.
-    pub fn access_of(&self, (root, id): &Agent) -> impl Iterator<Item = &Access> {
-        let its = move |access: &&Access| access.repo_root == *root && access.id == *id;
-        self.access.iter().filter(its)
-    }
-
     /// The task that `agent` has, or gave up on.
     pub fn task_of(&self, (root, id): &Agent) -> Option<(&Goal, &Task)> {
         let has = |task: &&Task| {

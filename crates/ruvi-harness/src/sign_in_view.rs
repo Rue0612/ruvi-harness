@@ -76,9 +76,8 @@ impl Open {
             list: true,
             cursor: selectable.first().copied(),
             selectable: Some(selectable),
-            field: None,
-            copy: None,
             keys,
+            ..View::default()
         }
     }
 }
@@ -273,6 +272,7 @@ impl SignInView {
             view: ViewId(view),
             action,
             line,
+            ..
         } = serde_json::from_value(params.clone()).ok()?;
         let open = self.lock();
         let open = open.as_ref().filter(|o| o.view == view)?;

@@ -45,6 +45,7 @@ fn fixture(stdout: &str) -> Fixture {
             stdout: stdout.to_owned(),
             stderr: String::new(),
             timed_out: false,
+            ..ConsoleRun::default()
         },
     };
     let tool = ShellGit::new(

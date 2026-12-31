@@ -38,15 +38,10 @@ impl Supervisor {
     pub(crate) fn test_goal_together(&self, goal: &str) {
         let known = self.goals.look(goal, |goal| {
             let shares = !goal.team.plan().contracts.is_empty();
-            shares.then(|| {
-                (
-                    goal.repo_root.clone(),
-                    goal.team.plan().clone(),
-                    goal.tests(),
-                )
-            })
+            let ids = goal.team.plan().tasks.iter().map(|task| task.id.clone());
+            shares.then(|| (goal.repo_root.clone(), ids.collect(), goal.tests()))
         });
-        let Some((root, plan, stop)) = known.flatten() else {
+        let Some((root, tasks, stop)) = known.flatten() else {
             return;
         };
         let (supervisor, goal) = (self.clone(), goal.to_owned());
@@ -54,13 +49,15 @@ impl Supervisor {
             let tests = GoalTests {
                 dir: supervisor.goal_tests_dir(&root, &goal),
                 root,
-                plan,
+                tasks,
                 stop,
             };
             loop {
                 let seen = supervisor.agents.changes().count();
                 let next = supervisor.goals.look(&goal, |goal| {
-                    (!goal.is_over()).then(|| goal.team.to_test_together())
+                    // The user may change a stuck task, and agents a contract.
+                    let with_plan = |test| (test, goal.team.plan().clone());
+                    (!goal.is_over()).then(|| goal.team.to_test_together().map(with_plan))
                 });
                 match next.flatten() {
                     Some(together) => {
@@ -68,8 +65,8 @@ impl Supervisor {
                         // the daemon a while longer.
                         let runs = together
                             .and_then(|test| Some((test, supervisor.life.enter(Kind::Turn)?)));
-                        if let Some((together, _busy)) = runs {
-                            supervisor.test_and_tell(&goal, &tests, &together);
+                        if let Some(((together, plan), _busy)) = runs {
+                            supervisor.test_and_tell(&goal, &tests, &plan, &together);
                         } else {
                             supervisor.agents.changes().wait(seen, LONGEST_WAIT);
                         }
@@ -88,8 +85,8 @@ impl Supervisor {
         data.join(TESTS_DIR).join(project_key(root)).join(goal)
     }
 
-    fn test_and_tell(&self, goal: &str, tests: &GoalTests, together: &Together) {
-        let failure = self.test_together(tests, together);
+    fn test_and_tell(&self, goal: &str, tests: &GoalTests, plan: &Plan, together: &Together) {
+        let failure = self.test_together(tests, plan, together);
         self.goals.change(goal, |goal| match failure {
             // It ended because the goal did.
             _ if goal.is_over() => {}
@@ -106,15 +103,16 @@ impl Supervisor {
     fn test_together(
         &self,
         tests: &GoalTests,
+        plan: &Plan,
         together: &Together,
     ) -> Result<Option<Failure>, String> {
-        let task = tests.plan.task(&together.task).ok_or("no such task")?;
+        let task = plan.task(&together.task).ok_or("no such task")?;
         let store = open(self, &tests.root)?;
         let started = together.works.last().ok_or("no work to test")?;
         let mut reader = self.object_reader(&store).map_err(|(_, err)| err)?;
         let listing = files_of(&mut reader, &started.head)?;
         let known = || {
-            let planned = tests.plan.tasks.iter().flat_map(planned_paths);
+            let planned = plan.tasks.iter().flat_map(planned_paths);
             planned.chain(listing.files.iter().map(|file| file.path.as_str()))
         };
         let dir = tests.dir.join(&task.id);
@@ -158,7 +156,7 @@ impl Supervisor {
         for work in works {
             let tip = work.tip.as_deref().ok_or("a work has no commit")?;
             let draft = TreeDraft::new(store, dir.join(INDEX_FILE)).map_err(|e| e.to_string())?;
-            let held = join_into(&draft, &mut joiner, &current, (&work.base, tip))
+            let held = join_into(&draft, &mut joiner, &current, None, (&work.base, tip))
                 .map_err(|(_, err)| err)?;
             if !held.is_empty() {
                 return Ok(Err(held));
@@ -175,9 +173,9 @@ impl Supervisor {
             return Ok(());
         }
         let store = open(self, &tests.root)?;
-        for task in &tests.plan.tasks {
+        for task in &tests.tasks {
             store
-                .remove_scratch(&tests.dir.join(&task.id).join(TREE_DIR))
+                .remove_scratch(&tests.dir.join(task).join(TREE_DIR))
                 .map_err(|err| err.to_string())?;
         }
         delete(&tests.dir).map_err(|err| err.to_string())
@@ -187,7 +185,8 @@ impl Supervisor {
 /// What does not change in the tests of a goal.
 struct GoalTests {
     root: PathBuf,
-    plan: Plan,
+    /// The ids of its tasks.
+    tasks: Vec<String>,
     /// Holds a directory for each task.
     dir: PathBuf,
     stop: RunStop,

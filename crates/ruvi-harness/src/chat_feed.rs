@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use ruvi_harnessd::backend::permission::cut_chars;
 use ruvi_harnessd::chats::messages::Block;
 use ruvi_plugin_sdk::protocol::{
-    ChatAppendParams, ChatBlock, ChatBlockKind, ChatPendingParams, ChatPlaceParams,
+    ChatAppendParams, ChatBlock, ChatBlockKind, ChatPendingParams, ChatPlaceParams, ChatTask,
     ChatUpdateParams, TabRef, methods,
 };
 use ruvi_plugin_sdk::tokio::host::Host;
@@ -21,12 +21,16 @@ use tokio::sync::mpsc;
 
 use crate::chat::Target;
 use crate::chat_history::{Saver, TOGETHER, writer};
-use crate::chat_marks::Mark;
+use crate::chat_opened::OpenedHere;
 use crate::chat_output::{ChatOut, clean};
 use crate::news::News;
 
+#[path = "chat_feed_find.rs"]
+mod find;
 #[path = "chat_feed_stream.rs"]
 mod stream;
+#[path = "chat_feed_tasks.rs"]
+mod tasks;
 #[path = "chat_feed_turn.rs"]
 mod turn;
 
@@ -50,10 +54,25 @@ pub enum Opens {
     File(String),
     /// A turn that failed. Seeing it is all there is to do.
     FailedTurn,
+    /// The notes of the chat's agent that wait.
+    Notes,
     /// The reasons that go with the user's next message.
     Reasons,
     /// A settled plan wait notice; opening it offers to change the choice.
     PlanWait,
+    /// The chat of an agent that this chat opened, by its id.
+    Agent(String),
+}
+
+impl Opens {
+    /// What the saved chat keeps of it: the words of a block that names a
+    /// file or an agent.
+    fn names(&self) -> Option<&str> {
+        match self {
+            Self::File(names) | Self::Agent(names) => Some(names),
+            _ => None,
+        }
+    }
 }
 
 /// Where a saved block came from: the tab that showed it first and its
@@ -86,6 +105,8 @@ pub struct Feed {
     /// Told when what waits for the user changes.
     news: News,
     keep: Option<Arc<Keep>>,
+    /// What is known of the agents that the chat opened.
+    agents: OpenedHere,
     /// The turn whose blocks this handle shows, if the daemon named it.
     turn: Option<Arc<TurnBlocks>>,
     state: Arc<Mutex<State>>,
@@ -101,6 +122,8 @@ struct State {
     waiting: BTreeSet<u64>,
     /// The blocks read from the saved chat, and those of kept turns.
     origins: BTreeMap<u64, Origin>,
+    /// What the lines of agents say.
+    tasks: BTreeMap<u64, ChatTask>,
 }
 
 impl Feed {
@@ -114,6 +137,7 @@ impl Feed {
             calls,
             news,
             keep: None,
+            agents: OpenedHere::default(),
             turn: None,
             state: Arc::default(),
         }
@@ -140,10 +164,14 @@ impl Feed {
             let id = state.last_id;
             state.shown.insert(id, (kind, text.clone()));
             state.origins.insert(id, (block.writer, block.block));
-            if let Some(names) = block.names {
-                state.opens.insert(id, Opens::File(names));
-            }
-            shown.push(ChatBlock { id, kind, text });
+            let opens = block.names.map(|names| match kind {
+                ChatBlockKind::Task | ChatBlockKind::Subtask => Opens::Agent(names),
+                _ => Opens::File(names),
+            });
+            let task = self.task(kind, opens.as_ref());
+            state.tasks.extend(task.clone().map(|task| (id, task)));
+            state.opens.extend(opens.map(|opens| (id, opens)));
+            shown.push(plain(id, kind, text, task));
         }
         drop(state);
         let tab = TabRef(self.tab);
@@ -166,10 +194,11 @@ impl Feed {
             block,
             kind: json!(kind).as_str().unwrap_or_default().to_owned(),
             text: text.clone(),
-            names: match state.opens.get(&id) {
-                Some(Opens::File(names)) => Some(names.clone()),
-                _ => None,
-            },
+            names: state
+                .opens
+                .get(&id)
+                .and_then(Opens::names)
+                .map(str::to_owned),
             // The daemon says when.
             at: None,
         };
@@ -202,38 +231,6 @@ impl Feed {
         Some(id)
     }
 
-    /// The line of the last review, when the chat never showed how it ended.
-    #[must_use]
-    pub fn unfinished_review(&self) -> Option<u64> {
-        let state = self.lock();
-        let last = state.shown.iter().rev().find(|(_, (kind, _))| {
-            matches!(kind, ChatBlockKind::Review | ChatBlockKind::ReviewEnded)
-        });
-        last.and_then(|(id, (kind, _))| (*kind == ChatBlockKind::Review).then_some(*id))
-    }
-
-    /// The blocks that end with `words` and don't wait for the user.
-    #[must_use]
-    pub fn settled_with(&self, words: &str) -> Vec<(u64, String)> {
-        let state = self.lock();
-        let shown = state.shown.iter();
-        shown
-            .filter(|(id, (_, text))| text.ends_with(words) && !state.waiting.contains(id))
-            .map(|(id, (_, text))| (*id, text.clone()))
-            .collect()
-    }
-
-    /// The notices that start with `tag`, and what follows it.
-    #[must_use]
-    pub fn notices(&self, tag: &str) -> Vec<(u64, String)> {
-        let state = self.lock();
-        let notices = state.shown.iter().filter_map(|(id, (kind, text))| {
-            let rest = text.strip_prefix(tag)?;
-            (*kind == ChatBlockKind::Notice).then(|| (*id, rest.to_owned()))
-        });
-        notices.collect()
-    }
-
     /// The tab the chat is in.
     #[must_use]
     pub const fn tab(&self) -> u64 {
@@ -258,6 +255,14 @@ impl Feed {
             }
             ChatOut::Tool { text, names } => {
                 self.block(ChatBlockKind::Tool, &text, Some(Opens::File(names)), false);
+            }
+            ChatOut::Opened { agent, task } => {
+                self.block(
+                    ChatBlockKind::Subtask,
+                    &task,
+                    Some(Opens::Agent(agent)),
+                    false,
+                );
             }
         }
     }
@@ -339,7 +344,13 @@ impl Feed {
             shown.clone_from(&text);
         }
         let tab = TabRef(self.tab);
-        self.call(methods::CHAT_UPDATE, &ChatUpdateParams { tab, block, text });
+        let params = ChatUpdateParams {
+            tab,
+            block,
+            text,
+            task: None,
+        };
+        self.call(methods::CHAT_UPDATE, &params);
     }
 
     /// The block no longer waits for the user.
@@ -363,29 +374,6 @@ impl Feed {
     #[must_use]
     pub fn opens(&self, block: u64) -> Option<Opens> {
         self.lock().opens.get(&block).cloned()
-    }
-
-    /// The blocks the user marked, in the order given. One the chat no
-    /// longer has is left out.
-    #[must_use]
-    pub fn marked(&self, blocks: &[u64]) -> Vec<Mark> {
-        let state = self.lock();
-        let is_agent =
-            |(_, (kind, _)): &(&u64, &(ChatBlockKind, String))| *kind == ChatBlockKind::Agent;
-        let last = state.shown.iter().rev().find(is_agent).map(|(id, _)| *id);
-        let mark = |id: &u64| {
-            let (kind, text) = state.shown.get(id)?;
-            Some(Mark {
-                kind: *kind,
-                text: text.clone(),
-                words: match state.opens.get(id) {
-                    Some(Opens::File(words)) => Some(words.clone()),
-                    _ => None,
-                },
-                last: last == Some(*id),
-            })
-        };
-        blocks.iter().filter_map(mark).collect()
     }
 
     fn settle_where(&self, settled: impl Fn(u64, Option<&Opens>) -> bool) {
@@ -421,7 +409,7 @@ impl Feed {
         waits: bool,
     ) -> u64 {
         self.end_stream(state);
-        let id = match self.find_or_append(state, name, kind, text) {
+        let id = match self.find_or_append(state, name, (kind, text), opens.as_ref()) {
             (NO_BLOCK, _) => return NO_BLOCK,
             (id, true) => id,
             (id, false) => {
@@ -445,22 +433,29 @@ impl Feed {
         &self,
         state: &mut State,
         name: Option<Origin>,
-        kind: ChatBlockKind,
-        text: &str,
+        (kind, text): (ChatBlockKind, &str),
+        opens: Option<&Opens>,
     ) -> (u64, bool) {
         match name.as_ref().map(|name| state.place_of(name)) {
             Some(Place::At(id)) => return (id, false),
             Some(Place::Dropped) => return (NO_BLOCK, false),
             Some(Place::Nowhere) | None => {}
         }
-        let id = self.append(state, kind, cut_chars(text, BLOCK_CHARS));
+        let task = self.task(kind, opens);
+        let id = self.append(state, kind, cut_chars(text, BLOCK_CHARS), task);
         if let Some(name) = name {
             state.origins.insert(id, name);
         }
         (id, true)
     }
 
-    fn append(&self, state: &mut State, kind: ChatBlockKind, text: String) -> u64 {
+    fn append(
+        &self,
+        state: &mut State,
+        kind: ChatBlockKind,
+        text: String,
+        task: Option<ChatTask>,
+    ) -> u64 {
         state.last_id += 1;
         let id = state.last_id;
         // Ruvi refuses a list that names a block it dropped.
@@ -469,11 +464,24 @@ impl Feed {
         state.opens = state.opens.split_off(&oldest);
         state.waiting = state.waiting.split_off(&oldest);
         state.origins = state.origins.split_off(&oldest);
+        state.tasks = state.tasks.split_off(&oldest);
         state.shown.insert(id, (kind, text.clone()));
-        let blocks = vec![ChatBlock { id, kind, text }];
+        state.tasks.extend(task.clone().map(|task| (id, task)));
+        let blocks = vec![plain(id, kind, text, task)];
         let tab = TabRef(self.tab);
         self.call(methods::CHAT_APPEND, &ChatAppendParams { tab, blocks });
         id
+    }
+}
+
+/// A block whose message is about nothing in particular.
+const fn plain(id: u64, kind: ChatBlockKind, text: String, task: Option<ChatTask>) -> ChatBlock {
+    ChatBlock {
+        id,
+        kind,
+        text,
+        task,
+        subject: None,
     }
 }
 

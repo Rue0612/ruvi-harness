@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use ruvi_harness_sandbox::{KillSwitchCallback, RunStop, ScanVerdict};
 
+use crate::agent_memory_search::AgentNotes;
 use crate::backend::{AgentBackend, BackendError, CancelHandle};
 
 /// A backend shared by the turn that runs on it and whoever stops it.
@@ -74,6 +75,7 @@ pub fn kill_switch(
     agent_id: String,
     kill_target: Arc<Mutex<Option<CancelHandle>>>,
     commands: RunStop,
+    notes: Option<Arc<AgentNotes>>,
 ) -> KillSwitchCallback {
     Arc::new(move |verdict| {
         eprintln!(
@@ -90,6 +92,10 @@ pub fn kill_switch(
             ScanVerdict::CanaryTriggered { .. } | ScanVerdict::RegisteredSecret
         ) {
             cut_off(&cancel, &commands);
+            // Nothing it wrote reaches another task any more.
+            if let Some(notes) = notes.clone() {
+                thread::spawn(move || notes.quarantine());
+            }
         } else {
             thread::spawn(move || cancel.send());
         }

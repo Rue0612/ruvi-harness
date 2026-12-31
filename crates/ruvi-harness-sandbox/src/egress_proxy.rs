@@ -27,6 +27,8 @@ pub use crate::egress_proxy_parse::{
 #[cfg(unix)]
 use crate::egress_way::{FilterWay, Unreached};
 #[cfg(unix)]
+use crate::slot_limit::SlotLimiter;
+#[cfg(unix)]
 use crate::zones::EgressHost;
 
 /// Default filename for a Zone A agent's egress proxy socket.
@@ -57,39 +59,6 @@ const SOCKET_FILE_MODE: u32 = 0o600;
 
 /// Callback invoked synchronously when the egress scanner triggers on a leak.
 pub type KillSwitchCallback = Arc<dyn Fn(&ScanVerdict) + Send + Sync>;
-
-/// RAII guard tracking an active proxy worker thread.
-#[cfg(unix)]
-struct ActiveConnGuard(Arc<std::sync::atomic::AtomicUsize>);
-
-#[cfg(unix)]
-impl ActiveConnGuard {
-    fn try_acquire(counter: &Arc<std::sync::atomic::AtomicUsize>) -> Option<Self> {
-        use std::sync::atomic::Ordering;
-        let mut current = counter.load(Ordering::Acquire);
-        loop {
-            if current >= MAX_PROXY_CONNECTIONS {
-                return None;
-            }
-            match counter.compare_exchange_weak(
-                current,
-                current + 1,
-                Ordering::AcqRel,
-                Ordering::Acquire,
-            ) {
-                Ok(_) => return Some(Self(Arc::clone(counter))),
-                Err(observed) => current = observed,
-            }
-        }
-    }
-}
-
-#[cfg(unix)]
-impl Drop for ActiveConnGuard {
-    fn drop(&mut self) {
-        self.0.fetch_sub(1, std::sync::atomic::Ordering::Release);
-    }
-}
 
 /// Zone B Unix-socket HTTP/CONNECT allowlist proxy with secret/canary kill-switch.
 #[cfg(unix)]
@@ -149,7 +118,7 @@ impl EgressProxyServer {
 
         let shutdown = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let killed = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let active_conns = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let active_conns = SlotLimiter::new(MAX_PROXY_CONNECTIONS);
         let tls = crate::egress_tls::TlsOriginator::for_policy(&policy)?;
         let ctx = Arc::new(ServerContext {
             tls,
@@ -200,7 +169,7 @@ impl EgressProxyServer {
 fn accept_loop(
     listener: &std::os::unix::net::UnixListener,
     shutdown: &std::sync::atomic::AtomicBool,
-    active_conns: &Arc<std::sync::atomic::AtomicUsize>,
+    active_conns: &SlotLimiter,
     ctx: &Arc<ServerContext>,
 ) {
     use std::sync::atomic::Ordering;
@@ -218,7 +187,7 @@ fn accept_loop(
         if shutdown.load(Ordering::Acquire) {
             break;
         }
-        let Some(conn_guard) = ActiveConnGuard::try_acquire(active_conns) else {
+        let Some(conn_guard) = active_conns.try_acquire() else {
             let _ = stream.set_write_timeout(Some(KILLED_DRAIN_TIMEOUT));
             reply_error_and_close(&mut stream, 503, "Service Unavailable", BUSY);
             continue;
