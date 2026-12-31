@@ -10,7 +10,7 @@ Accepted, 2026-12-29. Completes [0032](./0032-permanent-teams-and-stuck-agents.m
 - **Giving the task to a new agent does both at once.** The new one starts from the plan, in a worktree of its own.
 - **You can write to all the agents of a goal.** Those at work read it before their next turn, and one that waits for others opens again to read it. Later ones read it with their task. Agents whose work waits for your review don't get it.
 - **What you write to all has a limit of 8000 characters for each goal,** since every new agent reads all of it.
-- **Only you do this.** The calls go through the daemon's socket, which no agent has. Each names the agent you saw on the card, and is refused when the task has another one by now.
+- **Only you do this.** The calls go through the daemon's socket, which no agent has. Pausing, stopping and replacing name the agent you saw on the card, and are refused when the task has another one by now. Going on names only the task, since the pause is the task's.
 
 **Why:**
 - One agent on the wrong way is no reason to stop the others.

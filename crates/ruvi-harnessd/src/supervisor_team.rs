@@ -5,8 +5,7 @@
 //!
 //! `supervisor_team_run` opens the agents and `supervisor_team_test` runs
 //! the tests that judge them. `supervisor_team_decide` has what the user does
-//! with a stuck task, and
-//! `supervisor_team_steer` with one agent.
+//! with a stuck task, and `supervisor_team_steer` with one agent.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
