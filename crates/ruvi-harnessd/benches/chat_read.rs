@@ -137,6 +137,7 @@ fn create_chat(chats: &Chats) -> ChatKey {
         unread: false,
         memory: 0,
         works_for: WorksFor::default(),
+        plan_task: None,
         talk: Talk::default(),
         opened: None,
     };

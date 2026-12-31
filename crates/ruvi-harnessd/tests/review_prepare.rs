@@ -251,6 +251,7 @@ fn without_since_the_review_starts_at_the_head_the_chat_kept() {
         unread: false,
         memory: 0,
         works_for: WorksFor::default(),
+        plan_task: None,
         talk: Talk::default(),
         opened: None,
     };

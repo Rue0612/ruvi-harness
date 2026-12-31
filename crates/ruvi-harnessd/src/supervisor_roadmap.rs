@@ -7,7 +7,8 @@
 //! wrote, not a record of what was done.
 //!
 //! `roadmap/import` offers the tasks of the project's [`TASKS_FILE`] and
-//! writes nothing (decision `0111`).
+//! writes nothing (decision `0111`). `roadmap/link` and `roadmap/keep` say
+//! which task an agent or a team works on ([`work`], decision `0119`).
 
 use std::hash::{BuildHasher, RandomState};
 use std::io;
@@ -25,6 +26,9 @@ use crate::supervisor::{
     parse_params,
 };
 use crate::worktrees::project_key;
+
+#[path = "supervisor_roadmap_work.rs"]
+mod work;
 
 /// How every method here starts.
 pub(crate) const ROADMAP_METHODS: &str = "roadmap/";
@@ -57,6 +61,8 @@ impl Supervisor {
         match method {
             "roadmap/read" => self.handle_roadmap_read(params),
             "roadmap/write" => self.handle_roadmap_write(params),
+            "roadmap/link" => self.handle_roadmap_link(params),
+            "roadmap/keep" => self.handle_roadmap_keep(params),
             "roadmap/import" => self.handle_roadmap_import(params),
             _ => Err((METHOD_NOT_FOUND, format!("unknown method `{method}`"))),
         }
@@ -69,8 +75,7 @@ impl Supervisor {
             self.collective.data_dir(),
             &self.repo_root_of(&req.repo_path)?,
         );
-        let text = file.read()?;
-        let roadmap = parse(&text).map_err(|(_, why)| (INTERNAL_ERROR, file.damaged(&why)))?;
+        let (text, roadmap) = file.load()?;
         Ok(answer(&text, &roadmap))
     }
 
@@ -81,13 +86,14 @@ impl Supervisor {
             self.collective.data_dir(),
             &self.repo_root_of(&req.repo_path)?,
         );
-        let mut roadmap = parse(&req.text)?;
-        roadmap.fill_ids(random_id);
-        let text = roadmap.to_toml().map_err(err_code(INTERNAL_ERROR))?;
-        // The ids made it longer. Nothing is written that can't be read again.
-        let roadmap = parse(&text)?;
-        file.replace(&req.from, &text)?;
-        Ok(answer(&text, &roadmap))
+        let new = finished(parse(&req.text)?)?;
+        file.update(|now| {
+            if now != req.from {
+                let why = "the plan changed meanwhile; read it again before you change it";
+                return Err((INVALID_PARAMS, why.to_owned()));
+            }
+            Ok(new)
+        })
     }
 
     /// The roadmap with the tasks of [`TASKS_FILE`] it doesn't have yet, for
@@ -96,8 +102,7 @@ impl Supervisor {
         let req: ReadParams = parse_params(params)?;
         let root = self.repo_root_of(&req.repo_path)?;
         let file = RoadmapFile::new(self.collective.data_dir(), &root);
-        let from = file.read()?;
-        let mut roadmap = parse(&from).map_err(|(_, why)| (INTERNAL_ERROR, file.damaged(&why)))?;
+        let (from, mut roadmap) = file.load()?;
         let added = roadmap.add_new(Roadmap::from_markdown(&tasks_text(&root)?));
         let text = roadmap.to_toml().map_err(err_code(INTERNAL_ERROR))?;
         let roadmap = parse(&text)?;
@@ -143,16 +148,25 @@ impl RoadmapFile {
             .map_err(|_| (INTERNAL_ERROR, self.damaged("it is not UTF-8")))
     }
 
-    /// Writes `text` when the file still says `from`, so nothing that
-    /// another Ruvi wrote meanwhile is lost.
-    fn replace(&self, from: &str, text: &str) -> Result<(), RpcError> {
+    /// Its text and the roadmap it holds.
+    fn load(&self) -> Result<(String, Roadmap), RpcError> {
+        let text = self.read()?;
+        let roadmap = self.parse_own(&text)?;
+        Ok((text, roadmap))
+    }
+
+    /// Reads `text`, which this file has.
+    fn parse_own(&self, text: &str) -> Result<Roadmap, RpcError> {
+        parse(text).map_err(|(_, why)| (INTERNAL_ERROR, self.damaged(&why)))
+    }
+
+    /// Writes what `new` makes of its text. No other Ruvi writes between.
+    fn update(&self, new: impl FnOnce(&str) -> Result<(String, Roadmap), RpcError>) -> RpcResult {
         let changing = self.dir.change().map_err(|err| self.failed(&err))?;
-        if self.read()? != from {
-            let why = "the plan changed meanwhile; read it again before you change it";
-            return Err((INVALID_PARAMS, why.to_owned()));
-        }
+        let (text, roadmap) = new(&self.read()?)?;
         let written = self.dir.write(&changing, &self.name, text.as_bytes());
-        written.map_err(|err| self.failed(&err))
+        written.map_err(|err| self.failed(&err))?;
+        Ok(answer(&text, &roadmap))
     }
 
     fn failed(&self, err: &io::Error) -> RpcError {
@@ -164,6 +178,15 @@ impl RoadmapFile {
         let path = self.dir.path().join(&self.name);
         format!("the plan in `{}` can't be used: {why}", path.display())
     }
+}
+
+/// `roadmap` with an id for each task, as it is written. Nothing is written
+/// that can't be read again: the ids make it longer.
+fn finished(mut roadmap: Roadmap) -> Result<(String, Roadmap), RpcError> {
+    roadmap.fill_ids(random_id);
+    let text = roadmap.to_toml().map_err(err_code(INTERNAL_ERROR))?;
+    let roadmap = parse(&text)?;
+    Ok((text, roadmap))
 }
 
 /// Reads and checks a roadmap. The error quotes its lines.

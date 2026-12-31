@@ -88,6 +88,7 @@ pub fn fixture_with_config(config: HarnessConfig) -> Fixture {
         unread: false,
         memory: 0,
         works_for: WorksFor::default(),
+        plan_task: None,
         talk: Talk::default(),
         opened: None,
     };
@@ -187,6 +188,7 @@ impl Fixture {
                 Arc::default(),
             ),
             chat: key,
+            plan_task: Mutex::default(),
             secrets,
             stopped: AtomicBool::new(false),
             turns: AtomicU64::new(0),

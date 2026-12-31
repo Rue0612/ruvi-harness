@@ -341,6 +341,7 @@ fn new_chat(choice: ModelChoice) -> Chat {
         unread: true,
         memory: 0,
         works_for: WorksFor::default(),
+        plan_task: None,
         talk: Talk::default(),
         opened: None,
     }
