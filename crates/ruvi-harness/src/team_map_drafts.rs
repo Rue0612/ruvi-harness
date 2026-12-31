@@ -99,6 +99,7 @@ pub fn gone_card(gone: &Gone) -> Card {
         border: "none",
         style: MUTED,
         status: None,
+        waits: false,
         lines: vec![vec![span(&where_to, WARN)]],
         actions: Vec::new(),
     }
