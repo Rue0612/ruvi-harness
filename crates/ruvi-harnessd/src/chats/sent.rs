@@ -7,16 +7,14 @@
 use std::fs;
 use std::io;
 
+use collective::private_fs::write_atomic_private;
 use serde::{Deserialize, Serialize};
 
-use super::turns::write_whole;
 use super::{ChatError, ChatKey, Chats, lock};
 use crate::agent_accepted::AcceptedFile;
 
 /// The file, inside the chat's directory.
 const SENT_FILE: &str = "pull_request.json";
-/// A new one, before it takes the place of the old one.
-const NEW_SENT_FILE: &str = "pull_request.json.new";
 
 /// Accepted code that is in a pull request and not in the user's files.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -63,9 +61,7 @@ impl Chats {
                 _ => Ok(()),
             };
         }
-        let new = dir.join(NEW_SENT_FILE);
-        write_whole(&new, &serde_json::to_vec(sent)?)?;
-        fs::rename(new, dir.join(SENT_FILE))?;
+        write_atomic_private(&dir.join(SENT_FILE), &serde_json::to_vec(sent)?)?;
         Ok(())
     }
 }

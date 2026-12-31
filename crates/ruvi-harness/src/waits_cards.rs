@@ -10,16 +10,22 @@ use ruvi_plugin_sdk::protocol::{
     ChatBlockRef, Span, Style, TabRef, View, ViewCard, ViewKey, ViewKind,
 };
 
+use crate::access_rows::{HAS_CHANGED, NOT_AS_ALLOWED};
+use crate::access_view::Allowed;
 use crate::fit;
 use crate::mode::{span, view_key};
 use crate::team_asks::{body, card, heading};
-use crate::team_list::Ask;
+use crate::team_list::{Access, Ask};
 use crate::team_map_cards::need_you;
-use crate::waits_list::{Everything, Opens, Request};
+use crate::waits_list::{Everything, Opens, Request, What};
 
 /// What the window sends for its keys.
 pub const ALLOW: &str = "allow";
 pub const DENY: &str = "deny";
+/// Opens the window where the user writes the command.
+pub const WRITE: &str = "write";
+/// Opens the one that shows what changed in a command they allowed.
+pub const CHANGE: &str = "change";
 pub const SEND: &str = "send";
 pub const OPEN: &str = "open";
 const OPEN_KEY: &str = "<CR>";
@@ -33,17 +39,29 @@ const GAP: usize = 2;
 /// Beside the text of a request, inside its box.
 const MARGIN: &str = " ";
 
+const ASKS_ACCESS: &str = "Asks for access";
+const YOU_WROTE: &str = "You wrote: ";
 const NOTHING: &str = "Nothing waits for you here.";
 pub const TOO_LONG: &str = "It is too long to show whole, so it can't be allowed.";
+
+/// What the user answers to a request.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Choice {
+    /// The call, once.
+    Allow,
+    Deny,
+    /// The command that the user wrote or read in its window.
+    Command(Allowed),
+}
 
 /// How far the user's answer to a request is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Answer {
     /// Chosen, and not sent.
-    Marked(bool),
-    Sending(bool),
+    Marked(Choice),
+    Sending(Choice),
     /// The daemon has it.
-    Sent(bool),
+    Sent(Choice),
     /// It did not arrive, and why. The request waits again.
     Failed(String),
 }
@@ -104,12 +122,24 @@ fn marked(shown: &Shown<'_>) -> usize {
 
 fn keys(shown: &Shown<'_>) -> Vec<ViewKey> {
     let mut keys = Vec::new();
-    if !shown.all.requests.is_empty() {
+    let requests = &shown.all.requests;
+    let has = |is: fn(&What) -> bool| requests.iter().any(|one| is(&one.what));
+    if has(|what| matches!(what, What::Call { .. })) {
         keys.push(ViewKey {
             // Ruvi sends it only for a card that the user could read.
             reads: true,
             ..view_key(&shown.keys.allow_call, ALLOW, "allow once")
         });
+    }
+    if has(|what| matches!(what, What::Access(one) if one.command.is_none())) {
+        let does = "write the command";
+        keys.push(view_key(&shown.keys.write_command, WRITE, does));
+    }
+    if has(|what| matches!(what, What::Access(one) if one.command.is_some())) {
+        let does = "see the change";
+        keys.push(view_key(&shown.keys.show_change, CHANGE, does));
+    }
+    if !requests.is_empty() {
         keys.push(view_key(&shown.keys.deny_call, DENY, "deny"));
     }
     let marked = marked(shown);
@@ -194,33 +224,64 @@ fn placed(left: Vec<Span>, place: &str, cols: Option<usize>) -> Vec<Vec<Span>> {
 }
 
 fn request(one: &Request, answer: Option<&Answer>, shown: &Shown<'_>) -> Vec<Vec<Span>> {
-    let title = vec![span(show_hidden(&heading(&one.ask)), Style::Title)];
-    let mut lines = placed(title, &one.place, shown.cols);
-    lines.push(reason(one));
-    if can_allow(&one.ask) {
-        for (label, text) in body(&one.ask) {
-            lines.extend(boxed(label, &show_hidden(&text), shown.cols));
-        }
-    } else {
-        lines.push(vec![span(TOO_LONG, Style::Error)]);
+    let title = match &one.what {
+        What::Call { ask, .. } => show_hidden(&heading(ask)),
+        What::Access(access) if access.command.is_some() => HAS_CHANGED.to_owned(),
+        What::Access(_) => ASKS_ACCESS.to_owned(),
+    };
+    let mut lines = placed(vec![span(title, Style::Title)], &one.place, shown.cols);
+    match &one.what {
+        What::Call { ask, .. } => lines.extend(call(&one.agent, ask, shown.cols)),
+        What::Access(access) => lines.extend(wanted(access, answer, shown.cols)),
     }
     if let Some(Answer::Failed(why)) = answer {
         let why = format!("Your answer did not arrive: {}", show_hidden(why));
         lines.push(vec![span(why, Style::Error)]);
     }
-    lines.push(answer_line(one, answer, shown.keys));
+    lines.push(answer_line(&one.what, answer, shown.keys));
     lines
 }
 
-/// What the agent wrote before the call: only its word, so always a quote.
-fn reason(one: &Request) -> Vec<Span> {
-    let agent = show_hidden(&one.agent);
-    if one.ask.reason.is_empty() {
+/// The reason of a call, and all of it.
+fn call(agent: &str, ask: &Ask, cols: Option<usize>) -> Vec<Vec<Span>> {
+    let mut lines = vec![reason(agent, &ask.reason)];
+    if can_allow(ask) {
+        for (label, text) in body(ask) {
+            lines.extend(boxed(label, &show_hidden(&text), cols));
+        }
+    } else {
+        lines.push(vec![span(TOO_LONG, Style::Error)]);
+    }
+    lines
+}
+
+/// What the agent wants a command for, and the one that the user chose for
+/// it. Or the command that changed.
+fn wanted(access: &Access, answer: Option<&Answer>, cols: Option<usize>) -> Vec<Vec<Span>> {
+    if let Some(command) = &access.command {
+        let why = vec![span(NOT_AS_ALLOWED, Style::Muted)];
+        let command = boxed("", &show_hidden(command), cols);
+        return std::iter::once(why).chain(command).collect();
+    }
+    let mut lines = vec![reason(&access.id, &access.why)];
+    if let Some(Answer::Marked(choice) | Answer::Sending(choice) | Answer::Sent(choice)) = answer
+        && let Choice::Command(allowed) = choice
+    {
+        lines.extend(boxed(YOU_WROTE, &show_hidden(&allowed.command), cols));
+    }
+    lines
+}
+
+/// What the agent wrote before the call, or to ask for a command: only its
+/// word, so always a quote.
+fn reason(agent: &str, why: &str) -> Vec<Span> {
+    let agent = show_hidden(agent);
+    if why.is_empty() {
         return vec![span(format!("{agent} gave no reason"), Style::Warn)];
     }
     vec![
         span(format!("{agent} says: "), Style::Muted),
-        span(format!("“{}”", show_hidden(&one.ask.reason)), Style::Normal),
+        span(format!("“{}”", show_hidden(why)), Style::Normal),
     ]
 }
 
@@ -252,11 +313,16 @@ fn boxed(label: &'static str, text: &str, cols: Option<usize>) -> Vec<Vec<Span>>
     rows.into_iter().map(row).collect()
 }
 
-const fn word(allow: bool) -> &'static str {
-    if allow { "allow once" } else { "deny" }
+const fn word(choice: &Choice) -> &'static str {
+    match choice {
+        Choice::Allow => "Allow once",
+        Choice::Deny => "Deny",
+        Choice::Command(Allowed { always: true, .. }) => "Always in this project",
+        Choice::Command(_) => "Only this time",
+    }
 }
 
-fn answer_line(one: &Request, answer: Option<&Answer>, keys: &KeysConfig) -> Vec<Span> {
+fn answer_line(what: &What, answer: Option<&Answer>, keys: &KeysConfig) -> Vec<Span> {
     let key = |key: &str, does: &str| {
         [
             span(format!("{key} "), Style::Key),
@@ -264,17 +330,22 @@ fn answer_line(one: &Request, answer: Option<&Answer>, keys: &KeysConfig) -> Vec
         ]
     };
     match answer {
-        Some(Answer::Marked(true)) => vec![span("✓ Allow once", Style::Ok)],
-        Some(Answer::Marked(false)) => vec![span("✗ Deny", Style::Error)],
-        Some(Answer::Sending(allow)) => {
-            vec![span(format!("Sending: {}", word(*allow)), Style::Muted)]
+        Some(Answer::Marked(Choice::Deny)) => vec![span("✗ Deny", Style::Error)],
+        Some(Answer::Marked(choice)) => vec![span(format!("✓ {}", word(choice)), Style::Ok)],
+        Some(Answer::Sending(choice)) => {
+            vec![span(format!("Sending: {}", word(choice)), Style::Muted)]
         }
-        Some(Answer::Sent(allow)) => vec![span(format!("Sent: {}", word(*allow)), Style::Muted)],
+        Some(Answer::Sent(choice)) => vec![span(format!("Sent: {}", word(choice)), Style::Muted)],
         None | Some(Answer::Failed(_)) => {
             let mut line = vec![span("Your answer:  ", Style::Warn)];
-            if can_allow(&one.ask) {
-                line.extend(key(&keys.allow_call, "Allow once   "));
-            }
+            line.extend(match what {
+                What::Call { ask, .. } if !can_allow(ask) => Vec::new(),
+                What::Call { .. } => key(&keys.allow_call, "Allow once   ").to_vec(),
+                What::Access(one) if one.command.is_some() => {
+                    key(&keys.show_change, "See the change   ").to_vec()
+                }
+                What::Access(_) => key(&keys.write_command, "Write the command   ").to_vec(),
+            });
             line.extend(key(&keys.deny_call, "Deny"));
             line
         }

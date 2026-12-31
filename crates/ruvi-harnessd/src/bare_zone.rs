@@ -34,6 +34,15 @@ pub(crate) struct BareZone {
 impl BareZone {
     /// Remakes the zone in `dir`. It reaches only what `policy` allows.
     pub(crate) fn new(dir: &Path, policy: EgressPolicy) -> Result<Self, LaunchError> {
+        Self::watched(dir, policy, Arc::new(CanaryRegistry::new()))
+    }
+
+    /// Like [`Self::new`], with a proxy that lets none of `secrets` out.
+    pub(crate) fn watched(
+        dir: &Path,
+        policy: EgressPolicy,
+        secrets: Arc<CanaryRegistry>,
+    ) -> Result<Self, LaunchError> {
         let _ = delete(dir);
         let [work, git, proxy_dir, tmp] =
             [WORK_DIR, GIT_DIR, PROXY_DIR, TMP_DIR].map(|name| dir.join(name));
@@ -44,7 +53,7 @@ impl BareZone {
         let proxy = EgressProxyServer::start(
             proxy_dir.join(DEFAULT_PROXY_SOCKET_NAME),
             policy,
-            Arc::new(CanaryRegistry::new()),
+            secrets,
             None,
         )?;
         Ok(Self {

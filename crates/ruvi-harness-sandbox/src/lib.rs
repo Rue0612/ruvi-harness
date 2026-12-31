@@ -70,6 +70,7 @@ mod long_run;
 #[cfg(unix)]
 pub mod mcp_bridge;
 pub mod path_guard;
+mod picture;
 mod place;
 pub mod plain_file;
 mod policy;
@@ -95,7 +96,7 @@ pub mod zones;
 pub use self::callback::send_answer;
 pub use self::canary::{
     CANARY_PREFIX, CanaryRegistry, MAX_ENV_FILE_BYTES, ScanVerdict, SecretScanner,
-    build_canary_env, is_sensitive_env_key, write_canary_env_file,
+    build_canary_env, is_sensitive_env_key, watch_env, write_canary_env_file,
 };
 pub use self::cargo_shim::{CargoOutputKind, CargoShimDecision, classify_cargo};
 pub use self::console::{ConsoleDecision, ConsolePolicyBroker, ConsoleRequest, ExecutionMode};
@@ -112,6 +113,7 @@ pub use self::envrc::watch_envrc;
 pub use self::git_shim::{GIT_SHIM_SAFETY_ARGS, GitShimDecision, classify_git};
 pub use self::long_run::LongRun;
 pub use self::path_guard::{MAX_SYMLINK_DEPTH, PathEscapeError, confine_path};
+pub use self::picture::{PICTURE_FLAG, PictureSpec, look_dirs};
 pub use self::place::{Sandbox, Sandboxes};
 pub use self::policy::{
     DEFAULT_CONSOLE_CPU_SECS, DEFAULT_CONSOLE_FSIZE_BYTES, DEFAULT_CONSOLE_NOFILE, ResourceLimits,

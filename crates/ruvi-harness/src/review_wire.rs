@@ -159,28 +159,13 @@ impl Current {
 }
 
 /// An open buffer that has a file.
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 pub(crate) struct OpenBuffer {
     pub buffer: u64,
     pub path: PathBuf,
     /// Its text is not on disk.
     #[serde(default)]
     pub modified: bool,
-}
-
-/// Whether `change` diverged from the user's `current` copy and should go
-/// through the daemon's confined 3-way `review/join`.
-pub(crate) fn needs_join(change: &Change, current: &Current) -> bool {
-    if change.delete || change.text.is_none() || matches!(current, Current::Unreadable) {
-        return false;
-    }
-    !matches!(
-        (change.base_sha256.as_deref(), current),
-        (None, Current::Missing)
-    ) && !matches!(
-        (change.base_sha256.as_deref(), current),
-        (Some(base), Current::Text { text, .. }) if text_sha256(text) == base
-    )
 }
 
 /// The user's copy of a proposed file, which the review was made on.
@@ -236,31 +221,42 @@ pub(crate) struct Review {
 }
 
 impl Review {
-    /// Adds the written file `change`: proposed when the user's `current` text is still the
-    /// base text and the review has room, held otherwise.
-    pub fn add(&mut self, root: &Path, change: Change, current: Current) {
-        let Change {
-            path,
-            base_sha256,
-            text,
-            delete: _,
-        } = change;
-        let Some(text) = text else {
-            self.hold(path, "left out");
-            return;
+    /// Classifies a written file `change` against `current` with a single
+    /// SHA-256 hash: adds clean changes directly to the review, holds
+    /// unreadable/missing-text files, and returns diverged files for
+    /// `review/join`.
+    pub(crate) fn classify_change(
+        &mut self,
+        root: &Path,
+        change: Change,
+        current: Current,
+    ) -> Option<(Change, Current)> {
+        if change.text.is_none() {
+            self.hold(change.path, "left out");
+            return None;
+        }
+        if matches!(current, Current::Unreadable) {
+            self.befores.push(Before::new(&change.path, &current));
+            self.hold(change.path, "changed on both sides");
+            return None;
+        }
+        let unchanged = match (change.base_sha256.as_deref(), &current) {
+            (None, Current::Missing) => true,
+            (Some(base), Current::Text { text, .. }) => text_sha256(text) == base,
+            _ => false,
         };
-        self.befores.push(Before::new(&path, &current));
-        let (old, buffer) = match (base_sha256, current) {
-            (None, Current::Missing) => (String::new(), None),
-            (Some(base), Current::Text { text, buffer }) if text_sha256(&text) == base => {
-                (text, buffer)
-            }
-            _ => {
-                self.hold(path, "changed on both sides");
-                return;
-            }
+        if !unchanged {
+            return Some((change, current));
+        }
+        let new_text = change.text?;
+        self.befores.push(Before::new(&change.path, &current));
+        let (old, buffer) = match current {
+            Current::Missing => (String::new(), None),
+            Current::Text { text, buffer } => (text, buffer),
+            Current::Unreadable => return None,
         };
-        self.push_proposal(root, path, &old, buffer, &text, Vec::new());
+        self.push_proposal(root, change.path, &old, buffer, &new_text, Vec::new());
+        None
     }
 
     /// Whether the user's `current` copy of `path` is `text`, so there is
@@ -337,7 +333,7 @@ impl Review {
     /// Proposes `proposal` for `path`, or holds it when the review is full.
     /// Returns whether it is proposed.
     pub(crate) fn push(&mut self, path: String, proposal: Value) -> bool {
-        let size = proposal.to_string().len();
+        let size = json_byte_len(&proposal);
         if self.bytes + size > PROPOSE_BUDGET_BYTES {
             self.hold(path, "the review is full");
             return false;
@@ -372,9 +368,9 @@ impl Review {
     pub fn summary(&self, branch: &str, skipped: &Skipped) -> Option<String> {
         let mut sections = Vec::new();
         if !self.held.is_empty() || skipped.total() > 0 {
-            let id = branch.strip_prefix(BRANCH_PREFIX).unwrap_or(branch);
             let mut text = format!(
-                "Not in the review. Copy them by hand from the worktree (`:harness open {id}`):"
+                "Not in the review. Copy them by hand from {}:",
+                worktree(branch)
             );
             for (path, why) in &self.held {
                 let _ = write!(text, "\n- {path}: {why}");
@@ -430,6 +426,38 @@ fn on_pull(root: &Path, path: &str, old: Option<&str>, new: &str) -> Value {
 /// `base` of a file in `review/propose`.
 pub(crate) fn base(text: Option<&str>) -> Value {
     text.map_or_else(|| json!({}), |text| json!({ "text": text }))
+}
+
+/// How a text for the user names the worktree of `branch`: what stays there
+/// is in the harness's own Git repository, so no `git merge` reaches it.
+pub(crate) fn worktree(branch: &str) -> String {
+    let id = branch.strip_prefix(BRANCH_PREFIX).unwrap_or(branch);
+    format!("the worktree (`:harness open {id}`)")
+}
+
+/// Counts serialized bytes written by `serde_json::to_writer` without
+/// allocating an intermediate JSON `String`.
+#[derive(Default)]
+struct ByteCounter(usize);
+
+impl std::io::Write for ByteCounter {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0 += buf.len();
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Exact compact JSON byte length of `value` without allocating a `String`.
+pub(crate) fn json_byte_len(value: &Value) -> usize {
+    let mut counter = ByteCounter::default();
+    if serde_json::to_writer(&mut counter, value).is_err() {
+        return usize::MAX;
+    }
+    counter.0
 }
 
 /// The position just past the last character of `text`; `col` counts chars.

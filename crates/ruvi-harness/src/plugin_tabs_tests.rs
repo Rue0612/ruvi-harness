@@ -286,3 +286,65 @@ async fn notifications_command_opens_and_reuses_float() {
     assert_eq!(updated["view"], 9);
     assert_eq!(updated["title"], "Notify me when");
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn notes_and_commands_commands_open_and_reuse_floats() {
+    let mut rig = Rig::new(
+        &[],
+        &[
+            ("memory/notes", json!({ "notes": [] })),
+            ("access/list", json!({ "commands": [] })),
+        ],
+    )
+    .await;
+
+    for (args, view_id, title) in [
+        ("notes", 10, "Notes of this project"),
+        ("commands", 11, "Commands agents may run here"),
+    ] {
+        rig.plugin.handle(&json!({
+            "id": view_id,
+            "method": "command/run",
+            "params": { "name": "Harness", "args": args }
+        }));
+        rig.ruvi.skip().await;
+        let opened = rig
+            .take(home_methods::UI_OPEN, &json!({ "view": view_id }))
+            .await;
+        assert_eq!(opened["title"], title);
+
+        rig.plugin.handle(&json!({
+            "id": view_id + 100,
+            "method": "command/run",
+            "params": { "name": "Harness", "args": args }
+        }));
+        rig.ruvi.skip().await;
+        let updated = rig.take(home_methods::UI_UPDATE, &Value::Null).await;
+        assert_eq!(updated["view"], view_id);
+        assert_eq!(updated["title"], title);
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn notes_and_commands_require_the_ui_grant() {
+    let (dir, mut ruvi) = (tempfile::tempdir().unwrap(), Ruvi::new());
+    let mut plugin = Plugin::new(ruvi.host.clone());
+    initialize(&mut plugin, &[], dir.path(), &json!("/p"));
+    ruvi.skip().await;
+
+    for (id, args) in [(20, "notes"), (21, "commands")] {
+        plugin.handle(&json!({
+            "id": id,
+            "method": "command/run",
+            "params": { "name": "Harness", "args": args }
+        }));
+        ruvi.skip().await;
+        let logged = ruvi.take(home_methods::LOG, &Value::Null).await;
+        assert_eq!(
+            logged["message"],
+            format!(":harness {args} needs the ui grant")
+        );
+    }
+}

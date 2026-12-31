@@ -5,14 +5,16 @@ use std::time::Duration;
 
 use ruvi_harnessd::review::text_sha256;
 use ruvi_harnessd::socket::DEFAULT_SOCKET_NAME;
+use ruvi_plugin_sdk::protocol::methods;
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
 use super::*;
 use crate::chat::Target;
 use crate::review::{Work, assemble_review};
 use crate::review_accepted::Accepted;
-use crate::review_again_map::AGAIN_TITLE;
 use crate::review_heads::Reviews;
+use crate::review_proofs::AGAIN_TITLE;
+use crate::review_pull_text::Pull;
 
 #[path = "review_again_tests_daemon.rs"]
 mod fake;
@@ -36,6 +38,8 @@ const JOINED: &str = "top\na\nB\n";
 const CLASHES: &str = "a\nother\n";
 /// The user's file when the daemon can't answer a join.
 const UNJOINABLE: &str = "the daemon dies\n";
+/// The user's file when `review/join` holds the only file due to conflict.
+const CONFLICT: &str = "conflict on both sides\n";
 
 struct Fixture {
     dir: tempfile::TempDir,
@@ -110,7 +114,8 @@ impl Fixture {
             title: None,
             of_team: false,
         });
-        let files = assemble_review(&self.host, &work, None).await.unwrap();
+        let mut files = assemble_review(&self.host, &work, None).await.unwrap();
+        files.waits = files.proposed.is_empty();
         self.reviews.tests.opened(OpenedReview {
             work: Arc::clone(&work),
             review,
@@ -119,7 +124,7 @@ impl Fixture {
             nodes: Vec::new(),
             accepted: Accepted::default(),
             outcomes: self.reviews.outcomes.clone(),
-            mutations: self.reviews.mutations.clone(),
+            checks: self.reviews.checks.clone(),
             pull: Pull {
                 sent: self.reviews.sent.clone(),
                 ..Pull::default()
@@ -140,6 +145,25 @@ impl Fixture {
         self.reviews
             .tests
             .mapped(&self.host, review, &json!(review), nodes);
+    }
+
+    /// Answers `review`'s proof run with `green()` and consumes its map update.
+    async fn prove_green(&mut self, review: u64) -> Value {
+        self.asked(review).await.answer.send(green()).unwrap();
+        self.updated(review).await
+    }
+
+    /// Opens and proves `reviews` in order.
+    async fn open_ready(&mut self, reviews: &[(&str, u64)]) {
+        for &(agent, review) in reviews {
+            self.open(agent, review).await;
+            self.prove_green(review).await;
+        }
+    }
+
+    fn reply_ok(&self, msg: &Value) {
+        self.host
+            .complete(&json!({ "jsonrpc": "2.0", "id": msg["id"], "result": null }));
     }
 
     /// The next `review/update`, which must be of `review`.
@@ -198,7 +222,6 @@ impl Fixture {
     }
 }
 
-/// An answer with the checks and one proven test.
 fn green() -> Value {
     json!({
         "nodes": [
@@ -225,12 +248,9 @@ fn untested() -> Value {
 #[tokio::test]
 async fn accepting_one_review_tests_the_other_again() {
     let mut fx = Fixture::new();
-    fx.open("a", 1).await;
-    fx.asked(1).await.answer.send(green()).unwrap();
-    fx.updated(1).await;
+    fx.open_ready(&[("a", 1)]).await;
     fx.open("b", 2).await;
-    fx.asked(2).await.answer.send(green()).unwrap();
-    let first = fx.updated(2).await;
+    let first = fx.prove_green(2).await;
     assert_eq!(first["upsertNodes"].as_array().unwrap().len(), 3);
     assert!(first.get("removeNodes").is_none());
 
@@ -254,15 +274,10 @@ async fn accepting_one_review_tests_the_other_again() {
 #[tokio::test]
 async fn a_rejection_tests_only_the_agents_later_reviews_again() {
     let mut fx = Fixture::new();
-    for (agent, review) in [("a", 1), ("b", 2), ("a", 3)] {
-        fx.open(agent, review).await;
-        fx.asked(review).await.answer.send(green()).unwrap();
-        fx.updated(review).await;
-    }
+    fx.open_ready(&[("a", 1), ("b", 2), ("a", 3)]).await;
     fx.end(1, 0);
     fx.updated(3).await;
-    fx.asked(3).await.answer.send(green()).unwrap();
-    fx.updated(3).await;
+    fx.prove_green(3).await;
     fx.quiet().await;
     fx.end(3, 0);
     fx.quiet().await;
@@ -275,17 +290,7 @@ async fn an_out_of_date_run_is_not_shown() {
     let mut fx = Fixture::new();
     fx.open("b", 1).await;
     let old = fx.asked(1).await;
-    for review in [2, 3] {
-        fx.open("a", review).await;
-        // The agent's second review waits for its first one's run.
-        if review == 2 {
-            fx.asked(2).await.answer.send(green()).unwrap();
-            fx.updated(2).await;
-        } else {
-            fx.asked(3).await.answer.send(green()).unwrap();
-            fx.updated(3).await;
-        }
-    }
+    fx.open_ready(&[("a", 2), ("a", 3)]).await;
     fx.end(3, 1);
     fx.updated(2).await;
     let two = fx.asked(2).await;
@@ -293,32 +298,28 @@ async fn an_out_of_date_run_is_not_shown() {
     two.answer.send(green()).unwrap();
     tokio::time::sleep(QUIET).await;
     old.answer.send(untested()).unwrap();
-    fx.asked(1).await.answer.send(green()).unwrap();
-    let shown = fx.updated(1).await;
+    let shown = fx.prove_green(1).await;
     assert_eq!(shown["upsertNodes"].as_array().unwrap().len(), 3);
     fx.quiet().await;
 }
+
+#[path = "review_again_stale_tests.rs"]
+mod stale_tests;
 
 /// Undoing or redoing accepted code tests the open reviews of that project
 /// again. A review where nothing was accepted has nothing to undo.
 #[tokio::test]
 async fn undoing_accepted_code_tests_the_open_reviews_again() {
     let mut fx = Fixture::new();
-    for (agent, review) in [("a", 1), ("b", 2), ("c", 3)] {
-        fx.open(agent, review).await;
-        fx.asked(review).await.answer.send(green()).unwrap();
-        fx.updated(review).await;
-    }
+    fx.open_ready(&[("a", 1), ("b", 2), ("c", 3)]).await;
     fx.end(3, 0);
     fx.end(1, 1);
     fx.updated(2).await;
-    fx.asked(2).await.answer.send(green()).unwrap();
-    fx.updated(2).await;
+    fx.prove_green(2).await;
     for undone in [true, false] {
         fx.undo(1, undone);
         assert_eq!(fx.updated(2).await["upsertNodes"][0]["title"], AGAIN_TITLE);
-        fx.asked(2).await.answer.send(green()).unwrap();
-        fx.updated(2).await;
+        fx.prove_green(2).await;
     }
     fx.undo(3, true);
     fx.quiet().await;
@@ -334,8 +335,7 @@ async fn an_agents_reviews_take_turns() {
     fx.quiet().await;
     first.answer.send(green()).unwrap();
     fx.updated(1).await;
-    fx.asked(2).await.answer.send(green()).unwrap();
-    fx.updated(2).await;
+    fx.prove_green(2).await;
 }
 
 /// Closing the map stops the tests of that review, not what its end does to
@@ -343,17 +343,12 @@ async fn an_agents_reviews_take_turns() {
 #[tokio::test]
 async fn a_closed_map_is_not_tested_and_still_counts_when_accepted() {
     let mut fx = Fixture::new();
-    for (agent, review) in [("a", 1), ("b", 2), ("c", 3)] {
-        fx.open(agent, review).await;
-        fx.asked(review).await.answer.send(green()).unwrap();
-        fx.updated(review).await;
-    }
+    fx.open_ready(&[("a", 1), ("b", 2), ("c", 3)]).await;
     fx.reviews.tests.closed(&json!({ "flow": 1 }));
     fx.reviews.tests.closed(&json!({ "flow": 3 }));
     fx.end(1, 1);
     fx.updated(2).await;
-    fx.asked(2).await.answer.send(green()).unwrap();
-    fx.updated(2).await;
+    fx.prove_green(2).await;
     fx.quiet().await;
 }
 

@@ -137,6 +137,7 @@ impl TeamWaits {
             pause = if let Ok(now) = answer {
                 seen = Some(now.seen);
                 chats.opened.set(now.opened);
+                chats.opened.set_plans(now.teams.goals.clone(), now.woken);
                 {
                     let mut state = self.lock();
                     state.up = true;
@@ -346,6 +347,7 @@ impl TeamWaits {
     pub async fn refresh(&self, host: &Host, chats: &Chats, socket: &Daemon) {
         if let Ok(now) = running(socket, None).await {
             chats.opened.set(now.opened);
+            chats.opened.set_plans(now.teams.goals.clone(), now.woken);
             self.told(now.teams);
         }
         self.show_in_chats(host, chats);
@@ -477,6 +479,8 @@ fn of_task(
         }
         TaskState::Stuck => {
             let text = match task.closed().len() {
+                _ if task.fix.is_some() => format!("{}: a new text to read", task.id),
+                _ if task.is_stopped() => format!("{}: you stopped its agent", task.id),
                 0 | 1 => format!("{}: its agent gave up", task.id),
                 many => format!("{}: {many} agents gave up", task.id),
             };

@@ -19,6 +19,8 @@ const REVIEW_WORDS: &str = "review/words";
 const AGENT_SAYS: &str = "The agent says:";
 /// Opens the facts under it, which nobody but the harness wrote.
 const CHECKED: &str = "Checked, not from the agent:";
+/// The same once another AI says something in the node too.
+const CHECKED_ALONE: &str = "Checked, not from an AI:";
 /// The review's block in the chat while the agent writes.
 pub(crate) const WRITING: &str = "The agent is explaining this work…";
 /// Least room worth using after a node's facts, in characters.
@@ -150,6 +152,32 @@ pub(crate) fn with_fact(body: &str, line: &str) -> String {
         return clip(&facts, MAX_NODE_BODY_CHARS);
     }
     format!("{}\n\n{facts}", clip(words, room))
+}
+
+/// `body` with what another AI `found`, unproven, before the checked facts.
+/// When a node has no room for all, the facts stay, and what the agent says is
+/// cut first.
+pub(crate) fn with_found(body: &str, found: &str) -> String {
+    let checked = format!("{CHECKED}\n");
+    let (words, facts) = match body.split_once(&checked) {
+        Some((words, facts)) => (words.trim_end(), facts),
+        None => ("", body),
+    };
+    let after = if facts.is_empty() {
+        String::new()
+    } else {
+        format!("\n\n{CHECKED_ALONE}\n{facts}")
+    };
+    let room = MAX_NODE_BODY_CHARS.saturating_sub(after.chars().count());
+    if room < LEAST_ROOM {
+        return clip(&format!("{found}{after}"), MAX_NODE_BODY_CHARS);
+    }
+    let found = clip(found, room);
+    let left = room.saturating_sub(found.chars().count() + 2);
+    if words.is_empty() || left < LEAST_ROOM {
+        return found + &after;
+    }
+    format!("{}\n\n{found}{after}", clip(words, left))
 }
 
 /// What the agent says, cut to the room `facts` leave in a node, then them.

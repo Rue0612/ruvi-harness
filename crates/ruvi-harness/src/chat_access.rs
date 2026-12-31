@@ -13,7 +13,7 @@ use tokio::sync::oneshot;
 use super::asks::{Asked, NO_ANSWER, OVER, agent_of};
 use super::{Chats, Target};
 use crate::access_rows::{message, title, words};
-use crate::access_view::{Answer, send};
+use crate::access_view::{Allowed, Answer, Sends, send};
 use crate::chat_feed::Feed;
 use crate::confirm::{DENY, TITLE_LIMIT};
 use crate::team_asks::{OPEN_CHAT, OPEN_CHAT_LABEL};
@@ -134,7 +134,12 @@ impl Question {
                 Some(_) => return self.deny().await,
             }
             let (host, view) = (&self.host, &self.chats.access);
-            let asked = view.ask(host, self.target.socket.clone(), self.access.clone());
+            let asked = view.ask(
+                host,
+                self.target.socket.clone(),
+                self.access.clone(),
+                Sends::Now,
+            );
             let answer = tokio::select! {
                 answer = asked => answer,
                 gone = &mut gone => {
@@ -143,8 +148,12 @@ impl Question {
                 }
             };
             match answer {
-                Answer::Once(command) => return self.allowed("once", &command),
-                Answer::Always(command) => return self.allowed("in this project", &command),
+                Answer::Allowed(Allowed {
+                    command, always, ..
+                }) => {
+                    let how = if always { "in this project" } else { "once" };
+                    return self.allowed(how, &command);
+                }
                 Answer::Denied => return self.end(DENIED),
                 Answer::Back => {}
             }

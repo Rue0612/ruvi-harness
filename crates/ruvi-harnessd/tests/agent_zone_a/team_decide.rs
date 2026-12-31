@@ -3,7 +3,7 @@
 use ruvi_harnessd::supervisor::Supervisor;
 use serde_json::json;
 
-use super::team::{goal_now, on, task_now};
+use super::team::{goal_now, on, task_now, wait_for};
 
 /// The user changes the task `stuck` in the text of the plan, and nothing else.
 pub fn a_stuck_task_gets_the_users_text(sup: &Supervisor, stuck: &str) {
@@ -26,4 +26,19 @@ pub fn a_stuck_task_gets_the_users_text(sup: &Supervisor, stuck: &str) {
     );
     // That text is not the one it was read from any more.
     send("Make never answer 1", "Make never answer 3").unwrap_err();
+}
+
+/// The user gives `task` to a new agent while the one before still works.
+pub fn another_agent_takes_over(sup: &Supervisor, task: &str) {
+    let before = wait_for(sup, task, "working")["agent"].clone();
+    let its = json!({ "task": task, "agent": before });
+    on(sup, "team/replace_agent", &its).unwrap();
+    on(sup, "team/replace_agent", &its).unwrap_err();
+    let now = wait_for(sup, task, "working");
+    assert_ne!(now["agent"], before);
+    let closed = now["closed"].as_array().unwrap().last().unwrap();
+    assert_eq!(
+        (&closed["agent"], &closed["why"]),
+        (&before, &json!("stopped"))
+    );
 }

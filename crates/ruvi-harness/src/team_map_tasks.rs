@@ -11,8 +11,8 @@ use crate::agents_map_cards::{
 use crate::team_asks::asked;
 use crate::team_list::{Goal, GoalState, Task, TaskState};
 use crate::team_map_cards::{
-    ACCEPT, Card, DECIDE, RETRY, RISK, action, goal_actions, goal_card, goal_words, labelled,
-    tokens,
+    ACCEPT, Card, DECIDE, GO_ON_AGENT, PAUSE_AGENT, REPLACE, RETRY, RISK, STOP_AGENT, action,
+    goal_actions, goal_card, goal_words, labelled, tokens,
 };
 use crate::team_map_clashes::{clash_line, turn_line};
 use crate::team_map_drafts::{EDIT, PLAN, draft_lines, draft_word};
@@ -23,6 +23,9 @@ const MAX_SECTION: usize = 48;
 const NONE_YET: &str = "none yet";
 /// What a task of a paused goal waits for.
 const WITH_THE_GOAL: &str = "Goes on with the goal";
+/// What the card of an agent that the user paused says.
+const BY_THE_USER: &str = "You paused it";
+const PAUSES: &str = "Pauses when its turn ends";
 
 /// The word at the right end of a task's card, and its style.
 const fn task_word(state: TaskState) -> (&'static str, &'static str) {
@@ -48,6 +51,19 @@ fn is_held(goal: &Goal, task: &Task, agent: Option<&OnMap>) -> bool {
     task.state == TaskState::Working && goal.state == GoalState::Paused && agent.is_none()
 }
 
+/// Whether `agent` runs a turn, which ends before a pause begins.
+fn is_in_turn(agent: Option<&OnMap>) -> bool {
+    agent.is_some_and(OnMap::is_in_turn)
+}
+
+fn why_stuck(task: &Task) -> String {
+    if task.is_stopped() {
+        "You stopped its agent".to_owned()
+    } else {
+        format!("{} gave up", count(task.closed().len(), "agent"))
+    }
+}
+
 /// What a task does or waits for. `agent` is its agent, when that runs, and
 /// `owed` what this Ruvi has open from it.
 fn task_lines(
@@ -58,6 +74,14 @@ fn task_lines(
 ) -> Vec<Vec<Value>> {
     let one = |text: &str, style| vec![vec![span(text, style)]];
     let mut lines = match task.state {
+        TaskState::Working | TaskState::Paused if task.paused => one(
+            if is_in_turn(agent) {
+                PAUSES
+            } else {
+                BY_THE_USER
+            },
+            MUTED,
+        ),
         TaskState::Draft => draft_lines(task),
         TaskState::Working if is_held(goal, task, agent) => one(WITH_THE_GOAL, MUTED),
         TaskState::Working => {
@@ -70,10 +94,7 @@ fn task_lines(
             one(&format!("Needs you: {owed}"), WARN)
         }
         TaskState::Stuck => vec![
-            vec![span(
-                &format!("{} gave up", count(task.closed().len(), "agent")),
-                MUTED,
-            )],
+            vec![span(&why_stuck(task), MUTED)],
             vec![span("Needs you: decide", WARN)],
         ],
         TaskState::Done => one("You accepted it", MUTED),
@@ -113,6 +134,7 @@ pub fn task_card(
     let (word, style) = match task.state {
         TaskState::Draft => draft_word(task),
         _ if is_held(goal, task, agent) => task_word(TaskState::Paused),
+        TaskState::Working if task.paused && !is_in_turn(agent) => task_word(TaskState::Paused),
         state => task_word(state),
     };
     let last = task.closed().last().map(|closed| closed.agent.as_str());
@@ -161,6 +183,36 @@ fn task_actions(task: &Task, keys: &KeysConfig) -> Vec<Value> {
         actions.push(action(ACCEPT, "Mark it as done", &keys.accept_task));
     }
     actions.push(action(PLAN, "Read its page of the plan", ""));
+    actions.extend(steer_actions(task, keys));
+    actions
+}
+
+/// What the user can do with the agent of `task` alone, while it has
+/// something left to do.
+fn steer_actions(task: &Task, keys: &KeysConfig) -> Vec<Value> {
+    let at_work = task.agent.is_some()
+        && matches!(
+            task.state,
+            TaskState::Working
+                | TaskState::Joining
+                | TaskState::NeedsYes
+                | TaskState::Next
+                | TaskState::Paused
+        );
+    let mut actions = Vec::new();
+    if task.paused {
+        actions.push(action(GO_ON_AGENT, "Go on", &keys.pause_agent));
+    } else if at_work {
+        actions.push(action(PAUSE_AGENT, "Pause", &keys.pause_agent));
+    }
+    if at_work {
+        actions.push(action(STOP_AGENT, "Stop", &keys.stop_agent));
+        actions.push(action(
+            REPLACE,
+            "Give the task to a new agent",
+            &keys.retry_task,
+        ));
+    }
     actions
 }
 

@@ -110,3 +110,21 @@ async fn changed_files_stop_what_tests_the_old_ones() {
     fx.updated(1).await;
     fx.quiet().await;
 }
+
+/// A run that starts before the join ends would test the files from before,
+/// and show that as the result of the ones from now.
+#[tokio::test]
+async fn nothing_is_tested_until_the_review_is_joined() {
+    let mut fx = Fixture::new();
+    fx.open("a", 1).await;
+    let going = fx.asked(1).await;
+    std::fs::write(fx.dir.path().join("a.rs"), MOVED).unwrap();
+    fx.reviews.tests.again(&fx.host, &[1]);
+    let update = fx.joined(1).await;
+    going.answer.send(cut_short()).unwrap();
+    fx.quiet().await;
+    fx.reply_ok(&update);
+    fx.updated(1).await;
+    fx.prove_green(1).await;
+    fx.quiet().await;
+}

@@ -89,7 +89,7 @@ fn review(dir: &Path) -> Arc<OpenedReview> {
         nodes: Vec::new(),
         accepted: Accepted::default(),
         outcomes: crate::outcome::Outcomes::default(),
-        mutations: crate::review_mutants::Mutations::default(),
+        checks: crate::review_checks::Checks::default(),
         pull: crate::review_pull_text::Pull::default(),
     })
 }

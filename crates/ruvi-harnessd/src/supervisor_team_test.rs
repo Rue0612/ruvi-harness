@@ -14,7 +14,7 @@ use ruvi_harness_sandbox::{CargoShimDecision, RunStop, classify_cargo};
 
 use crate::agent_zone_c::{CommandConsole, ConsoleRun};
 use crate::agents::AgentSlot;
-use crate::git_reader::{GitReader, ObjectId, TreeListing};
+use crate::git_reader::{ObjectId, ObjectReader, TreeListing};
 use crate::proofs::locate;
 use crate::proofs::run::test_args;
 use crate::supervisor::{
@@ -78,7 +78,7 @@ impl Supervisor {
         plan: &Plan,
     ) -> Result<(), RpcError> {
         let head = store.head().map_err(err_code(WORKTREE_ERROR))?;
-        let mut reader = self.object_reader(store)?;
+        let mut reader = self.shared_store_reader(store);
         let listing = files_of(&mut reader, &head).map_err(|err| (REVIEW_ERROR, err))?;
         // One that is saved and not committed is the user's too.
         let taken = |item: &Item| {
@@ -184,7 +184,7 @@ impl Supervisor {
         place: &TestPlace<'_>,
     ) -> Result<Option<Ran>, String> {
         let text = |err: crate::worktrees::WorktreeError| err.to_string();
-        let mut reader = self.object_reader(store).map_err(|(_, err)| err)?;
+        let mut reader = self.shared_store_reader(store);
         let listing = files_of(&mut reader, commit)?;
         let crates = crate_infos(&mut reader, &listing);
         let key = SymbolKey {
@@ -241,7 +241,10 @@ pub(crate) fn open(supervisor: &Supervisor, root: &Path) -> Result<WorktreeStore
     WorktreeStore::open(root, supervisor.collective.data_dir()).map_err(|err| err.to_string())
 }
 
-pub(crate) fn files_of(reader: &mut GitReader, commit: &str) -> Result<TreeListing, String> {
+pub(crate) fn files_of(
+    reader: &mut impl ObjectReader,
+    commit: &str,
+) -> Result<TreeListing, String> {
     let commit = ObjectId::parse(commit).map_err(|err| err.to_string())?;
     let tree = reader.tree_of(commit).map_err(|err| err.to_string())?;
     reader.list_tree(tree).map_err(|err| err.to_string())

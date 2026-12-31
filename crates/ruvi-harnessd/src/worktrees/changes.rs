@@ -19,6 +19,15 @@ use crate::git::{Git, GitError};
 /// `git status --porcelain` prefix of an untracked path.
 const UNTRACKED_PREFIX: &str = "?? ";
 
+/// Explicit status flags so `status.showUntrackedFiles` cannot hide a path
+/// that `git add --all` would still take.
+const STATUS_ARGS: &[&str] = &[
+    "status",
+    "--porcelain",
+    "--untracked-files=normal",
+    "--ignore-submodules=all",
+];
+
 /// Start of the `git ls-files --stage` line of a repository inside the
 /// worktree (a submodule, or one the agent made).
 const NESTED_ENTRY_PREFIX: &str = "160000 ";
@@ -32,17 +41,20 @@ pub(super) struct Changes {
     pub(super) excludes: Vec<String>,
 }
 
+/// Whether the worktree at `root` has any uncommitted change other than a
+/// sandbox mount placeholder. Avoids scanning the git index for nested
+/// repositories when the caller does not need `git add` excludes.
+pub(super) fn is_dirty(git: &Git, root: &Path) -> Result<bool, WorktreeError> {
+    let status = run_reading_all(git, root, STATUS_ARGS)?;
+    let status = String::from_utf8_lossy(&status);
+    Ok(status
+        .lines()
+        .any(|line| mount_placeholder_path(line, root).is_none()))
+}
+
 /// Reads the changes of the worktree at `root`.
 pub(super) fn changes(git: &Git, root: &Path) -> Result<Changes, WorktreeError> {
-    // Explicit, so `status.showUntrackedFiles` cannot hide a path from here
-    // that `git add --all` would still take.
-    let args = [
-        "status",
-        "--porcelain",
-        "--untracked-files=normal",
-        "--ignore-submodules=all",
-    ];
-    let status = run_reading_all(git, root, &args)?;
+    let status = run_reading_all(git, root, STATUS_ARGS)?;
     let status = String::from_utf8_lossy(&status);
     let mut dirty = false;
     let mut excludes: Vec<String> = nested_repositories(git)?
@@ -50,17 +62,21 @@ pub(super) fn changes(git: &Git, root: &Path) -> Result<Changes, WorktreeError> 
         .map(|p| exclude(p))
         .collect();
     for line in status.lines() {
-        match line.strip_prefix(UNTRACKED_PREFIX) {
-            Some(path)
-                if PROTECTED_WORKTREE_FILES.contains(&path)
-                    && is_mount_placeholder(&root.join(path)) =>
-            {
-                excludes.push(exclude(path));
-            }
-            _ => dirty = true,
+        if let Some(path) = mount_placeholder_path(line, root) {
+            excludes.push(exclude(path));
+        } else {
+            dirty = true;
         }
     }
     Ok(Changes { dirty, excludes })
+}
+
+/// Returns the relative path when `line` is an untracked sandbox mount
+/// placeholder under `root`.
+fn mount_placeholder_path<'a>(line: &'a str, root: &Path) -> Option<&'a str> {
+    let path = line.strip_prefix(UNTRACKED_PREFIX)?;
+    (PROTECTED_WORKTREE_FILES.contains(&path) && is_mount_placeholder(&root.join(path)))
+        .then_some(path)
 }
 
 /// The pathspec that leaves out exactly `path`.
@@ -122,4 +138,50 @@ pub(super) fn paths(git: &Git, root: &Path) -> Result<Vec<String>, WorktreeError
         Some(path.to_owned())
     });
     Ok(paths.collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use ruvi_harness_sandbox::PROTECTED_WORKTREE_FILES;
+
+    use super::*;
+    use crate::git::trace;
+    use crate::test_agent::fixture;
+    use crate::worktrees::WorktreeStore;
+
+    #[test]
+    fn has_uncommitted_matches_changes_dirty_without_ls_files() {
+        let fx = fixture();
+        let store = WorktreeStore::open(&fx.repo, fx.sup.collective.data_dir()).unwrap();
+        let own = store.create("claude").unwrap();
+        let git = store.worktree_git(&own).unwrap();
+
+        let check = |expected: bool, label: &str| {
+            let (fast, calls) = trace::capture(|| store.has_uncommitted(&own).unwrap());
+            let full = changes(&git, &own.path).unwrap().dirty;
+            assert_eq!(fast, expected, "{label}: has_uncommitted");
+            assert_eq!(fast, full, "{label}: parity with changes::changes().dirty");
+            let ls_files = calls
+                .iter()
+                .filter(|args| args.first().map(String::as_str) == Some("ls-files"))
+                .count();
+            assert_eq!(ls_files, 0, "{label}: must never spawn git ls-files");
+        };
+
+        check(false, "clean worktree");
+
+        // An empty read-only protected file is a sandbox mount placeholder.
+        let placeholder = own.path.join(PROTECTED_WORKTREE_FILES[0]);
+        fs::write(&placeholder, b"").unwrap();
+        let mut perms = fs::metadata(&placeholder).unwrap().permissions();
+        perms.set_readonly(true);
+        fs::set_permissions(&placeholder, perms).unwrap();
+        check(false, "mount placeholder only");
+
+        // A real untracked file makes the worktree dirty.
+        fs::write(own.path.join("real.rs"), "fn real() {}\n").unwrap();
+        check(true, "untracked work file alongside placeholder");
+    }
 }

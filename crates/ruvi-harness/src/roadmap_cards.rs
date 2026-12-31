@@ -96,6 +96,9 @@ pub struct Task {
     /// The id of the team it is for.
     #[serde(default)]
     pub team: Option<String>,
+    /// The number of the decision it follows.
+    #[serde(default)]
+    pub adr: Option<String>,
 }
 
 impl Task {
@@ -110,12 +113,37 @@ impl Task {
     }
 }
 
+/// A decision of the project, as `roadmap/decisions` tells it.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct Decision {
+    pub number: String,
+    pub title: String,
+    /// Its file, from the project's root.
+    pub path: String,
+}
+
+/// The project's decisions, the newest first.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+pub struct Decisions {
+    pub decisions: Vec<Decision>,
+    /// How many older ones there are.
+    pub more: usize,
+}
+
+impl Decisions {
+    /// How many there are.
+    pub fn all(&self) -> usize {
+        self.decisions.len() + self.more
+    }
+}
+
 /// The tasks of a project, in the order of its plan.
 #[derive(Clone, Debug, Default)]
 pub struct Plan {
     rows: Vec<Row>,
     /// The place of each task, by its number and its id.
     places: HashMap<String, usize>,
+    decided: Decisions,
 }
 
 impl Plan {
@@ -125,7 +153,20 @@ impl Plan {
             let names = [&task.number, &task.id].into_iter().flatten();
             places.extend(names.map(|name| (name.clone(), at)));
         }
-        Self { rows, places }
+        Self {
+            rows,
+            places,
+            decided: Decisions::default(),
+        }
+    }
+
+    /// The same plan beside the project's decisions.
+    pub fn with(self, decided: Decisions) -> Self {
+        Self { decided, ..self }
+    }
+
+    pub fn decided(&self) -> &Decisions {
+        &self.decided
     }
 
     pub fn rows(&self) -> &[Row] {

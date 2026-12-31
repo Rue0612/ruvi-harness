@@ -20,7 +20,7 @@ use crate::backend::{AgentEvent, TurnHooks};
 use crate::hidden_chars::show_hidden;
 use crate::peer::{AGENT_OUTPUT, PeerAsk};
 use crate::project_chat::PROJECT_CHAT;
-use crate::project_chat::opened::OPENED_OUTPUT;
+use crate::project_chat::opened::{OPENED_OUTPUT, WOKE_OUTPUT};
 use crate::project_chat::tools::TOOL_OPEN_AGENT;
 
 /// Most output text in one `agent/output` notification, in bytes.
@@ -38,6 +38,8 @@ enum OutputKind {
     Status,
     /// An agent that the turn opened.
     Opened,
+    /// Why the project's chat answers although the user wrote nothing.
+    Woke,
 }
 
 impl OutputKind {
@@ -47,6 +49,7 @@ impl OutputKind {
             Self::Tool => "tool",
             Self::Status => "status",
             Self::Opened => OPENED_OUTPUT,
+            Self::Woke => WOKE_OUTPUT,
         }
     }
 }
@@ -82,9 +85,11 @@ impl<'a, 'p> TurnRelay<'a, 'p> {
     }
 
     /// Asks the user whether one agent or a team does the work. Choosing
-    /// writes nothing, so a Plan turn asks too.
+    /// writes nothing, so a Plan turn asks too, and so does the project's
+    /// chat, which asks for no permission.
     pub fn choose(&mut self, question: &TeamQuestion) -> Option<TeamChoice> {
-        let peer = self.peer.as_deref_mut().filter(|_| self.confirm)?;
+        let may_ask = self.confirm || self.ctx.info.id == PROJECT_CHAT;
+        let peer = self.peer.as_deref_mut().filter(|_| may_ask)?;
         let _asking = self.ctx.activity.asking(&PermissionRequest {
             tool: TOOL_PROPOSE_TEAM.to_owned(),
             summary: String::new(),
@@ -106,6 +111,13 @@ impl<'a, 'p> TurnRelay<'a, 'p> {
     /// has to show it.
     pub fn opened(&mut self, agent: &str) {
         self.notify(OutputKind::Opened, agent);
+    }
+
+    /// Says `why` the turn runs, when that is no message of the user.
+    pub fn woke(&mut self, why: Option<&str>) {
+        if let Some(why) = why {
+            self.notify(OutputKind::Woke, why);
+        }
     }
 
     /// Shows `line`, which the harness wrote, as a notice in the chat.

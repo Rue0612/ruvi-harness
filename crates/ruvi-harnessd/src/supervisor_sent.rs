@@ -11,6 +11,7 @@ use crate::agent_accepted::AcceptedFile;
 use crate::agent_surgical::confined;
 use crate::chats::ChatKey;
 use crate::chats::sent::SentCode;
+use crate::git_reader::ObjectReader;
 use crate::join::JoinOutcome;
 use crate::review::MAX_REVIEW_BYTES;
 use crate::supervisor::{REVIEW_ERROR, RpcError, Supervisor, WORKTREE_ERROR, err_code};
@@ -43,7 +44,7 @@ impl Supervisor {
             if here == file.before {
                 return true;
             }
-            let joiner = joiner.get_or_insert_with(|| self.joiner(self.object_reader(store)?));
+            let joiner = joiner.get_or_insert_with(|| self.joiner(self.shared_store_reader(store)));
             !joiner
                 .as_ref()
                 .is_ok_and(|joiner| changes_nothing(joiner, file, here.as_deref()))
@@ -75,10 +76,10 @@ impl Supervisor {
 
     /// `files`, a commit of `photo`, with the code of `sent` that it lacks,
     /// as another commit there. When a file can't be joined, answers those.
-    pub(crate) fn with_sent(
+    pub(crate) fn with_sent<R: ObjectReader>(
         &self,
         photo: &Photo<'_>,
-        joiner: &mut Joiner,
+        joiner: &mut Joiner<R>,
         files: String,
         sent: &[AcceptedFile],
     ) -> Result<Result<String, Vec<Held>>, RpcError> {
@@ -119,7 +120,11 @@ impl Supervisor {
 }
 
 /// Whether `here`, the user's text, has the change of `file` already.
-fn changes_nothing(joiner: &Joiner, file: &AcceptedFile, here: Option<&str>) -> bool {
+fn changes_nothing<R: ObjectReader>(
+    joiner: &Joiner<R>,
+    file: &AcceptedFile,
+    here: Option<&str>,
+) -> bool {
     let sides = [file.before.as_deref(), here, file.after.as_deref()];
     match joiner.join_texts(&file.path, sides) {
         Ok(JoinOutcome::Joined { text, .. }) => Some(text.as_str()) == here,
