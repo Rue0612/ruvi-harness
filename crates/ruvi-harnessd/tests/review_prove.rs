@@ -15,6 +15,7 @@ mod service;
 
 const MANIFEST: &str = "[package]\nname = \"probe\"\nversion = \"0.1.0\"\nedition = \"2021\"\n";
 const LIB: &str = "src/lib.rs";
+const GONE: &str = "src/gone.rs";
 const LIB_OLD: &str = "#![deny(warnings)]\n\npub fn half(n: u32) -> u32 {\n    n / 2\n}\n";
 const LIB_NEW: &str = "#![deny(warnings)]\n\npub fn half(n: u32) -> u32 {\n    n / 3\n}\n\npub fn twice(n: u32) -> u32 {\n    n + 2\n}\n";
 
@@ -47,6 +48,7 @@ fn a_test_runs_on_both_sides_of_the_change() {
     fs::create_dir(repo.join("src")).expect("src");
     fs::write(repo.join("Cargo.toml"), MANIFEST).expect("manifest");
     fs::write(repo.join(LIB), LIB_OLD).expect("lib");
+    fs::write(repo.join(GONE), "").expect("a file to delete");
     git(repo, &["add", "-A"]);
     git(repo, &["commit", "-q", "--no-verify", "-m", "base"]);
     let supervisor = Supervisor::new(data_dir.path(), GlobalQuotas::default())
@@ -60,6 +62,7 @@ fn a_test_runs_on_both_sides_of_the_change() {
     let id = worktree["id"].as_str().expect("id");
     let path = PathBuf::from(worktree["path"].as_str().expect("path"));
     fs::write(path.join(LIB), LIB_NEW).expect("new lib");
+    fs::remove_file(path.join(GONE)).expect("delete a file");
     let agent = json!({ "repoPath": repo, "id": id });
     let prepared = call(&supervisor, "review/prepare", &agent);
     let commits = &prepared["result"];
@@ -94,6 +97,16 @@ fn a_test_runs_on_both_sides_of_the_change() {
     assert_eq!(results[0]["failed"], failed, "{answer}");
     assert_eq!(answer["result"]["errors"], json!([]), "{answer}");
     assert_eq!(fs::read_to_string(path.join(LIB)).expect("lib"), LIB_NEW);
+
+    // A problem in a file that the change deletes stops no other test.
+    params["tests"] = json!([
+        { "path": GONE, "test": "x();" },
+        test("assert_eq!(half(6), 3);\n"),
+    ]);
+    let answer = call(&supervisor, "review/prove", &params);
+    let results = &answer["result"]["results"];
+    assert_eq!(results[0]["outcome"], "unproven", "{answer}");
+    assert_eq!(results[1]["outcome"], "failsNow", "{answer}");
 
     // The map was closed before the tests began.
     call(

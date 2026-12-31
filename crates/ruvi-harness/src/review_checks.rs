@@ -219,9 +219,9 @@ impl Checks {
 
 /// An open map, for the check that runs on it.
 pub(crate) struct OpenMap {
-    checks: Checks,
+    pub checks: Checks,
     pub host: Host,
-    flow: Value,
+    pub flow: Value,
     /// The name of the check's run to the daemon.
     pub run: String,
 }

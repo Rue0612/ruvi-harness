@@ -1,6 +1,13 @@
+use std::io::{BufRead, BufReader, Write};
+
+use ruvi_harnessd::socket::{DEFAULT_SOCKET_NAME, DaemonSocket};
+use ruvi_harnessd::walkthrough::FIND_ACTION_ID;
+use ruvi_plugin_sdk::tokio::host::Host;
 use serde_json::json;
 
 use super::*;
+use crate::chat::Target;
+use crate::review_checks::Checks;
 
 fn plan() -> Value {
     json!({
@@ -169,6 +176,7 @@ fn a_proof_says_what_the_harness_saw() {
         { "outcome": "passes", "failed": null },
     ]);
     problems.proven(&tested, Ok(json!({ "results": results, "errors": [] })));
+    problems.proving = false;
     assert_eq!(problems.hint(true), RUNNING_HINT);
     assert_eq!(problems.untested(), []);
     let mut shown = Nodes::new();
@@ -207,4 +215,74 @@ fn tests_that_did_not_run_say_why_and_prove_nothing() {
         problems.notes,
         ["Tests of problems did not run: no sandbox."]
     );
+    // They run again with the next search, and then that is no longer true.
+    assert_eq!(problems.untested(), tested);
+    problems.start_proving();
+    assert_eq!(problems.notes, [] as [String; 0]);
+}
+
+/// Tests that could not run come again with those of the next search, so there
+/// can be more than the daemon takes at once.
+#[tokio::test]
+async fn many_tests_go_in_calls_that_the_daemon_takes() {
+    const FOUND: usize = MAX_FINDINGS + 1;
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join(DEFAULT_SOCKET_NAME);
+    let listener = DaemonSocket::bind(&socket).unwrap();
+    let checks = Checks::default();
+    let flow = json!({ "nodes": [], "actions": [{ "id": FIND_ACTION_ID }] });
+    let target = Target {
+        id: "a-1".to_owned(),
+        project_root: ".".into(),
+        socket: socket.into(),
+    };
+    checks.opened(&json!(1), &target, ("b", "h"), &flow);
+    let (tx, mut asked) = tokio::sync::mpsc::unbounded_channel();
+    let map = OpenMap {
+        checks,
+        host: Host::new(tx),
+        flow: json!(1),
+        run: "r-1".to_owned(),
+    };
+    let editor = map.host.clone();
+    tokio::spawn(async move {
+        while let Some(update) = asked.recv().await {
+            editor.complete(&json!({ "jsonrpc": "2.0", "id": update["id"], "result": {} }));
+        }
+    });
+    let found: Vec<Value> = (0..FOUND)
+        .map(|n| json!({ "node": null, "path": "a.rs", "line": n, "text": "Wrong.", "test": "x();" }))
+        .collect();
+    let answer = json!({ "findings": found, "read": 1, "total": 1 });
+    map.show(|open| open.problems.add(&reader(), &answer, &json!(0)))
+        .await;
+    let daemon = tokio::task::spawn_blocking(move || {
+        [(); 2].map(|()| {
+            let mut stream = listener.accept().unwrap();
+            let mut line = String::new();
+            BufReader::new(stream.try_clone().unwrap())
+                .read_line(&mut line)
+                .unwrap();
+            let request: Value = serde_json::from_str(&line).unwrap();
+            assert_eq!(request["method"], PROVE);
+            assert_eq!(request["params"]["run"], "r-1");
+            let tests = request["params"]["tests"].as_array().unwrap().len();
+            let results = vec![json!({ "outcome": "failsNow", "failed": null }); tests];
+            let result = json!({ "results": results, "errors": [] });
+            let reply = json!({ "jsonrpc": "2.0", "id": request["id"], "result": result });
+            writeln!(stream, "{reply}").unwrap();
+            tests
+        })
+    });
+    let work = Reviewed {
+        target,
+        base: "b".to_owned(),
+        head: "h".to_owned(),
+    };
+
+    prove(&map, &work).await;
+
+    assert_eq!(daemon.await.unwrap(), [MAX_FINDINGS, FOUND - MAX_FINDINGS]);
+    let left = map.look(|open| (open.problems.untested().len(), open.problems.proving));
+    assert_eq!(left, Some((0, false)));
 }

@@ -114,14 +114,17 @@ impl Supervisor {
         let new = tree(head).map_err(err_code(REVIEW_ERROR))?;
         let mut claims = Vec::new();
         for Test { path, test } in tests {
-            // Only a file of the change's tree: the path can't leave it.
-            let text = text_at(&mut reader, &new, &path)
-                .ok_or_else(|| (INVALID_PARAMS, format!("no text at {path}")))?;
+            // Only a file of either tree: the path can't leave them. One that
+            // the change deletes has no code to test, and stops no other test.
+            let [old, new] = [&old, &new].map(|tree| text_at(&mut reader, tree, &path));
+            if old.is_none() && new.is_none() {
+                return Err((INVALID_PARAMS, format!("no text at {path}")));
+            }
             claims.push(Claim {
-                old: text_at(&mut reader, &old, &path),
-                new: text,
                 path,
                 test,
+                old,
+                new,
             });
         }
         let crates = crate_infos(&mut reader, &new);

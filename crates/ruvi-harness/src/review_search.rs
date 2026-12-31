@@ -3,6 +3,7 @@
 //! with the tokens and the sites, and only then spends. What it says goes on
 //! the boxes it is about. It accepts and rejects nothing.
 
+use ruvi_harnessd::search::MAX_FINDINGS;
 use ruvi_harnessd::spend_format::format_tokens;
 use ruvi_harnessd::walkthrough::{FIND_HINT, SUMMARY_NODE_ID};
 use ruvi_plugin_sdk::protocol::{
@@ -29,6 +30,8 @@ const RUNNING_HINT: &str = "looking for problems…";
 const PROVING_HINT: &str = "testing what the AI found…";
 /// The same after a search that failed, whose reason is on the first box.
 const FAILED_HINT: &str = "find problems (failed: see the first box)";
+/// What the first box says when tests of problems could not run, before why.
+const NOT_RUN: &str = "Tests of problems did not run";
 /// The style of what the first box says of problems in no box.
 const MORE_STYLE: &str = "warn";
 /// The kind and the tag of a box with a proven problem.
@@ -114,12 +117,19 @@ async fn prove(map: &OpenMap, work: &Reviewed) {
         return;
     };
     let mut params = work.params();
-    let test = |finding: &Finding| json!({ "path": finding.path, "test": finding.test });
     params["run"] = json!(map.run);
-    params["tests"] = tested.iter().map(test).collect();
-    map.show(|open| open.problems.proving = true).await;
-    let answer = call(work, PROVE, params).await;
-    map.show(|open| open.problems.proven(&tested, answer)).await;
+    map.show(|open| open.problems.start_proving()).await;
+    // Those of a search whose tests could not run come again with the next.
+    for tested in tested.chunks(MAX_FINDINGS) {
+        params["tests"] = tested.iter().map(Finding::to_test).collect();
+        let answer = call(work, PROVE, params.clone()).await;
+        let ran = answer.is_ok();
+        map.show(|open| open.problems.proven(tested, answer)).await;
+        if !ran {
+            break;
+        }
+    }
+    map.show(|open| open.problems.proving = false).await;
 }
 
 async fn call(work: &Reviewed, method: &'static str, params: Value) -> Result<Value, String> {
@@ -294,10 +304,15 @@ impl Problems {
         self.found.iter().filter(untested).cloned().collect()
     }
 
+    /// The tests run again, so what stopped them before is no longer true.
+    fn start_proving(&mut self) {
+        self.proving = true;
+        self.notes.retain(|note| !note.starts_with(NOT_RUN));
+    }
+
     /// Takes what the harness saw when it ran the tests of `tested`. One whose
     /// own test passes shows no problem, so it goes, and is counted.
     fn proven(&mut self, tested: &[Finding], answer: Result<Value, String>) {
-        self.proving = false;
         let answer = answer.unwrap_or_else(|why| json!({ "errors": [why] }));
         take_proofs(&mut self.found, tested, &answer);
         let before = self.found.len();
@@ -310,8 +325,10 @@ impl Problems {
         if let Some(why) = answer["errors"][0].as_str() {
             let why = clean(why);
             let why = why.trim_end_matches('.');
-            self.notes
-                .push(format!("Tests of problems did not run: {why}."));
+            let note = format!("{NOT_RUN}: {why}.");
+            if !self.notes.contains(&note) {
+                self.notes.push(note);
+            }
         }
     }
 

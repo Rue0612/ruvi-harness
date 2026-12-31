@@ -60,8 +60,8 @@ pub struct Claim {
     pub test: String,
     /// The file before the change, if it was there.
     pub old: Option<String>,
-    /// The file after it.
-    pub new: String,
+    /// The file after it, if it still is there.
+    pub new: Option<String>,
 }
 
 /// What the runs of a test show.
@@ -146,8 +146,8 @@ fn twice(
     tree: &dyn ProvingTree,
 ) -> Result<(TestRun, String), String> {
     let code = match side {
-        Side::Old => claim.old.as_deref(),
-        Side::New => Some(claim.new.as_str()),
+        Side::Old => &claim.old,
+        Side::New => &claim.new,
     };
     let Some(code) = code else {
         return Ok((TestRun::BuildFailed, String::new()));
@@ -206,7 +206,7 @@ fn failed_line(output: &str, claim: &Claim) -> Option<String> {
         let (path, number) = place.rsplit_once(':')?;
         claim.path.ends_with(path).then(|| number.parse().ok())?
     })?;
-    let first = before_test(&claim.new).lines().count() + 1;
+    let first = before_test(claim.new.as_deref()?).lines().count() + 1;
     let at = usize::checked_sub(number, first)?;
     let mut failed = clip(claim.test.lines().nth(at)?.trim(), MAX_FAILED_CHARS);
     let sides = lines.take_while(|line| !line.contains(PANICKED_AT));

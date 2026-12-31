@@ -60,7 +60,7 @@ fn claim() -> Claim {
         path: PATH.to_owned(),
         test: "let words = words(\"a\\tb\");\nassert_eq!(words, 1);\n".to_owned(),
         old: Some("fn words() {}".to_owned()),
-        new: "fn words() {}".to_owned(),
+        new: Some("fn words() {}".to_owned()),
     }
 }
 
@@ -128,6 +128,18 @@ fn a_new_file_has_no_old_code_to_run() {
     };
     let verdict = &prove(&[claim], &crates(), &tree).0[0];
     assert_eq!(verdict.outcome, Outcome::FailsOnNew);
+}
+
+#[test]
+fn a_deleted_file_has_no_code_to_test() {
+    let tree = tree(&[], &[]);
+    let claim = Claim {
+        new: None,
+        ..claim()
+    };
+    let (verdicts, errors) = prove(&[claim], &crates(), &tree);
+    assert_eq!(verdicts[0].outcome, Outcome::Unproven);
+    assert_eq!(errors, [] as [String; 0]);
 }
 
 #[test]

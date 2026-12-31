@@ -2,7 +2,7 @@
 //! (`docs/reviewer-design.md` §5), in the words of the map.
 
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::chat_output::clean;
 
@@ -60,6 +60,11 @@ impl Finding {
     pub(crate) fn same(&self, other: &Self) -> bool {
         let key = |f: &Self| (f.path.clone(), f.line, f.text.clone(), f.by.clone());
         key(self) == key(other)
+    }
+
+    /// Its test, as the daemon takes it.
+    pub(crate) fn to_test(&self) -> Value {
+        json!({ "path": self.path, "test": self.test })
     }
 
     pub(crate) fn outcome(&self) -> Outcome {
