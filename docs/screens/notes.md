@@ -14,7 +14,7 @@ To read what agents are told about the project, put a note right, and delete one
 
 The newest note first: its title, who wrote it and how long ago. Under the list is the text of the selected one, with its places, and it changes as you move. With no notes, one line says where they come from.
 
-![The notes of a project](https://raw.githubusercontent.com/Rue0612/ruvi-media/45e5eab4eac7548512213ed7efb814a378aa8f16/ruvi-harness/kept-notes/list.png)
+![The notes of a project](https://raw.githubusercontent.com/Rue0612/ruvi-media/ce38df80c0ee456fa45d5a664a15d40419ad27c6/ruvi-harness/stitch-round-2026-12-31/423-notes.png)
 
 ### 2. A note that no agent gets
 
