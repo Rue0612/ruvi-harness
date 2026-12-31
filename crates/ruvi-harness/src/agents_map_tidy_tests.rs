@@ -185,3 +185,61 @@ async fn the_keys_work_again_after_a_press_that_moves_nothing() {
         assert_eq!(told["message"], "the map is tidy already");
     }
 }
+
+/// An open map of the project that can be tidied, with a daemon nobody is at.
+fn open_map(flow: u64, tidy: Option<Tidy>) -> crate::agents_map::Open {
+    crate::agents_map::Open {
+        flow,
+        agents: std::collections::HashMap::new(),
+        elsewhere: std::collections::HashMap::new(),
+        teams: std::collections::HashMap::new(),
+        tidy,
+        tasks: std::collections::HashMap::new(),
+        socket: PathBuf::from("/nowhere/daemon.sock").into(),
+    }
+}
+
+#[tokio::test]
+async fn a_put_back_that_fails_can_be_pressed_again() {
+    use crate::test_daemon::Ruvi;
+
+    let mut ruvi = Ruvi::new();
+    let agents_map = AgentsMap::default();
+    let tidy = Tidy {
+        goals: vec!["g".to_owned()],
+        ..Tidy::default()
+    };
+    *agents_map.lock() = Some(open_map(1, Some(tidy)));
+    agents_map.undo().push(Born {
+        root: PathBuf::from("/p"),
+        teams: std::collections::BTreeMap::new(),
+        goals: std::collections::BTreeMap::from([("g".to_owned(), 2)]),
+    });
+    let host = ruvi.host.clone();
+    let answer = json!(null);
+    let ((), told) = tokio::join!(agents_map.untidy(&host), ruvi.take("ui/notify", &answer));
+    let message = told["message"].as_str().unwrap();
+    assert!(
+        message.starts_with("the map was not put back:"),
+        "{message}"
+    );
+    assert_eq!(agents_map.undo().len(), 1);
+}
+
+#[tokio::test]
+async fn a_press_does_not_give_its_map_to_one_opened_meanwhile() {
+    use crate::test_daemon::Ruvi;
+
+    let mut ruvi = Ruvi::new();
+    let agents_map = AgentsMap::default();
+    *agents_map.lock() = Some(open_map(1, Some(Tidy::default())));
+    let host = ruvi.host.clone();
+    let answer = json!(null);
+    // `join!` starts the press first, so the other map opens while it works.
+    let ((), (), _) = tokio::join!(
+        agents_map.tidy(&host),
+        async { *agents_map.lock() = Some(open_map(2, None)) },
+        ruvi.take("ui/notify", &answer)
+    );
+    assert!(agents_map.lock().as_ref().unwrap().tidy.is_none());
+}

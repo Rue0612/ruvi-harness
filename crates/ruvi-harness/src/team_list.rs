@@ -293,12 +293,6 @@ impl Task {
 }
 
 impl Teams {
-    /// What `agent` asked access for.
-    pub fn access_of(&self, (root, id): &Agent) -> impl Iterator<Item = &Access> {
-        let its = move |access: &&Access| access.repo_root == *root && access.id == *id;
-        self.access.iter().filter(its)
-    }
-
     /// The task that `agent` has, or gave up on.
     pub fn task_of(&self, (root, id): &Agent) -> Option<(&Goal, &Task)> {
         let has = |task: &&Task| {

@@ -57,18 +57,19 @@ async fn move_cards(socket: Daemon, born: Born) -> Result<(), String> {
 }
 
 impl AgentsMap {
-    /// The project's map as drawn now, and the daemon's socket. Taken, so
-    /// that a second press waits for the map to be drawn again.
-    fn drawn(&self) -> Option<(Tidy, Daemon)> {
+    /// The project's map as drawn now, its flow and the daemon's socket.
+    /// Taken, so that a second press waits for the map to be drawn again.
+    fn drawn(&self) -> Option<(u64, Tidy, Daemon)> {
         let mut open = self.lock();
         let open = open.as_mut()?;
-        Some((open.tidy.take()?, open.socket.clone()))
+        Some((open.flow, open.tidy.take()?, open.socket.clone()))
     }
 
     /// Gives `tidy` back when no card moved: the map is not drawn again then,
-    /// and its keys have to go on working.
-    fn not_moved(&self, tidy: Tidy) {
-        if let Some(open) = self.lock().as_mut() {
+    /// and its keys have to go on working. A map opened meanwhile is another
+    /// `flow`, which keeps its own.
+    fn not_moved(&self, flow: u64, tidy: Tidy) {
+        if let Some(open) = self.lock().as_mut().filter(|open| open.flow == flow) {
             open.tidy.get_or_insert(tidy);
         }
     }
@@ -93,7 +94,7 @@ impl AgentsMap {
 
     /// Moves the few cards that make the map read best.
     pub async fn tidy(&self, host: &Host) {
-        let Some((tidy, socket)) = self.drawn() else {
+        let Some((flow, tidy, socket)) = self.drawn() else {
             return;
         };
         let (found, tidy) = match tokio::task::spawn_blocking(move || (tidy.moves(), tidy)).await {
@@ -102,7 +103,7 @@ impl AgentsMap {
             Err(_) => return,
         };
         let Some((moved, back)) = found else {
-            self.not_moved(tidy);
+            self.not_moved(flow, tidy);
             let message = "the map is tidy already".to_owned();
             return show(host, true, Level::Info, message).await;
         };
@@ -110,7 +111,7 @@ impl AgentsMap {
         self.undo().push(back);
         if let Err(err) = move_cards(socket, moved).await {
             self.undo().pop();
-            self.not_moved(tidy);
+            self.not_moved(flow, tidy);
             let message = format!("the map was not tidied: {err}");
             show(host, true, Level::Error, message).await;
         }
@@ -118,14 +119,16 @@ impl AgentsMap {
 
     /// Puts the cards of the last tidy-up back.
     pub async fn untidy(&self, host: &Host) {
-        let Some((tidy, socket)) = self.drawn() else {
+        let Some((flow, tidy, socket)) = self.drawn() else {
             return;
         };
         let Some(back) = self.last(&tidy) else {
-            return self.not_moved(tidy);
+            return self.not_moved(flow, tidy);
         };
-        if let Err(err) = move_cards(socket, back).await {
-            self.not_moved(tidy);
+        if let Err(err) = move_cards(socket, back.clone()).await {
+            // Still to be put back.
+            self.undo().push(back);
+            self.not_moved(flow, tidy);
             let message = format!("the map was not put back: {err}");
             show(host, true, Level::Error, message).await;
         }

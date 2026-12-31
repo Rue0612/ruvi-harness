@@ -118,7 +118,7 @@ impl Supervisor {
         let images = copies_of(slot, &req.images)?;
         let accepted = slot.accepted.before_turn();
         self.make_ready(slot, &mut **backend)?;
-        let news = accepted.into_iter().chain(self.access_news(slot));
+        let news = accepted.into_iter().chain(self.answers(slot));
         // Under the lock, so a queued prompt cannot replace them mid-turn.
         slot.editor_diagnostics.replace(req.diagnostics.as_ref());
         slot.marked.replace(req.marked);

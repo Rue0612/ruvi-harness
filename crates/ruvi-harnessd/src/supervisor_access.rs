@@ -23,12 +23,14 @@ use crate::allowed::request_tool::AskAccess;
 use crate::allowed::requests::Who;
 use crate::allowed::store::Allowed;
 use crate::allowed::tool::{AllowedCommandTool, AllowedIn, TOOL_ALLOWED_COMMAND, ZoneCAllowed};
+use crate::chats::ChatKey;
 use crate::supervisor::{
-    INTERNAL_ERROR, INVALID_PARAMS, METHOD_NOT_FOUND, RpcError, RpcResult, Supervisor,
+    CHAT_ERROR, INTERNAL_ERROR, INVALID_PARAMS, METHOD_NOT_FOUND, RpcError, RpcResult, Supervisor,
     WORKTREE_ERROR, err_code, parse_params,
 };
 use crate::supervisor_agent::AgentIdParams;
 use crate::supervisor_team_talk::AgentTalk;
+use crate::team_asks::call_hash;
 use crate::team_goals::TeamRequest;
 use crate::worktrees::WorktreeStore;
 
@@ -98,12 +100,14 @@ struct Yes {
 enum Waiting {
     Chat(Call),
     Team(TeamRequest),
+    /// Of an agent that the project's chat opened.
+    Opened(Call),
 }
 
 impl Waiting {
     /// The allowed command that it is about, when a file of one changed.
     fn changed_command(&self) -> Option<&str> {
-        let (Self::Chat(call) | Self::Team(TeamRequest { call, .. })) = self;
+        let (Self::Chat(call) | Self::Opened(call) | Self::Team(TeamRequest { call, .. })) = self;
         call.changed_command()
     }
 }
@@ -182,6 +186,11 @@ impl Supervisor {
                 let _ = self.answered(&who, &request.id, Waiting::Chat(request.call), None);
             }
         }
+        for (who, call) in self.project_chats.agents.requests() {
+            if who.root == *root && about_it(&call) {
+                let _ = self.answered(&who, &call_hash(&call), Waiting::Opened(call), None);
+            }
+        }
         for request in self.goals.access() {
             if request.root == *root && about_it(&request.call) {
                 let who = Who::new(root, &request.agent);
@@ -208,6 +217,13 @@ impl Supervisor {
     fn waiting(&self, who: &Who, id: &str) -> Result<Waiting, RpcError> {
         if let Some(call) = self.requests.waits(who, id) {
             return Ok(Waiting::Chat(call));
+        }
+        if let Ok(key) = ChatKey::new(&who.root, &who.agent) {
+            self.learn_opened(&who.root, &key);
+        }
+        let mut opened = self.project_chats.agents.requests().into_iter();
+        if let Some((_, call)) = opened.find(|(its, call)| its == who && call_hash(call) == id) {
+            return Ok(Waiting::Opened(call));
         }
         let team = self.goals.access_of(&who.root, &who.agent, id);
         team.map(Waiting::Team).ok_or_else(not_waiting)
@@ -270,6 +286,12 @@ impl Supervisor {
                 self.agents.changes().tell();
                 Ok(())
             }
+            Waiting::Opened(call) => {
+                let key = ChatKey::new(&who.root, &who.agent).map_err(err_code(CHAT_ERROR))?;
+                self.answer_opened(&who.root, key, |agents, key| {
+                    agents.answer_request(key, &call, news)
+                })
+            }
             Waiting::Team(team) => {
                 let answer = self.goals.change(&team.goal, |goal| {
                     goal.team.answer_access(&team.task, &team.call, news)
@@ -328,6 +350,16 @@ impl Supervisor {
                 "command": request.call.changed_command(),
             })
         });
+        let opened = self.project_chats.agents.requests();
+        let opened = opened.into_iter().map(|(who, call)| {
+            json!({
+                "id": who.agent,
+                "repoRoot": who.root,
+                "request": call_hash(&call),
+                "why": call.summary,
+                "command": call.changed_command(),
+            })
+        });
         let teams = self.goals.access().into_iter().map(|request| {
             json!({
                 "id": request.agent,
@@ -339,7 +371,7 @@ impl Supervisor {
                 "task": request.task,
             })
         });
-        chats.chain(teams).collect()
+        chats.chain(opened).chain(teams).collect()
     }
 
     /// A turn of `slot` starts: what the agent hears of its requests.
@@ -380,6 +412,9 @@ impl AskAccess for AgentTalk {
             return;
         }
         let who = Who::new(&self.root, &self.agent);
+        if self.supervisor.request_opened(&who, &call) {
+            return;
+        }
         if self.supervisor.requests.ask(&who, call, limits) {
             self.supervisor.agents.changes().tell();
         }
