@@ -14,7 +14,7 @@ To see at a glance what each agent was asked, what it does now and which one nee
 | --- | --- |
 | First line | How many agents, and how many are working, waiting for you and idle |
 | Project card | Label `PROJECT`, double border: its name, how many agents and how many wait |
-| Agent card | Label `AGENT`, no border, a bar in the color of its state: its name and state, `Task:` the first message, and `Needs you:`, `Now:`, `Turn started` or `Turn ended` |
+| Agent card | Label `AGENT`, no border, a bar in the color of its state: its name and state, `Task:` the first message, and `Needs you:`, `Now:` (its last action, or `in line:` and the command that waits for its turn), `Turn started` or `Turn ended` |
 | Lines | From each project to its agents |
 | Last line | The keys |
 

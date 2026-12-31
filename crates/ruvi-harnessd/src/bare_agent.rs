@@ -2,6 +2,7 @@
 //! the user's files. All it knows of the user's work is what it is asked.
 
 use std::path::Path;
+use std::sync::Arc;
 
 use ruvi_harness_sandbox::private_fs::ensure_private_dir;
 use ruvi_harness_sandbox::{Sandboxes, StubGuard, ZoneASpec};
@@ -73,7 +74,7 @@ impl BareAgent {
         let (program, args) = program_of(config)?;
         let (sandbox, guard) = sandboxes.zone_a(&spec, program.as_os_str(), &args)?;
         Ok(Self {
-            backend: start_backend(id, config, sandbox, &dir.join(LOG)),
+            backend: start_backend(id, config, sandbox, &dir.join(LOG), &Arc::default()),
             _guard: guard,
             _renewal: renewal,
             zone,

@@ -1,0 +1,157 @@
+//! What the daemon says of the agents that the project's chat opened (harness
+//! decision `0117`).
+
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use ruvi_plugin_sdk::protocol::{ChatTask, ChatTaskState};
+use serde::Deserialize;
+
+/// What `<CR>` does on the line of an agent.
+const OPEN_REVIEW: &str = "open the review";
+const OPEN_CHAT: &str = "open its chat";
+/// Shown for an agent whose chat is gone.
+const DELETED: &str = "chat deleted";
+
+/// How such an agent is doing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum OpenedState {
+    /// Its turn runs.
+    Working,
+    /// It asks the user.
+    Waiting,
+    /// Its turn ended as it should.
+    Done,
+    /// An error or a limit ended it.
+    Failed,
+    /// The user stopped it, or it was cut short.
+    Stopped,
+}
+
+/// One of those agents, in `agent/list`.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenedAgent {
+    pub id: String,
+    pub repo_root: PathBuf,
+    pub state: OpenedState,
+    /// The files it changed that wait for the user's review.
+    pub files: usize,
+}
+
+impl OpenedAgent {
+    const fn has_ended(&self) -> bool {
+        !matches!(self.state, OpenedState::Working | OpenedState::Waiting)
+    }
+
+    const fn has_review(&self) -> bool {
+        matches!(self.state, OpenedState::Done) && self.files > 0
+    }
+
+    fn task(&self) -> ChatTask {
+        let (state, note) = match self.state {
+            OpenedState::Working => (ChatTaskState::Working, "working"),
+            OpenedState::Waiting => (ChatTaskState::Waiting, "needs you"),
+            OpenedState::Done if self.files > 0 => (ChatTaskState::Done, "review ready"),
+            OpenedState::Done => (ChatTaskState::Done, "finished"),
+            OpenedState::Failed => (ChatTaskState::Failed, "failed"),
+            OpenedState::Stopped => (ChatTaskState::Stopped, "stopped"),
+        };
+        let open = if self.has_review() {
+            OPEN_REVIEW
+        } else {
+            OPEN_CHAT
+        };
+        ChatTask {
+            state,
+            name: self.id.clone(),
+            note: note.to_owned(),
+            open: open.to_owned(),
+        }
+    }
+}
+
+/// All of them, as the daemon said last. `None` until it did.
+#[derive(Clone, Debug, Default)]
+pub struct OpenedAgents(Arc<Mutex<Option<Vec<OpenedAgent>>>>);
+
+impl OpenedAgents {
+    fn lock(&self) -> MutexGuard<'_, Option<Vec<OpenedAgent>>> {
+        // A panic while holding the lock leaves the list usable.
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub fn set(&self, agents: Vec<OpenedAgent>) {
+        *self.lock() = Some(agents);
+    }
+
+    /// Those of the project at `root`.
+    pub fn of(&self, root: &Path) -> OpenedHere {
+        OpenedHere {
+            root: root.canonicalize().unwrap_or_else(|_| root.to_owned()),
+            all: self.clone(),
+        }
+    }
+}
+
+/// Those of one project.
+#[derive(Clone, Debug, Default)]
+pub struct OpenedHere {
+    root: PathBuf,
+    all: OpenedAgents,
+}
+
+impl OpenedHere {
+    fn find(&self, id: &str) -> Option<OpenedAgent> {
+        let agents = self.all.lock();
+        let mut agents = agents.iter().flatten();
+        let agent = agents.find(|agent| agent.id == id && agent.repo_root == self.root);
+        agent.cloned()
+    }
+
+    /// Whether `id` is one of them.
+    pub fn has(&self, id: &str) -> bool {
+        self.find(id).is_some()
+    }
+
+    /// Whether the turn of `id` ended.
+    pub fn has_ended(&self, id: &str) -> bool {
+        self.find(id).is_some_and(|agent| agent.has_ended())
+    }
+
+    /// Whether the work of `id` waits for the user's review.
+    pub fn has_review(&self, id: &str) -> bool {
+        self.find(id).is_some_and(|agent| agent.has_review())
+    }
+
+    /// What the line about the end of `id` says: as the other one, and how
+    /// many files wait for the review.
+    pub fn end(&self, id: &str) -> ChatTask {
+        let mut task = self.task(id);
+        if let Some(agent) = self.find(id).filter(OpenedAgent::has_review) {
+            let many = agent.files;
+            let files = if many == 1 { "file" } else { "files" };
+            task.note = format!("finished · {many} {files}");
+        }
+        task
+    }
+
+    /// What the line of `id` says.
+    pub fn task(&self, id: &str) -> ChatTask {
+        if let Some(agent) = self.find(id) {
+            return agent.task();
+        }
+        let is_known = self.all.lock().is_some();
+        ChatTask {
+            state: ChatTaskState::Stopped,
+            name: id.to_owned(),
+            note: if is_known { DELETED } else { "" }.to_owned(),
+            open: String::new(),
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "chat_opened_tests.rs"]
+mod tests;

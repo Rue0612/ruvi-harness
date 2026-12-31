@@ -53,6 +53,9 @@ pub struct Task {
     /// The person who has it. An agent never owns a task.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owner: Option<String>,
+    /// The id of the team it is for: an area of the project.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub team: Option<String>,
     /// How far it is; none when nobody started.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub state: Option<State>,
@@ -149,6 +152,12 @@ impl Roadmap {
         }
     }
 
+    /// Whether a task has the id `id`.
+    #[must_use]
+    pub fn has(&self, id: &str) -> bool {
+        self.tasks.iter().any(|task| task.id.as_deref() == Some(id))
+    }
+
     /// The status of each task, in their order.
     #[must_use]
     pub fn statuses(&self) -> Vec<Status> {
@@ -177,6 +186,22 @@ impl Roadmap {
 }
 
 impl Task {
+    /// One with only a name.
+    #[must_use]
+    pub const fn new(name: String) -> Self {
+        Self {
+            id: None,
+            number: None,
+            name,
+            stage: None,
+            needs: Vec::new(),
+            owner: None,
+            team: None,
+            state: None,
+            source: None,
+        }
+    }
+
     /// What `needs` may call it.
     fn names(&self) -> impl Iterator<Item = &str> {
         self.number.as_deref().into_iter().chain(self.id.as_deref())

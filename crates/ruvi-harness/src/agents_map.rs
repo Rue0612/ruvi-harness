@@ -6,7 +6,7 @@
 //! in the daemon for something to change, so an idle map costs nothing.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -250,6 +250,21 @@ impl AgentsMap {
                 return;
             };
             json!({ "flow": open.flow, "node": card })
+        };
+        go_to_card(host, &params).await;
+    }
+
+    /// Goes to the card of the agent `id` of the project at `root`, if the
+    /// map has one: an agent that rests has none.
+    pub async fn go_to_agent(&self, host: &Host, root: &Path, id: &str) {
+        let params = {
+            let open = self.lock();
+            let mut agents = open.iter().flat_map(|open| &open.agents);
+            let its = |on: &OnMap| !on.elsewhere && on.repo_root == root && on.id == id;
+            let Some((card, _)) = agents.find(|(_, on)| its(on)) else {
+                return;
+            };
+            json!({ "flow": open.as_ref().map(|open| open.flow), "node": card })
         };
         go_to_card(host, &params).await;
     }

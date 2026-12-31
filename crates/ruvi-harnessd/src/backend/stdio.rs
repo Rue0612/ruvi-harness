@@ -17,6 +17,7 @@ use ruvi_harness_sandbox::{Launch, Output, Pipes, Running};
 use serde_json::{Value, json};
 
 use super::BackendError;
+use crate::turn_waits::TurnWaits;
 
 /// Maximum permitted bytes for a single newline-delimited JSON-RPC message
 /// (4 MiB). Prevents unbounded allocation on hostile agent stdout.
@@ -250,22 +251,26 @@ impl StdioJsonRpc {
         let (id, request) = self.next_request(method, params);
         let written = self.writer.write_json(&request);
         written.map_err(|err| self.explain_exit(err))?;
-        self.answer_to(id, method, self.timeout, on_incoming)
+        let timeout = self.timeout;
+        self.answer_to(id, method, || timeout, on_incoming)
     }
 
     /// [`Self::call_with_handler`] for the prompt of a turn, which has its own
-    /// wall-clock `timeout`. A cancel that waited for it goes right after.
+    /// wall-clock `timeout`, longer by what is spent in `waits`. A cancel that
+    /// waited for it goes right after.
     pub fn call_turn(
         &mut self,
         method: &str,
         params: &Value,
-        timeout: Duration,
+        (timeout, waits): (Duration, &TurnWaits),
         on_incoming: impl FnMut(&mut RpcWriter, &Value) -> Result<(), BackendError>,
     ) -> Result<Value, BackendError> {
         let (id, request) = self.next_request(method, params);
         let written = self.writer.write_prompt(&request);
         written.map_err(|err| self.explain_exit(err))?;
-        self.answer_to(id, method, timeout, on_incoming)
+        let waited_before = waits.total();
+        let limit = || timeout + waits.total().saturating_sub(waited_before);
+        self.answer_to(id, method, limit, on_incoming)
     }
 
     fn next_request(&mut self, method: &str, params: &Value) -> (u64, Value) {
@@ -280,17 +285,18 @@ impl StdioJsonRpc {
         (id, request)
     }
 
-    /// Waits for the response to request `id`.
+    /// Waits for the response to request `id`, for up to `limit`, which may grow
+    /// meanwhile.
     fn answer_to(
         &mut self,
         id: u64,
         method: &str,
-        timeout: Duration,
+        limit: impl Fn() -> Duration,
         mut on_incoming: impl FnMut(&mut RpcWriter, &Value) -> Result<(), BackendError>,
     ) -> Result<Value, BackendError> {
-        let deadline = Instant::now() + timeout;
+        let started = Instant::now();
         loop {
-            let remaining = deadline.saturating_duration_since(Instant::now());
+            let remaining = limit().saturating_sub(started.elapsed());
             if remaining.is_zero() {
                 return Err(BackendError::Timeout {
                     method: method.to_owned(),
@@ -308,11 +314,7 @@ impl StdioJsonRpc {
                 }
                 Ok(Err(ReaderOutcome::Protocol(msg))) => return Err(BackendError::Protocol(msg)),
                 Ok(Err(ReaderOutcome::Io(err))) => return Err(BackendError::Io(err)),
-                Err(RecvTimeoutError::Timeout) => {
-                    return Err(BackendError::Timeout {
-                        method: method.to_owned(),
-                    });
-                }
+                Err(RecvTimeoutError::Timeout) => continue,
                 Err(RecvTimeoutError::Disconnected) => {
                     return Err(self.explain_exit(BackendError::TransportClosed));
                 }
@@ -445,3 +447,7 @@ fn read_stdout_loop<R: Read>(stdout: R, tx: &mpsc::SyncSender<Result<Value, Read
         }
     }
 }
+
+#[cfg(test)]
+#[path = "stdio_tests.rs"]
+mod tests;
