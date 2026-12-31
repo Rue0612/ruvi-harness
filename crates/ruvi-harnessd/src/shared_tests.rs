@@ -67,7 +67,7 @@ fn nothing_goes_through_a_link_or_waits_for_a_pipe() {
     fs::create_dir(&dir).unwrap();
     fs::write(&own, "5").unwrap();
     symlink(&own, dir.join(NAME)).unwrap();
-    symlink(&own, dir.join(format!("{NAME}{NEW_SUFFIX}"))).unwrap();
+    symlink(&own, dir.join(format!("{NAME}.new"))).unwrap();
     let linked = value(&dir);
     assert_eq!(linked.get(), 0);
     assert!(linked.change(|n| *n = 9).is_err());

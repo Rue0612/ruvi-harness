@@ -12,6 +12,7 @@ use std::io::{self, ErrorKind};
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
+use collective::private_fs::write_atomic_private;
 use rustix::fs::{Access, access};
 use ruvi_harness_sandbox::private_fs::ensure_private_dir;
 
@@ -23,7 +24,7 @@ use super::photo::EXCLUDE_FILE;
 use super::records::canonical;
 use super::{BRANCH_PREFIX, WORKTREES_DIR, WorktreeError, WorktreeStore, leftovers, project_key};
 use crate::git::{Git, GitError};
-use crate::git_reader::{ALTERNATES_FILE, alternates_line, write_atomically};
+use crate::git_reader::{ALTERNATES_FILE, alternates_line};
 use crate::worktrees::closed::delete;
 
 /// Directory under the data directory with the repository of every project.
@@ -218,8 +219,8 @@ fn make(project_dir: &Path, own: &Path) -> Result<(), WorktreeError> {
         ensure_private_dir(&half.join(dir))?;
     }
     let lender = alternates_line(&project_dir.join(OBJECTS_DIR)).map_err(io::Error::other)?;
-    write_atomically(&half.join(OBJECTS_DIR).join(ALTERNATES_FILE), &lender)?;
-    write_atomically(&half.join(HEAD_FILE), HEAD_TEXT.as_bytes())?;
+    write_atomic_private(&half.join(OBJECTS_DIR).join(ALTERNATES_FILE), &lender)?;
+    write_atomic_private(&half.join(HEAD_FILE), HEAD_TEXT.as_bytes())?;
     fs::rename(&half, own)?;
     Ok(())
 }
@@ -231,7 +232,7 @@ fn change(file: &Path, text: &[u8]) -> io::Result<()> {
         Err(err) if err.kind() != ErrorKind::NotFound => return Err(err),
         _ => {}
     }
-    write_atomically(file, text)
+    write_atomic_private(file, text)
 }
 
 /// Whether `text` is a whole id of `length` digits, and nothing else.
