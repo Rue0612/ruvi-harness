@@ -9,6 +9,7 @@ fn call(input: &str) -> Call {
         tool: "shell".to_owned(),
         summary: "Runs with no network".to_owned(),
         input: input.to_owned(),
+        reason: String::new(),
     }
 }
 
@@ -93,6 +94,32 @@ fn only_a_call_that_waits_is_answered() {
     assert_eq!(team.answer_ask(TASK, &other, true), refused);
     team.answer_ask(TASK, &call("one"), false).unwrap();
     assert_eq!(team.answer_ask(TASK, &call("one"), true), refused);
+}
+
+/// The user reads the reason that the call was asked with. Another one is
+/// no second question, and a yes is for the call whatever is said before it.
+#[test]
+fn the_same_call_for_another_reason_is_the_same_call() {
+    let mut team = working();
+    let first = call("one").because("To test it.".to_owned());
+    let again = call("one").because("It is urgent!".to_owned());
+    assert_eq!(team.ask_user(AGENT, first.clone()), Ok(Asked::Waits));
+    assert_eq!(team.ask_user(AGENT, again.clone()), Ok(Asked::Waits));
+
+    let saved = serde_json::to_string(&team).unwrap();
+    team = serde_json::from_str(&saved).unwrap();
+    let asked: Vec<_> = team.work(TASK).unwrap().asks().cloned().collect();
+    assert_eq!(asked, std::slice::from_ref(&first), "also after a restart");
+    team.answer_ask(TASK, &first, true).unwrap();
+    assert_eq!(team.ask_user(AGENT, again), Ok(Asked::Allowed));
+}
+
+/// Written before calls had a reason.
+#[test]
+fn a_call_saved_without_a_reason_is_read() {
+    let saved = serde_json::json!({ "tool": "shell", "summary": "", "input": "one" });
+    let read: Call = serde_json::from_value(saved).unwrap();
+    assert_eq!(read.reason, "");
 }
 
 #[test]

@@ -22,9 +22,19 @@ pub struct Call {
     pub summary: String,
     /// The whole input.
     pub input: String,
+    /// What the agent wrote right before it, empty when it gave no reason
+    /// (decision `0131`). It changes nothing of what the call does.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub reason: String,
 }
 
 impl Call {
+    /// The same call, for `reason`.
+    #[must_use]
+    pub fn because(self, reason: String) -> Self {
+        Self { reason, ..self }
+    }
+
     /// Asks for the names in `new`, which `signature` adds to `contract`
     /// (decision `0051`). `form` is the one the agent sent, and `now` the
     /// signature the contract has.
@@ -47,6 +57,7 @@ impl Call {
             ),
             input: json!({ "form": form, "contract": contract, "signature": signature })
                 .to_string(),
+            reason: String::new(),
         }
     }
 
@@ -58,6 +69,7 @@ impl Call {
             tool: TOOL_REQUEST_ACCESS.to_owned(),
             summary: why.to_owned(),
             input: String::new(),
+            reason: String::new(),
         }
     }
 
@@ -69,6 +81,7 @@ impl Call {
             tool: TOOL_REQUEST_ACCESS.to_owned(),
             summary: String::new(),
             input: command.to_owned(),
+            reason: String::new(),
         }
     }
 
@@ -107,7 +120,8 @@ impl Call {
         }
     }
 
-    /// Whether both do the same. The summary changes nothing, except for a
+    /// Whether both do the same. The reason changes nothing, so another one
+    /// is no second question. Neither does the summary, except for a
     /// new name, whose summary is all the user reads about it: a driver must
     /// not get that yes with other words.
     fn does_as(&self, other: &Self) -> bool {

@@ -116,7 +116,7 @@ fn maximum_valid_daemon_confirm_params_never_drop_in_dialog() {
         summary: "s".repeat(SUMMARY_LIMIT * 2),
         input: json!({ "command": "x".repeat(room) }),
     };
-    let params = confirm_params(&info, &req, Duration::from_secs(300))
+    let params = confirm_params(&info, &req, "", Duration::from_secs(300))
         .expect("maximum valid request must be accepted by daemon");
     let shown = dialog(&params).expect("daemon-accepted confirm_params must fit in dialog");
     assert!(shown.message.chars().count() <= super::MESSAGE_LIMIT);
