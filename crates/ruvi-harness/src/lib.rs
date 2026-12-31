@@ -42,6 +42,8 @@ mod chat_showing;
 mod chat_turn;
 #[cfg(unix)]
 mod chats_view;
+#[cfg(unix)]
+mod chats_view_rows;
 pub mod commands;
 #[cfg(unix)]
 mod commands_view;
@@ -108,6 +110,8 @@ mod review_proofs;
 mod review_rejoin;
 mod review_share;
 mod review_stop;
+#[cfg(unix)]
+mod review_waits;
 #[cfg(unix)]
 mod review_wire;
 mod review_words;

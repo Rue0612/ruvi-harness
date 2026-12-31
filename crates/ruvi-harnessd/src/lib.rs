@@ -162,6 +162,7 @@ mod supervisor_agent;
 mod supervisor_capsule;
 #[cfg(unix)]
 mod supervisor_chats;
+mod supervisor_chats_waiting;
 #[cfg(unix)]
 mod supervisor_drafts;
 #[cfg(unix)]

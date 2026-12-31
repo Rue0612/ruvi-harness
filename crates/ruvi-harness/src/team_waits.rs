@@ -20,6 +20,7 @@ use crate::notices::Told;
 use crate::other_ruvis_join::{Elsewhere, pending, said};
 use crate::other_ruvis_said::{self, Kind};
 use crate::outcome::Agent;
+use crate::review_waits::{ReviewWaits, ToReview};
 use crate::team_asks::listed;
 use crate::team_list::{Access, Goal, GoalState, OnTeam, Task, TaskState, Teams};
 use ruvi_plugin_sdk::tokio::host::Host;
@@ -41,6 +42,8 @@ pub struct Waits {
 #[derive(Default)]
 struct State {
     teams: Teams,
+    /// The daemon answered the last call.
+    up: bool,
     /// The agents that run.
     agents: Vec<OnMap>,
     sent: Vec<UiPendingItem>,
@@ -52,14 +55,22 @@ struct State {
     old_ruvi: bool,
 }
 
-/// What the teams want, as the daemon said last.
+/// What the teams want and which reviews wait, as the daemon said last.
 #[derive(Clone, Default)]
-pub struct TeamWaits(Arc<Mutex<State>>);
+pub struct TeamWaits {
+    state: Arc<Mutex<State>>,
+    reviews: ReviewWaits,
+}
 
 impl TeamWaits {
     fn lock(&self) -> MutexGuard<'_, State> {
         // A panic while holding the lock leaves the state usable.
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The reviews that wait in chats with no tab.
+    pub const fn reviews(&self) -> &ReviewWaits {
+        &self.reviews
     }
 
     /// Shows what the teams of the project at `place` want when `with_teams`,
@@ -68,6 +79,12 @@ impl TeamWaits {
     pub async fn follow(self, host: Host, chats: Chats, mut place: Place, with_teams: bool) {
         let root = place.root.take();
         place.root = root.map(|root| root.canonicalize().unwrap_or(root));
+        let reviews = self.reviews.clone();
+        let reviews = reviews.follow(place.clone(), chats.news().clone());
+        tokio::join!(reviews, self.follow_running(host, chats, place, with_teams));
+    }
+
+    async fn follow_running(self, host: Host, chats: Chats, place: Place, with_teams: bool) {
         let mut heard = chats.news().listen();
         let (mut seen, mut pause) = (None, Duration::ZERO);
         let mut told = Told::default();
@@ -85,6 +102,7 @@ impl TeamWaits {
                 seen = Some(now.seen);
                 {
                     let mut state = self.lock();
+                    state.up = true;
                     state.agents = now.agents;
                     state.teams = if with_teams {
                         now.teams
@@ -103,7 +121,11 @@ impl TeamWaits {
                 Duration::ZERO
             } else {
                 // They went with their daemon.
-                self.lock().agents.clear();
+                {
+                    let mut state = self.lock();
+                    state.up = false;
+                    state.agents.clear();
+                }
                 // A daemon that starts again counts from the start.
                 seen = None;
                 RETRY
@@ -132,7 +154,8 @@ impl TeamWaits {
         let own = place.root.as_deref();
         let all = own.map_or_else(Vec::new, |root| list(&teams, root));
         let access = own.map_or_else(Vec::new, |root| access_waits::listed(&teams, root));
-        self.tell_others(&all, &access, chats, place);
+        let reviews = self.to_review(chats, own);
+        self.tell_others(&all, &access, &reviews, chats, place);
         let (elsewhere, whose): (Vec<_>, HashMap<_, _>) = pending(&place.others.projects(own))
             .into_iter()
             .map(|(item, it)| (item.clone(), (item.id, it)))
@@ -145,6 +168,7 @@ impl TeamWaits {
             .into_iter()
             .map(|waits| waits.item)
             .chain(access.into_iter().filter(not_open).map(|(item, _)| item))
+            .chain(reviews)
             .chain(elsewhere)
             .collect();
         items.truncate(MAX_ITEMS);
@@ -172,12 +196,36 @@ impl TeamWaits {
         }
     }
 
+    /// What the list says of the reviews that wait in chats with no tab.
+    fn to_review(&self, chats: &Chats, own: Option<&Path>) -> Vec<UiPendingItem> {
+        let Some(root) = own else {
+            return Vec::new();
+        };
+        let open = chats.agents().into_iter().filter(|(project, _)| {
+            project == root || project.canonicalize().is_ok_and(|project| project == root)
+        });
+        let open = open.map(|(_, id)| id).collect();
+        {
+            let state = self.lock();
+            let here = |agent: &&OnMap| {
+                let its = (agent.repo_root.clone(), agent.id.clone());
+                // Its goal says what waits.
+                agent.repo_root == root && state.teams.task_of(&its).is_none()
+            };
+            let agents = state.up.then(|| state.agents.iter().filter(here));
+            self.reviews.saw(agents, open);
+        }
+        let waiting = self.reviews.list();
+        waiting.iter().map(ToReview::item).collect()
+    }
+
     /// Tells the other Ruvis about the agents here and `all` that the teams
     /// want: they don't see the chats of this one.
     fn tell_others(
         &self,
         all: &[Waits],
         access: &[(UiPendingItem, Access)],
+        reviews: &[UiPendingItem],
         chats: &Chats,
         place: &Place,
     ) {
@@ -188,14 +236,18 @@ impl TeamWaits {
         let of_access = access
             .iter()
             .map(|(item, one)| (item, Some(one.id.clone())));
-        let pending = of_teams.chain(of_access).filter_map(|(item, agent)| {
-            Some(other_ruvis_said::Waits {
-                kind: Kind::named(&item.kind)?,
-                text: item.text.clone(),
-                place: item.place.clone(),
-                agent,
-            })
-        });
+        let of_reviews = reviews.iter().map(|item| (item, Some(item.place.clone())));
+        let pending = of_teams
+            .chain(of_access)
+            .chain(of_reviews)
+            .filter_map(|(item, agent)| {
+                Some(other_ruvis_said::Waits {
+                    kind: Kind::named(&item.kind)?,
+                    text: item.text.clone(),
+                    place: item.place.clone(),
+                    agent,
+                })
+            });
         let (own, needs) = (place.root.as_deref(), chats.needs());
         let said = said(own, &self.lock().agents, &needs, pending.collect());
         place.others.say(said);
