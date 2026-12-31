@@ -28,6 +28,7 @@ use crate::limits_view::Agent;
 use crate::other_ruvis_join::Elsewhere;
 use crate::plan_view::PlanView;
 use crate::roadmap_cards::{IMPORT, READ_TASK, columns, stages};
+use crate::roadmap_keep::{FreeTask, KEEP, Keeps, Work};
 use crate::team_list::OnTeam;
 use crate::team_map::Born;
 use crate::team_map_cards::ALL_TEAMS;
@@ -61,6 +62,8 @@ struct Open {
     tidy: Option<Tidy>,
     /// All the text of the task of each card.
     tasks: HashMap<String, String>,
+    /// What the cards with work can be in the plan.
+    keeps: Keeps,
     socket: Daemon,
 }
 
@@ -81,6 +84,8 @@ pub enum Chosen {
     Read(String),
     /// Show everything that waits in this project or team, called so.
     Waits(Scope, String),
+    /// Put this work in the plan, or give it another task.
+    Keep(Work, Vec<FreeTask>),
     /// Open this one's chat.
     Agent(OnMap),
     /// Say in which Ruvi this is.
@@ -268,6 +273,7 @@ impl AgentsMap {
             tidy: map.tidy,
             tasks: map.tasks,
             scopes: map.scopes,
+            keeps: map.keeps,
             socket: source.place.socket.clone(),
         });
         tokio::spawn(self.clone().follow(source, flow, running, shown));
@@ -333,6 +339,7 @@ impl AgentsMap {
             (open.agents, open.teams, open.tidy) = (map.agents, map.teams, map.tidy);
             (open.elsewhere, open.tasks) = (map.elsewhere, map.tasks);
             open.scopes = map.scopes;
+            open.keeps = map.keeps;
         }
         shown.send(&source.host, update).await;
         true
@@ -373,6 +380,12 @@ impl AgentsMap {
                 (READ_TASK, ..) => {
                     let text = open.tasks.get(node).cloned();
                     text.map_or(Chosen::Nothing, Chosen::Read)
+                }
+                (KEEP, ..) => {
+                    let work = open.keeps.works.get(node).cloned();
+                    work.map_or(Chosen::Nothing, |work| {
+                        Chosen::Keep(work, open.keeps.free.clone())
+                    })
                 }
                 (OPEN, Some(agent), _) => Chosen::Agent(agent.clone()),
                 (MODEL, Some(agent), _) => Chosen::Model(OnModel {

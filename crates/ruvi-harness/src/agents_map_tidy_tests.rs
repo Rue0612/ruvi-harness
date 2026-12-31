@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use serde_json::{Value, json};
 
 use super::*;
+use crate::roadmap_keep::Keeps;
 
 fn map(tidy: bool) -> Cards {
     let node = |map: Value| json!({ "id": "a", "actions": [], "card": { "map": map } });
@@ -117,6 +118,7 @@ fn tidy_does_not_stall_current_thread_runtime_timers() {
             elsewhere: std::collections::HashMap::new(),
             teams: std::collections::HashMap::new(),
             tasks: std::collections::HashMap::new(),
+            keeps: Keeps::default(),
             tidy: Some(tidy_state),
             socket: socket.into(),
         });
@@ -174,6 +176,7 @@ async fn the_keys_work_again_after_a_press_that_moves_nothing() {
         elsewhere: std::collections::HashMap::new(),
         teams: std::collections::HashMap::new(),
         tasks: std::collections::HashMap::new(),
+        keeps: Keeps::default(),
         tidy: Some(Tidy::default()),
         socket: PathBuf::from("/nowhere/daemon.sock").into(),
     });
@@ -198,6 +201,7 @@ fn open_map(flow: u64, tidy: Option<Tidy>) -> crate::agents_map::Open {
         teams: std::collections::HashMap::new(),
         tidy,
         tasks: std::collections::HashMap::new(),
+        keeps: Keeps::default(),
         socket: PathBuf::from("/nowhere/daemon.sock").into(),
     }
 }

@@ -347,7 +347,9 @@ impl<'a> Drawing<'a, '_> {
                 cards.entry(task).or_default().push(id.to_owned());
             }
         }
+        self.map.keeps.free = self.free_to_take();
         for Work { node, status, task } in std::mem::take(&mut self.works) {
+            self.offer_keep(node, task);
             let node = &mut self.map.nodes[node];
             node["group"] = json!(status.column());
             node["card"]["stage"] = json!(status.stage());

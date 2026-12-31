@@ -8,6 +8,7 @@ use crate::agents_map::{Chosen, OnMap};
 use crate::areas_state;
 use crate::home::About;
 use crate::roadmap_import::Source;
+use crate::roadmap_keep::{FreeTask, Picked, Work};
 
 impl Plugin {
     /// Opens the project's tab, or goes to the open one.
@@ -53,6 +54,7 @@ impl Plugin {
             Some(Chosen::Import) => self.copy_tasks(),
             Some(Chosen::Read(text)) => self.tell_user(Level::Info, &text),
             Some(Chosen::Waits(scope, name)) => self.show_waits(scope, name),
+            Some(Chosen::Keep(work, free)) => self.keep_in_plan(work, free),
             Some(Chosen::Agent(agent)) => self.open_agent(agent),
             Some(Chosen::Elsewhere(it)) => self.tell_user(Level::Info, &it.to_string()),
             Some(Chosen::Model(card)) => self.show_card_models(card),
@@ -76,6 +78,25 @@ impl Plugin {
                 Err(problem) => problem,
             };
             show(&host, true, level, said).await;
+        });
+    }
+
+    /// Opens the window that puts the work of a card in the plan.
+    fn keep_in_plan(&self, work: Work, free: Vec<FreeTask>) {
+        let (view, host) = (self.windows.keep.clone(), self.host.clone());
+        tokio::spawn(async move { view.show(&host, work, free).await });
+    }
+
+    /// Saves what the user picked there.
+    pub(in crate::plugin) fn save_in_plan(&self, picked: Picked) {
+        let Some(session) = self.session.as_ref() else {
+            return;
+        };
+        let (socket, host) = (session.socket(), self.host.clone());
+        tokio::spawn(async move {
+            if let Err(problem) = picked.save(&socket).await {
+                show(&host, true, Level::Warn, problem).await;
+            }
         });
     }
 

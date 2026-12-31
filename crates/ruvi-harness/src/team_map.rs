@@ -16,6 +16,7 @@ use crate::agents_map_cards::{
 };
 use crate::outcome::Agent;
 use crate::roadmap_cards::{Plan, Status};
+use crate::roadmap_keep::Keeps;
 use crate::team_list::{Area, Goal, GoalState, OnTeam, Task, Teams, uses};
 use crate::team_map_cards::{
     ACCENT, ALL_TEAMS, Card, MAX_LINES, action, copy_tasks, goal_card, project_card,
@@ -82,6 +83,7 @@ pub fn cards(scene: &Scene<'_>, places: &mut Places) -> Cards {
             elsewhere: HashMap::new(),
             teams: HashMap::new(),
             tasks: HashMap::new(),
+            keeps: Keeps::default(),
             born: Vec::new(),
             tidy: None,
             scopes: HashMap::new(),
@@ -436,6 +438,8 @@ mod end;
 #[path = "team_map_places.rs"]
 mod places;
 
+#[path = "team_map_keep.rs"]
+mod keep;
 #[path = "team_map_plan.rs"]
 mod plan;
 use plan::{Work, plan_id, plan_map};

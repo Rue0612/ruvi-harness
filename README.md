@@ -242,6 +242,7 @@ all_waits = "p"         # on the project's card or a team's: everything that wai
 allow_call = "y"        # in that window: marks the request, to allow it once
 deny_call = "d"         # marks it to be denied
 send_answers = "S"      # sends the marked answers
+keep_task = "K"         # puts the work of the card in the plan, or changes its task
 tidy_map = "T"          # on the project's map: move the few cards that make it read best
 untidy_map = "U"        # put them back
 start_plan = "y"        # a plan that waits: asks first

@@ -122,6 +122,8 @@ mod roadmap_cards;
 #[cfg(unix)]
 mod roadmap_import;
 #[cfg(unix)]
+mod roadmap_keep;
+#[cfg(unix)]
 mod roadmap_places;
 #[cfg(unix)]
 mod sign_in_rows;

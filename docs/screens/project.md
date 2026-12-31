@@ -52,7 +52,13 @@ A column for each status: `Waits`, `Can start`, `Working`, `Needs you` and `Done
 
 ![The question before the copy](https://raw.githubusercontent.com/Rue0612/ruvi-media/2f00baf7ee0a3427eceb61cfc9697f1d58abff41/ruvi-harness/project-plan/question.png)
 
-### 6. Without a plan
+### 6. Keeping work in the plan
+
+`K` on a card that an agent or a goal works on chooses its task ([0132](../decisions/0132-work-goes-in-the-plan-when-you-keep-it.md)). `NEW` work becomes a new task or one that nobody works on. Work that has a task can take another, or be `NEW` again. Nothing is saved before you choose.
+
+![The window that keeps new work in the plan](https://raw.githubusercontent.com/Rue0612/ruvi-media/39e0f31dbf481db9afa3d74ec12f8cad795109c5/ruvi-harness/keep-in-plan/keep.png)
+
+### 7. Without a plan
 
 ![The agents of a project without a plan, in the default theme](https://raw.githubusercontent.com/Rue0612/ruvi-media/e0ee052a6d7fd40a95f2137c10ddc5eed39da858/ruvi-harness/project-tab-3/no-plan.png)
 
@@ -70,6 +76,7 @@ A column for each status: `Waits`, `Can start`, `Working`, `Needs you` and `Done
 | All the teams, on the project's card | `t` | `all_teams` |
 | Everything that waits in the project or team of the card | `p` | `all_waits` |
 | Copy the tasks of `TASKS.md`, on the project's card, or on any while the plan is empty | `c` | `copy_tasks` |
+| Keep its work in the plan, or change its task | `K` | `keep_task` |
 | Change its model, change its limit | `M`, `L` | `map_model`, `map_limit` |
 | Tidy the map, put it back | `T`, `U` | `tidy_map`, `untidy_map` |
 | Back to the chat you were in | `m` | Ruvi |

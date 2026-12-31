@@ -113,6 +113,8 @@ pub struct KeysConfig {
     pub deny_call: String,
     /// There: sends the answers that are marked.
     pub send_answers: String,
+    /// The map: puts the work of the card in the plan, or changes its task.
+    pub keep_task: String,
     /// The map: moves the few cards that make it read best.
     pub tidy_map: String,
     /// The map: puts back the cards of the last tidy-up.
@@ -240,6 +242,7 @@ impl Default for KeysConfig {
             allow_call: "y".to_owned(),
             deny_call: "d".to_owned(),
             send_answers: "S".to_owned(),
+            keep_task: "K".to_owned(),
             tidy_map: "T".to_owned(),
             untidy_map: "U".to_owned(),
             start_plan: "y".to_owned(),
