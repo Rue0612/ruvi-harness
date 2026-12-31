@@ -14,6 +14,7 @@ mod hidden;
 mod layout;
 mod map_keys;
 mod moves;
+mod node_id;
 mod runs;
 pub(crate) mod test_reach;
 
@@ -23,6 +24,8 @@ use self::change_line::{counted, verb};
 pub use self::cohort::{Cohort, UI_PATH_SEGMENTS, file_cohort, is_risk_path, symbol_cohort};
 pub use self::map_keys::{FIND_ACTION_ID, FIND_HINT, MUTATE_ACTION_ID, MUTATE_HINT};
 use self::moves::Moves;
+pub(crate) use self::node_id::names_file;
+pub use self::node_id::{MAX_NODE_ID_CHARS, file_node_id, symbol_node_id};
 pub use self::runs::{Runs, runs_by_path};
 use self::test_reach::{NO_TEST_FOUND, TestReach};
 
@@ -73,15 +76,6 @@ impl Status {
             Self::Added => "added",
             Self::Changed => "changed",
             Self::Removed => "removed",
-        }
-    }
-
-    /// The theme color of the change, as `ui/flow` names it.
-    pub(crate) const fn style(self) -> &'static str {
-        match self {
-            Self::Added => "ok",
-            Self::Changed => "warn",
-            Self::Removed => "risk",
         }
     }
 }
@@ -152,13 +146,6 @@ pub(crate) struct Item {
     pub key: Option<SymbolKey>,
     /// Statuses of the changes a collapsed node holds besides `status`.
     pub also: BTreeSet<Status>,
-}
-
-/// The id of a symbol's node, so later updates (such as test proofs) can
-/// replace that node.
-#[must_use]
-pub fn symbol_node_id(key: &SymbolKey) -> String {
-    format!("sym:{}:{}:{}", key.path, key.qualname, key.kind)
 }
 
 /// The title of a symbol's node: its qualname and line range.
@@ -442,10 +429,6 @@ pub(crate) fn add_line(text: &mut String, line: &str) {
         text.push('\n');
     }
     text.push_str(line);
-}
-
-pub(crate) fn file_node_id(path: &str) -> String {
-    format!("file:{path}")
 }
 
 fn file_item(input: &WalkthroughInput<'_>, file: &ChangedFile) -> Item {

@@ -131,7 +131,7 @@ impl UsesSource for Host {
             .map(|(symbols, refs)| (symbols, refs))
             .collect();
         Ok(ProjectUses {
-            graph: SymbolGraph::build(&inputs),
+            graph: std::sync::Arc::new(SymbolGraph::build(&inputs)),
             unindexed,
         })
     }

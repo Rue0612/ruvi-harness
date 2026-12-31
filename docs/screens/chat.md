@@ -36,7 +36,7 @@ A **panel** has a bar on its left and an empty row above and below. A **plain** 
 | Question, permission | panel, warning color | What is asked, with its answers below | see [Answering](#4-answering) |
 | Notice | muted | A note of the harness, such as `error: …` or `status: …`. A command that finds all places taken says `` status: `cargo test` waits for its turn `` | On a failed turn, takes it off the pending list |
 | Warning | warning color | A note not to miss, such as a spending limit and the key that raises it | nothing |
-| Agent opened from here | one line: `├─` or `╰─` under the answer, or on its own at the end once it ended | The mark of its state, its name, its part, and the state in words | Opens its chat, or its review when one waits |
+| Agent or plan opened from here | one line: `├─` or `╰─` under the answer, or on its own at the end once it ended | The mark of its state, its name, its part, and the state in words | Opens its chat, or its review when one waits. A plan opens what waits for you there, or its card |
 | Image | panel | The file's name, type and size, and `Enter: open in your viewer` | Opens your viewer |
 
 All text is plain: control characters are dropped, and no block can bring its own color. A chat keeps its last 2000 blocks.
@@ -79,7 +79,7 @@ No key answers by accident:
 
 Then: `y` says yes, an answer's letter picks it (`d` denies), `<CR>` starts choosing (`j` `k` move, `<CR>` picks, `<Esc>` goes back), and a click on an answer picks it. The safe answer is first.
 
-No answer in 5 minutes is a no. **An agent of a team is different:** its call waits as long as it takes, and is answered in its chat ([0049](../decisions/0049-a-team-waits-for-your-yes.md)).
+No answer in 5 minutes is a no. **An agent of a team is different:** its call waits as long as it takes, and is answered in its chat ([0049](../decisions/0049-a-team-waits-for-your-yes.md)). So does that of an agent opened from the project's chat, which can be [answered there](#the-agents-it-opens) too.
 
 ![A question before it was read whole](https://raw.githubusercontent.com/Rue0612/ruvi-media/4c6092dc2ea5ec1a51532b71aac4ce3f436de5bb/ruvi-harness/screens-chat/01-question.png)
 
@@ -107,7 +107,7 @@ While it waits, the block has no options and says so. Opening it offers `Keep wa
 
 ### 5. Review
 
-A turn that changed files ends with a review block, and the review opens in tabs behind the chat. The block waits in the pending list until the review ends. The review itself is a screen of Ruvi ([review.md](https://github.com/Rue0612/ruvi/blob/main/docs/screens/review.md)).
+A turn that changed files ends with a review block, and the review opens in tabs behind the chat. The block waits in the pending list until the review ends. When your files already have all that the turn changed, there is no review, and the chat says `Nothing changed: your files already have this work.` ([0145](../decisions/0145-no-review-of-nothing.md)). The review itself is a screen of Ruvi ([review.md](https://github.com/Rue0612/ruvi/blob/main/docs/screens/review.md)).
 
 When it ends, the chat says what you kept. Your reject reasons go ahead of your next message. A rejection never starts a turn by itself.
 
@@ -127,7 +127,7 @@ A question, a permission, an open review, unsent reasons, notes and a failed tur
 
 `:Harness` goes to it. It is a chat as the others, named `Project chat`, where you ask about the whole project ([0110](../decisions/0110-one-chat-for-each-project.md)). What differs:
 
-- Its own agent only reads, so there is no `Build` or `Plan`, no review and no permission. The statusline shows only the AI, and the empty box says `Message the project; Enter sends`.
+- Its own agent only reads, so there is no `Build` or `Plan`, no review and no permission of its own. The statusline shows only the AI, and the empty box says `Message the project; Enter sends`.
 - `<C-a>` chooses the AI of the `Orchestrator`, which answers here.
 - `<CR>` on a tool's line opens your own file.
 - Nothing shows when the AI's conversation starts again: for you it is one chat.
@@ -146,7 +146,29 @@ The line says how the agent is doing: `●` `working`, `●` `needs you`, `✓` 
 
 ![Enter on that line opened the review of its work](https://raw.githubusercontent.com/Rue0612/ruvi-media/174a503a000944c061ef96dac4290f18a969923e/ruvi-harness/agents-from-chat/4-its-review.png)
 
+When an agent needs you, its question comes at the end of this chat, with the agent's name in the title ([0118](../decisions/0118-an-opened-agent-waits-for-your-yes.md)). It works as in [Answering](#4-answering), and `o` opens the agent's chat on the same question. It waits as long as it takes. Once you answer, the agent goes on by itself.
+
+![claude-1 needs a yes for an edit, and the card is selected](https://raw.githubusercontent.com/Rue0612/ruvi-media/ccf37baf909292764d70cc84d83d883673d019d1/ruvi-harness/questions-in-project-chat/1-question.png)
+
+![Allowed once: the card says so, and claude-1 works again](https://raw.githubusercontent.com/Rue0612/ruvi-media/ccf37baf909292764d70cc84d83d883673d019d1/ruvi-harness/questions-in-project-chat/2-goes-on.png)
+
+A request for a command is asked here as well. `w` opens the window where you write it ([access.md](access.md)).
+
+![claude-1 asks for a way to run the tests](https://raw.githubusercontent.com/Rue0612/ruvi-media/ccf37baf909292764d70cc84d83d883673d019d1/ruvi-harness/questions-in-project-chat/3-access.png)
+
 The agent's own chat starts with your message and, as a notice, the part it got.
+
+#### The plans it proposes
+
+With `teams` on, big work can come back as a plan for a team ([0139](../decisions/0139-the-projects-chat-plans-teams.md)). The plan is one line under the answer, named `plan`, and nothing starts before your yes. It says `needs you`, `working`, `paused`, `finished` or `stopped`. `<CR>` opens what waits for you: the pages of the plan, the stuck task, or the agent that asks. `m` goes to its card on the map, where you start it.
+
+![A plan waits under the answer](https://raw.githubusercontent.com/Rue0612/ruvi-media/c8be9d4499d88e6139d5a266f879f52e76df8958/ruvi-harness/plans-in-project-chat/1-plan.png)
+
+When its agents give up on a task, the chat answers once by itself. A notice says why, and the line of the plan is there again.
+
+![The agents gave up on longest, and the chat proposes another text for it](https://raw.githubusercontent.com/Rue0612/ruvi-media/c8be9d4499d88e6139d5a266f879f52e76df8958/ruvi-harness/plans-in-project-chat/2-woke.png)
+
+`<CR>` on that line asks [what to do with the task](stuck-task.md).
 
 ### 9. Notes of the agent
 
@@ -236,6 +258,8 @@ Cards (questions and reviews), panels for blocks, a text box, notices, a popup w
 | Typed blocks drawn by Ruvi, modes, pending list | [Ruvi 0032](https://github.com/Rue0612/ruvi/blob/main/docs/decisions/0032-harness-chat-blocks-modes-pending.md), [0020](../decisions/0020-chat-blocks-and-pending.md) |
 | Questions in the chat, after you stop typing | [Ruvi 0044](https://github.com/Rue0612/ruvi/blob/main/docs/decisions/0044-questions-wait-for-typing.md), [Ruvi 0045](https://github.com/Rue0612/ruvi/blob/main/docs/decisions/0045-questions-in-the-chat.md), [0026](../decisions/0026-tool-questions-in-the-chat.md) |
 | One chat for the project, which only reads and opens agents | [0110](../decisions/0110-one-chat-for-each-project.md), [0117](../decisions/0117-the-projects-chat-opens-agents.md), [Ruvi 0114](https://github.com/Rue0612/ruvi/blob/main/docs/decisions/0114-a-chat-shows-tasks-as-lines.md) |
+| An agent opened there waits for your yes, with no time limit | [0118](../decisions/0118-an-opened-agent-waits-for-your-yes.md) |
+| It plans teams, and answers once when a task of its plan gets stuck | [0139](../decisions/0139-the-projects-chat-plans-teams.md) |
 | Messages wait for the turn | [0027](../decisions/0027-messages-wait-for-the-turn.md) |
 | Notes open as text, to change before you keep them | [0103](../decisions/0103-memory-is-on-by-default.md) |
 | Images | [Ruvi 0060](https://github.com/Rue0612/ruvi/blob/main/docs/decisions/0060-images-in-a-plugin-chat.md), [0065](../decisions/0065-images-go-to-the-agent.md) |
@@ -244,6 +268,5 @@ Each record lists what was rejected and why.
 
 ## Not built yet
 
-- In the project's chat: the questions of the agents it opened. A permission that nobody sees is still a no.
 - A message sent during a turn can't reach the agent in the middle of it ([0027](../decisions/0027-messages-wait-for-the-turn.md)).
 - A Ruvi whose chat is already open doesn't show the turns that another Ruvi starts ([0077](../decisions/0077-a-turn-outlives-its-ruvi.md)).

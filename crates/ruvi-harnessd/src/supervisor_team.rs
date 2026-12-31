@@ -123,6 +123,7 @@ impl Supervisor {
             "team/retry" => self.handle_team_retry(params),
             "team/change_task" => self.handle_team_change_task(params),
             "team/leave_out" => self.handle_team_leave_out(params),
+            "team/use_fix" => self.handle_team_use_fix(params),
             "team/allow" => self.handle_team_allow(params),
             "team/answer" => self.handle_team_answer(params),
             "team/areas" => self.handle_team_areas(params),

@@ -109,6 +109,7 @@ impl Goal {
             "failed": work.map(collective::team::Work::failed),
             "tokens": work.map(collective::team::Work::tokens),
             "closed": closed,
+            "fix": self.fix_hash(&task.id),
             "builtOn": built_on.unwrap_or_default(),
             "asks": work.map(|work| work.asks().map(call_json).collect::<Vec<_>>()),
             "clashes": others.clashes,

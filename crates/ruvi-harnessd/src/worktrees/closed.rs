@@ -79,7 +79,9 @@ pub(super) fn reading_all(
                     io::Error::other(format!("git could not read all files: {line}")).into()
                 }
             },
-            Err(err @ WorktreeError::Git(GitError::Refused(_))) => return Err(err),
+            Err(err @ WorktreeError::Git(GitError::Refused(_) | GitError::Late { .. })) => {
+                return Err(err);
+            }
             Err(err) => err,
         };
         if tries == MOST_TRIES {

@@ -62,6 +62,26 @@ struct Access {
     news: Vec<String>,
 }
 
+impl Access {
+    fn allow_once(&mut self, allowed: Allowed) {
+        let text = allowed.command().text();
+        self.once.retain(|old| old.allowed.command().text() != text);
+        self.once.push(Once {
+            allowed,
+            told: false,
+        });
+    }
+}
+
+/// What an answer gives the agent.
+#[derive(Debug, Default)]
+pub struct Given {
+    /// What it hears when its next turn starts.
+    pub news: Option<String>,
+    /// A command that it may run once.
+    pub once: Option<Allowed>,
+}
+
 #[derive(Debug, Default)]
 struct State {
     agents: BTreeMap<Who, Access>,
@@ -117,28 +137,40 @@ impl AccessRequests {
         Some(request.call.clone())
     }
 
-    /// The request `id` of `who` has its answer. `false` when it did not
-    /// wait any more.
-    #[must_use]
-    pub fn answered(&self, who: &Who, id: &str) -> bool {
+    /// The request `id` of `who` has its answer, which gives the agent
+    /// `given`. `keep` runs before, only while the request waits. `false`
+    /// when it did not wait any more: nothing is given then.
+    ///
+    /// # Errors
+    /// That of `keep`. The request waits on then.
+    pub fn answered<E>(
+        &self,
+        who: &Who,
+        id: &str,
+        given: Given,
+        keep: impl FnOnce() -> Result<(), E>,
+    ) -> Result<bool, E> {
         let mut state = self.lock();
         let Some(access) = state.agents.get_mut(who) else {
-            return false;
+            return Ok(false);
         };
-        let before = access.waiting.len();
-        access.waiting.retain(|request| request.id != id);
-        access.waiting.len() < before
+        let Some(at) = access.waiting.iter().position(|request| request.id == id) else {
+            return Ok(false);
+        };
+        keep()?;
+        access.waiting.remove(at);
+        access.news.extend(given.news);
+        if let Some(once) = given.once {
+            access.allow_once(once);
+        }
+        Ok(true)
     }
 
     /// `who` may run `allowed` once, until the end of its next turn.
     pub fn allow_once(&self, who: &Who, allowed: Allowed) {
         let mut state = self.lock();
-        let once = &mut state.agents.entry(who.clone()).or_default().once;
-        once.retain(|old| old.allowed.command().text() != allowed.command().text());
-        once.push(Once {
-            allowed,
-            told: false,
-        });
+        let access = state.agents.entry(who.clone()).or_default();
+        access.allow_once(allowed);
     }
 
     /// The commands `who` may run once.
@@ -158,13 +190,6 @@ impl AccessRequests {
         let is_it = |once: &Once| once.allowed.command().text() == text;
         let at = once.iter().position(is_it)?;
         Some(once.remove(at).allowed)
-    }
-
-    /// `who` hears `news` when its next turn starts.
-    pub fn tell(&self, who: &Who, news: String) {
-        let mut state = self.lock();
-        let access = state.agents.entry(who.clone()).or_default();
-        access.news.push(news);
     }
 
     /// A turn of `who` starts. What it was allowed once and knew of is over.

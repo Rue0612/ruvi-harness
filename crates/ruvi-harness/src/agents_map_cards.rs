@@ -1,10 +1,10 @@
-//! What the map of agents shows: a card for each project, with its running
-//! agents around it (harness decision `0023`).
+//! What an agent of `agent/list` says on its card (harness decision `0023`),
+//! and what every card of the project's tab is made of.
 //!
 //! Every word and count comes from the daemon's `agent/list` and from what
 //! waits for the user in this Ruvi; nothing is guessed.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 
@@ -17,24 +17,26 @@ use crate::chat_opened::OpenedAgent;
 use crate::chat_output::{ChatOut, tool};
 use crate::other_ruvis_said;
 use crate::outcome::Agent;
+use crate::roadmap_cards::Plan;
 use crate::team_list::{OnTeam, Teams};
 use crate::team_map::{self, Born, Scene};
 use crate::team_map_cards;
 use crate::team_places::Places;
 use crate::team_tidy::Tidy;
+use crate::waits_on_map::Scopes;
 
 /// What the cards send for `<CR>` on an agent, and for a new one.
 pub const OPEN: &str = "open";
 pub const NEW: &str = "new";
 /// What `<CR>` does on an agent of another Ruvi.
 const WHERE: &str = "where it is";
+/// The second line of an agent that got no message yet.
+const NO_MESSAGE: &str = "No message yet";
 /// What a card with an agent sends to change its model.
 pub const MODEL: &str = "model";
 /// The action of a card that changes the spending limits of its agent.
 pub const LIMIT: &str = "limit";
-/// Most cards in one map, and the longest text of one: Ruvi refuses more
-/// (`:help plugin-api`).
-const MAX_CARDS: usize = 64;
+/// The longest text of a card: Ruvi refuses more (`:help plugin-api`).
 pub const MAX_TEXT: usize = 80;
 /// The longest text in the menu of a card.
 pub const MAX_MENU_TEXT: usize = 48;
@@ -91,6 +93,9 @@ pub struct OnMap {
     state: State,
     task: Option<String>,
     now: Option<String>,
+    /// The id of the task of the project's plan that it does.
+    #[serde(default)]
+    pub plan_task: Option<String>,
     /// It is in the project of another Ruvi, where everything about it
     /// happens.
     #[serde(skip)]
@@ -115,6 +120,7 @@ impl OnMap {
             state: agent.state,
             task: agent.task,
             now: agent.now,
+            plan_task: None,
             elsewhere: true,
         }
     }
@@ -161,14 +167,21 @@ impl OnMap {
 
 /// An answer of `agent/list`, and its number, to wait for the next one.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Running {
     pub agents: Vec<OnMap>,
     pub seen: u64,
+    /// How many times the daemon changed the plan of its project.
+    #[serde(default)]
+    pub plan_changes: u64,
     #[serde(flatten)]
     pub teams: Teams,
     /// The agents that the chats of projects opened.
     #[serde(default)]
     pub opened: Vec<OpenedAgent>,
+    /// The projects whose chat answered although the user wrote nothing.
+    #[serde(default)]
+    pub woken: Vec<PathBuf>,
     /// The projects of the other Ruvis, also those without agents.
     #[serde(skip)]
     pub elsewhere: BTreeSet<PathBuf>,
@@ -188,10 +201,12 @@ pub struct Cards {
     pub elsewhere: HashMap<PathBuf, String>,
     /// The goal or the task of each card of a team.
     pub teams: HashMap<String, OnTeam>,
-    /// Every card says its map and its place, so changes go one by one.
-    pub placed: bool,
+    /// All the text of each task of the plan, by its card.
+    pub tasks: HashMap<String, String>,
     /// Places picked for new cards, for the daemon to keep.
     pub born: Vec<Born>,
+    /// What waits is shown for these cards.
+    pub scopes: Scopes,
     /// The project's map, to tidy it.
     pub tidy: Option<Tidy>,
 }
@@ -221,59 +236,13 @@ pub fn card_key(key: &str) -> Option<char> {
     one.filter(char::is_ascii_alphanumeric)
 }
 
-/// How many agents are in each state.
-#[derive(Clone, Copy, Default)]
-struct Counts {
-    all: usize,
-    working: usize,
-    waiting: usize,
-    idle: usize,
-}
-
-impl Counts {
-    fn of<'a>(agents: impl IntoIterator<Item = &'a OnMap>) -> Self {
-        let mut counts = Self::default();
-        for agent in agents {
-            counts.all += 1;
-            *match agent.state {
-                State::Working => &mut counts.working,
-                State::Waiting => &mut counts.waiting,
-                State::Idle => &mut counts.idle,
-            } += 1;
-        }
-        counts
-    }
-
-    /// The counts above zero, each in its color.
-    fn spans(self) -> Vec<Value> {
-        let states = [
-            (self.working, "working", INFO),
-            (self.waiting, "waiting for you", WARN),
-            (self.idle, "idle", OK),
-        ];
-        let some = states.into_iter().filter(|(number, ..)| *number > 0);
-        some.map(|(number, name, style)| span(&format!("{number} {name}"), style))
-            .collect()
-    }
-
-    /// The last line of a project: who waits, or what they all do.
-    fn line(self) -> Value {
-        if self.waiting > 0 {
-            span(&format!("{} waiting for you", self.waiting), WARN)
-        } else if self.idle > 0 {
-            span(&format!("{} idle", self.idle), OK)
-        } else {
-            span("all working", INFO)
-        }
-    }
-}
-
-/// The map of `running`. `needs` says what agents need from the user in this
-/// Ruvi, and `own` is its project, which shows even without agents. A key of
-/// `keys` works when Ruvi can take it as a card's key. With teams or goals it
-/// is the map of teams, whose cards stay in their `places`.
+/// The cards of `running` and of the tasks in the `plan` of `own`, this Ruvi's
+/// project, which shows even without agents. `needs` says what agents need from
+/// the user in this Ruvi. A key of `keys` works when Ruvi can take it as a
+/// card's key. The cards stay in their `places`.
 pub fn cards(
     running: &Running,
+    plan: &Plan,
     needs: &HashMap<Agent, String>,
     own: Option<&Path>,
     keys: &KeysConfig,
@@ -289,105 +258,17 @@ pub fn cards(
         }
     }
     let new = team_map_cards::action(NEW, "new agent", &keys.new_agent);
-    let teams = &running.teams;
-    if !(teams.goals.is_empty() && teams.areas.is_empty()) {
-        let scene = Scene {
-            agents: &agents,
-            teams,
-            elsewhere: &running.elsewhere,
-            needs,
-            own,
-            keys,
-            new: &new,
-        };
-        return team_map::cards(&scene, places);
-    }
-    let mut projects: BTreeMap<&Path, Vec<&OnMap>> = BTreeMap::new();
-    for agent in &agents {
-        projects.entry(&agent.repo_root).or_default().push(agent);
-    }
-    for root in &running.elsewhere {
-        projects.entry(root).or_default();
-    }
-    // The open project is there also before it has an agent.
-    if let Some(own) = own.filter(|_| !running.elsewhere.is_empty()) {
-        projects.entry(own).or_default();
-    }
-    if projects.is_empty() {
-        projects.insert(own.unwrap_or(Path::new("")), Vec::new());
-    }
-    let mut map = Cards {
-        nodes: Vec::new(),
-        edges: Vec::new(),
-        summary: summary(projects.len(), Counts::of(&agents)),
-        first: None,
-        agents: HashMap::new(),
-        elsewhere: HashMap::new(),
-        teams: HashMap::new(),
-        placed: false,
-        born: Vec::new(),
-        tidy: None,
+    let scene = Scene {
+        agents: &agents,
+        teams: &running.teams,
+        plan,
+        elsewhere: &running.elsewhere,
+        needs,
+        own,
+        keys,
+        new: &new,
     };
-    let mut left_out = 0;
-    // This Ruvi's own project first.
-    let (mine, others): (Vec<_>, Vec<_>) = projects.iter().partition(|(p, _)| Some(**p) == own);
-    for (root, agents) in mine.into_iter().chain(others) {
-        if map.nodes.len() == MAX_CARDS {
-            left_out += agents.len();
-            continue;
-        }
-        let project = card_id("p", root);
-        // An agent starts only in the project of this Ruvi.
-        let new = (!running.elsewhere.contains(*root)).then_some(&new);
-        map.nodes.push(project_card(&project, root, agents, new));
-        if new.is_none() {
-            map.elsewhere.insert(root.to_path_buf(), project.clone());
-        }
-        for agent in agents {
-            if map.nodes.len() == MAX_CARDS {
-                left_out += 1;
-                continue;
-            }
-            let id = agent.card_id();
-            // Ruvi refuses a map with a card that is there twice.
-            if map.agents.contains_key(&id) {
-                left_out += 1;
-                continue;
-            }
-            map.nodes.push(agent_card(&id, agent, new, keys));
-            // A Ruvi without this layout doesn't know this style and refuses
-            // the map, instead of showing it as a review's.
-            map.edges
-                .push(json!({ "from": project, "to": id, "style": MUTED }));
-            if agent.state == State::Waiting && map.first.is_none() {
-                map.first = Some(id.clone());
-            }
-            map.agents.insert(id, (*agent).clone());
-        }
-    }
-    if left_out > 0 {
-        map.summary.push(span(SEPARATOR, MUTED));
-        map.summary
-            .push(span(&format!("{left_out} not shown"), WARN));
-    }
-    map
-}
-
-fn summary(projects: usize, counts: Counts) -> Vec<Value> {
-    let mut parts = Vec::new();
-    if projects > 1 {
-        parts.push(span(&count(projects, "project"), DEFAULT));
-    }
-    parts.push(span(&count(counts.all, "agent"), DEFAULT));
-    parts.extend(counts.spans());
-    let mut line = Vec::new();
-    for part in parts {
-        if !line.is_empty() {
-            line.push(span(SEPARATOR, MUTED));
-        }
-        line.push(part);
-    }
-    line
+    team_map::cards(&scene, places)
 }
 
 /// The name of the directory of a project.
@@ -396,24 +277,6 @@ pub fn project_name(root: &Path) -> String {
         || "no project".to_owned(),
         |name| name.to_string_lossy().into_owned(),
     )
-}
-
-fn project_card(id: &str, root: &Path, agents: &[&OnMap], new: Option<&Value>) -> Value {
-    let name = project_name(root);
-    let lines = if agents.is_empty() {
-        vec![vec![span("no agents yet", MUTED)]]
-    } else {
-        vec![
-            vec![span(&count(agents.len(), "agent"), MUTED)],
-            vec![Counts::of(agents.iter().copied()).line()],
-        ]
-    };
-    json!({
-        "id": id,
-        "title": cut_chars(&name, MAX_TEXT),
-        "actions": new.into_iter().collect::<Vec<_>>(),
-        "card": { "label": "PROJECT", "border": "double", "style": INFO, "lines": lines },
-    })
 }
 
 /// What an agent does now, or needs from the user.
@@ -445,13 +308,22 @@ pub fn agent_actions(agent: &OnMap, keys: &KeysConfig) -> impl Iterator<Item = V
     model_action(agent, keys).into_iter().chain([limit])
 }
 
-/// The card of `agent`. One of another Ruvi only says where it is.
-pub fn agent_card(id: &str, agent: &OnMap, new: Option<&Value>, keys: &KeysConfig) -> Value {
-    let task = match &agent.task {
-        Some(task) => vec![span("Task: ", MUTED), span(task, DEFAULT)],
-        None => vec![span("No message yet", MUTED)],
+/// The card of `agent`, which has the name of what it does: `name`, the one of
+/// its task in the plan, else the first message to it. One of another Ruvi only
+/// says where it is.
+pub fn agent_card(
+    id: &str,
+    agent: &OnMap,
+    name: Option<&str>,
+    new: Option<&Value>,
+    keys: &KeysConfig,
+) -> Value {
+    let does = name.or(agent.task.as_deref());
+    let who = if does.is_some() {
+        &agent.id
+    } else {
+        NO_MESSAGE
     };
-    let now = doing(agent);
     let style = agent.state.style();
     let open = if agent.elsewhere { WHERE } else { "open" };
     let mut actions = vec![json!({ "id": OPEN, "label": open })];
@@ -461,14 +333,15 @@ pub fn agent_card(id: &str, agent: &OnMap, new: Option<&Value>, keys: &KeysConfi
     }
     json!({
         "id": id,
-        "title": cut_chars(&agent.id, MAX_TEXT),
+        "title": cut_chars(does.unwrap_or(&agent.id), MAX_TEXT),
         "actions": actions,
         "card": {
-            "label": "AGENT",
+            "label": "",
             "border": "none",
             "style": style,
             "status": span(agent.state.name(), style),
-            "lines": [task, [now]],
+            "waits": agent.waits(),
+            "lines": [[span(who, MUTED)], [doing(agent)]],
         },
     })
 }

@@ -6,6 +6,7 @@
 //! from the repository, so only those that [`Item`] takes are used. The same
 //! input always gives the same areas.
 
+pub mod folders;
 mod group;
 mod links;
 mod names;
@@ -22,6 +23,9 @@ use crate::plan::Item;
 
 /// Fewest modules that make an area.
 const MIN_MODULES: usize = 3;
+
+/// The name of an area whose files share no word, before its number.
+const FALLBACK: &str = "Team";
 
 /// How many times a file names something of another one, by their paths.
 pub type Uses<'a> = BTreeMap<(&'a str, &'a str), u32>;
@@ -76,14 +80,7 @@ pub fn uses_of(graph: &SymbolGraph) -> Uses<'_> {
 /// files go with their directory.
 #[must_use]
 pub fn suggest(evidence: &Evidence<'_>) -> Suggestion {
-    let mut files: Vec<Item> = evidence
-        .files
-        .iter()
-        .filter_map(|path| Item::parse(path).ok())
-        .filter(|item| item.symbol().is_none())
-        .collect();
-    files.sort_unstable();
-    files.dedup();
+    let files = valid_files(evidence);
 
     let links = Links::new(&files, evidence);
     let groups = largest(group::groups(links.modules.len(), &links.weights));
@@ -98,7 +95,7 @@ pub fn suggest(evidence: &Evidence<'_>) -> Suggestion {
         .iter()
         .map(|item| (item, module_of(item).and_then(|module| area_of[module])))
         .collect();
-    let names = names::names(&links.modules, &groups);
+    let names = names::names(&links.modules, &groups, FALLBACK);
     let paths = paths::paths(&owned, groups.len());
     let areas = names.into_iter().zip(paths);
     let busy = files
@@ -110,6 +107,19 @@ pub fn suggest(evidence: &Evidence<'_>) -> Suggestion {
             .collect(),
         busy: busy.cloned().collect(),
     }
+}
+
+/// The files of `evidence` whose paths can be used.
+fn valid_files(evidence: &Evidence<'_>) -> Vec<Item> {
+    let mut files: Vec<Item> = evidence
+        .files
+        .iter()
+        .filter_map(|path| Item::parse(path).ok())
+        .filter(|item| item.symbol().is_none())
+        .collect();
+    files.sort_unstable();
+    files.dedup();
+    files
 }
 
 /// The groups worth an area, the largest first.

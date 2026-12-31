@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::asks::Ask;
+use super::asks::Asks;
 use super::talk::Mail;
 use super::talk_answers::HelpReason;
 use super::{AfterFailure, Code, TeamError};
@@ -126,7 +126,7 @@ pub struct Work {
     pub(super) mail: Mail,
     /// What its agent asked the user for.
     #[serde(default)]
-    pub(super) asks: Vec<Ask>,
+    pub(super) asks: Asks,
     /// How many requests for access of its agents reached the user.
     #[serde(default)]
     pub(super) access_asked: usize,
@@ -145,7 +145,7 @@ impl Default for Work {
             done_by: None,
             code: None,
             mail: Mail::default(),
-            asks: Vec::new(),
+            asks: Asks::default(),
             access_asked: 0,
         }
     }

@@ -269,3 +269,27 @@ fn a_huge_line_is_cut() {
     });
     assert!(pieces[0].text.chars().count() < 500);
 }
+
+#[test]
+fn a_problem_brings_its_test_and_is_kept_with_it() {
+    let read = |answer: &str| findings_of(answer, &pieces(), &CanaryRegistry::new()).unwrap();
+    let found = read(
+        "src/lib.rs:4: A tab counts.\n```rust\nassert_eq!(words(\"a\\tb\"), 1);\n```\n\
+         src/lib.rs:4: No test.\nsrc/lib.rs:4: No end.\n```\nassert!(false);\n",
+    );
+    assert_eq!(found.len(), 3);
+    assert_eq!(found[0].text, "A tab counts.");
+    assert_eq!(
+        found[0].test.as_deref(),
+        Some("assert_eq!(words(\"a\\tb\"), 1);\n")
+    );
+    assert_eq!((&found[1].test, &found[2].test), (&None, &None));
+    assert_eq!(read(&answer_of(&found)), found);
+    assert_eq!(read(&answer_of(&[])), []);
+
+    let long = format!(
+        "src/lib.rs:4: Long.\n```\n{}\n```",
+        "x".repeat(MAX_TEST_BYTES)
+    );
+    assert_eq!(read(&long)[0].test, None);
+}

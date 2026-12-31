@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 use super::*;
 use crate::agents_map_cards::{NEW, WARN};
+use crate::roadmap_cards::IMPORT;
 use crate::team_places::beyond;
 
 const ROOT: &str = "/p/ruvi";
@@ -101,6 +102,7 @@ pub fn draw(teams: &Teams, agents: &[OnMap], places: &mut Places) -> Cards {
     let scene = Scene {
         agents,
         teams,
+        plan: &Plan::default(),
         elsewhere: &BTreeSet::new(),
         needs: &HashMap::from([(((ROOT.into()), "c-2".to_owned()), "review 1".to_owned())]),
         own: Some(Path::new(ROOT)),
@@ -156,7 +158,7 @@ fn the_project_shows_its_teams_and_what_they_share() {
     assert_eq!(
         names,
         [
-            "AGENT chat",
+            " t",
             "GOAL fast",
             "PROJECT ruvi",
             "TEAM Interface",
@@ -201,7 +203,8 @@ fn the_project_shows_its_teams_and_what_they_share() {
         .iter()
         .map(|action| (action["id"].as_str().unwrap(), action["key"].as_str()))
         .collect();
-    assert_eq!(hub, [(NEW, None), (ALL_TEAMS, Some("t"))], "`<CR>` stays");
+    let after = [(ALL_TEAMS, Some("t")), (IMPORT, Some("c"))];
+    assert_eq!(hub, [(NEW, None), after[0], after[1]], "`<CR>` stays");
 }
 
 /// A team with no goal leaves the map, and comes back to where it was.
@@ -371,7 +374,7 @@ fn another_project_has_a_map_of_its_own() {
     let outer = on(&map, None);
     let there = on(&map, Some(opens(&outer, "PROJECT other")));
     assert_eq!(there["PROJECT other"].0, MIDDLE);
-    assert!(there.contains_key("AGENT far"));
+    assert!(there.contains_key(" t"));
 }
 
 /// Nobody works then, though the task keeps its agent.

@@ -3,7 +3,8 @@
 //! output instead of guessing.
 
 use super::{
-    MAX_PATH_BYTES, Skipped, TreeChange, TreeListing, parse_diff_tree, parse_history, parse_ls_tree,
+    MAX_PATH_BYTES, Skipped, TreeChange, TreeListing, parse_diff_tree, parse_history,
+    parse_ls_tree, parse_titles,
 };
 use crate::git_reader::object_id::ObjectId;
 
@@ -176,4 +177,26 @@ fn history_rejects_malformed_output() {
     assert!(parse_history(&change).is_err(), "a change of no commit");
     assert!(parse_history(b"HEAD\0").is_err());
     assert!(parse_history(format!("{ID_A}\0:100644\0").as_bytes()).is_err());
+}
+
+/// Anyone can write a title and the names of files.
+#[test]
+fn titles_come_with_their_files_and_no_unsafe_path() {
+    let output =
+        b"\x01Add a::b\0\nsrc/a.rs\0src/b.rs\0\x01Nothing here\0\x01Leave\0\n../out.rs\0c.rs\0";
+    let commits = parse_titles(output).unwrap();
+    let said: Vec<_> = commits
+        .iter()
+        .map(|commit| (commit.title.as_str(), commit.paths.join(" ")))
+        .collect();
+    let said: Vec<_> = said.iter().map(|(t, p)| (*t, p.as_str())).collect();
+    assert_eq!(
+        said,
+        [
+            ("Add a::b", "src/a.rs src/b.rs"),
+            ("Nothing here", ""),
+            ("Leave", "c.rs")
+        ]
+    );
+    assert!(parse_titles(b"src/a.rs\0").is_err(), "a file of no commit");
 }

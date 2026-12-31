@@ -85,6 +85,33 @@ fn another_run_replaces_what_the_one_before_said() {
     );
 }
 
+/// What else the map offers stays while and after the tests are tested.
+#[test]
+fn a_run_keeps_the_other_action_of_the_map() {
+    let (checks, retry) = (
+        open(),
+        json!({ "id": "proof-retry", "label": "Retry", "key": "r" }),
+    );
+    let ids = |actions: &Value| -> Vec<String> {
+        let actions = actions.as_array().unwrap().iter();
+        actions
+            .map(|a| a["id"].as_str().unwrap().to_owned())
+            .collect()
+    };
+
+    let offered = checks.offering(&json!(1), Some(retry.clone()));
+    assert_eq!(ids(&offered), [MUTATE_ACTION_ID, "proof-retry"]);
+    let ended = ended(&checks, both()).unwrap();
+    assert_eq!(ids(&ended["actions"]), [MUTATE_ACTION_ID, "proof-retry"]);
+    let offered = checks.offering(&json!(1), None);
+    assert_eq!(ids(&offered), [MUTATE_ACTION_ID]);
+    assert_eq!(offered[0]["hint"], MUTATE_HINT);
+
+    let alone = checks.offering(&json!(2), Some(retry));
+    assert_eq!(ids(&alone), ["proof-retry"]);
+    assert_eq!(alone[0]["hint"], "retry", "as the bar writes the others");
+}
+
 /// The agent's explanations can come after the results.
 #[test]
 fn a_node_that_changes_later_keeps_its_result() {
@@ -148,7 +175,13 @@ fn what_an_ai_found_stands_apart_from_what_was_checked() {
 
 /// Without the map no one can read what the run finds.
 #[tokio::test]
-async fn closing_the_map_stops_its_run() {
+async fn closing_the_map_stops_the_tests_of_both_checks() {
+    for id in [MUTATE_ACTION_ID, FIND_ACTION_ID] {
+        closing_stops(id).await;
+    }
+}
+
+async fn closing_stops(id: &'static str) {
     let dir = tempfile::tempdir().unwrap();
     let socket = dir.path().join(DEFAULT_SOCKET_NAME);
     let listener = DaemonSocket::bind(&socket).unwrap();
@@ -158,7 +191,7 @@ async fn closing_the_map_stops_its_run() {
         let open = open.get_mut("1").unwrap();
         open.work.target.socket = socket.into();
         open.running = vec![Running {
-            id: MUTATE_ACTION_ID,
+            id,
             run: "r-1".to_owned(),
         }];
     }

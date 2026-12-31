@@ -109,6 +109,7 @@ impl Supervisor {
                         }
                     }
                 }
+                supervisor.wake_planner(&goal);
                 supervisor.agents.changes().wait(seen, LONGEST_WAIT);
             }
         });
@@ -320,6 +321,7 @@ impl Supervisor {
             message: None,
             diagnostics: None,
             marked: Vec::new(),
+            goal: None,
         };
         let mut user = KeptForUser {
             goals: &self.goals,

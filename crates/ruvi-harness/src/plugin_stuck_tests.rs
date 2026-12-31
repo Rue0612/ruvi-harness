@@ -42,6 +42,7 @@ impl Rig {
         let answers = [
             ("team/plan", plan),
             ("team/retry", json!({})),
+            ("team/use_fix", json!({})),
             ("team/leave_out", json!({})),
             ("team/pause_agent", json!({})),
             ("team/go_on_agent", json!({})),
@@ -152,4 +153,29 @@ async fn the_plan_opens_at_the_task_and_a_write_changes_only_it() {
     let sent = rig.wait_for("team/change_task").await;
     let wanted = json!({ "goal": "goal-1", "task": "lua", "hash": "h", "text": "new" });
     assert_eq!(sent, wanted);
+}
+
+#[tokio::test]
+async fn another_text_for_the_task_is_read_and_used() {
+    let mut rig = Rig::new().await;
+    let fixed = || {
+        let mut on = about(&[]);
+        on.task.as_mut().unwrap().fix = Some("f".to_owned());
+        on
+    };
+    rig.act(fixed(), DECIDE);
+    let asked = rig.asked(READ_FIX).await;
+    let message = asked["message"].as_str().unwrap();
+    assert!(message.contains("You did not read it."), "{message}");
+    assert_eq!(asked["choices"][0]["id"], NOTHING, "selected at first");
+    let named = rig.wait_for("team/plan").await;
+    assert_eq!(named, json!({ "goal": "goal-1", "fix": "lua" }));
+    let pages = rig.ruvi.take("ui/open", &json!({ "view": 5 })).await;
+    assert!(pages["title"].as_str().unwrap().contains("More languages"));
+    assert_eq!(rig.named("team/use_fix"), None, "not before the yes");
+
+    rig.act(fixed(), DECIDE);
+    rig.asked(USE_FIX).await;
+    let yes = json!({ "goal": "goal-1", "task": "lua", "hash": "f" });
+    assert_eq!(rig.wait_for("team/use_fix").await, yes);
 }

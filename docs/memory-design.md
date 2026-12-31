@@ -33,7 +33,7 @@ None of them measured coding agents, so any gain has to be measured (§8).
 One text file per note, an append-only event log, and an index that can be rebuilt. In `<data-dir>/repos/<repo_id>/memory/`, shared by the repository's worktrees, never inside a repository or a sandbox. Directories are `0700`, files `0600`.
 
 - **`notes/<note_id>.md`**: Markdown with TOML frontmatter (`+++`): id, title, task, anchors, origin and created `seq`. Written once, never edited, only deleted.
-- **`events/<segment>.jsonl`**: `{"v":1,"seq":N,"at":<unix ms>,"kind":"..."}`. Ids and hashes only, never text or output, so deleting a note never rewrites the log. Each append is `fsync`ed, and a broken last line is dropped.
+- **`events/<segment>.jsonl`**: `{"v":1,"seq":N,"at":<unix ms>,"kind":"..."}`. Ids and hashes only, never text or output, so deleting a note never rewrites the log. Its size does: from 32 MiB on it loses old results of commands ([decision 0142](./decisions/0142-the-memorys-log-has-a-limit.md)). Each append is `fsync`ed, and a broken last line is dropped.
 - **State comes from events:** `candidate`, `promoted`, `quarantined` or `invalidated`, and strength. One appended line changes it.
 - **One writer:** the daemon, or `collective` when no daemon runs, behind a lock file.
 - **The log orders, the note holds the text.** A note with no `created` event, or an event with no note, is reported and ignored.
@@ -105,7 +105,7 @@ A purge really deletes. The log keeps only the `seq`, the reason and a hash.
 **Decay** follows FadeMem: `v = v0·exp(-λ·t^β)`, `λ = λ_base·exp(-μ·I)`, and each use adds `Δv·(1 - v)`.
 - `v0 = min(1, surprise / 8 bits)`.
 - Time is days with activity. Code gets old when it changes, not when you're on vacation.
-- Importance `I` comes from distance in the code graph, uses and recency. It is 0 for now, because the code graph resolves too few links. Each time an agent reads a note counts as a use.
+- Importance `I` comes from distance in the code graph, uses and recency. It is 0 for now, because the code graph resolves too few links. A day on which an agent read a note counts as one use ([decision 0142](./decisions/0142-the-memorys-log-has-a-limit.md)).
 - A note goes away below `ε`, or after `T_max` unused days (90). The daemon looks when it opens the memory. `user` notes only rank lower.
 - Decay never makes a note valid or invalid.
 

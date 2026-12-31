@@ -29,7 +29,7 @@ const MOST_FILES: usize = 40;
 const NOTHING: &str = "No agent is open and no goal is there.";
 
 /// `text`, which somebody else wrote, as a part of one line.
-fn words(text: &str) -> String {
+pub(super) fn words(text: &str) -> String {
     show_hidden(&cut_chars(&clean_line(text), WORDS))
 }
 
@@ -52,7 +52,7 @@ fn agent_line(agent: &ListedAgent) -> String {
     line
 }
 
-fn goal_line(goal: &Value) -> String {
+pub(super) fn goal_line(goal: &Value) -> String {
     let text = |name: &str| goal[name].as_str().map(words);
     let mut line = format!("- goal \"{}\"", text("name").unwrap_or_default());
     if let Some(state) = text("state") {

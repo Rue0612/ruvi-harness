@@ -5,13 +5,14 @@ use serde_json::Value;
 
 use super::{Plugin, go_to, show};
 use crate::agents_map::{Chosen, OnMap};
-use crate::areas_state;
 use crate::home::About;
+use crate::roadmap_import::Source;
+use crate::{areas_state, code_map_screen};
 
 impl Plugin {
-    /// Opens the map of agents, or goes to the open one.
-    pub(in crate::plugin) fn open_map(&self) {
-        let Some(session) = self.session.clone().filter(|_| self.needs_ui("map")) else {
+    /// Opens the project's tab, or goes to the open one.
+    pub(in crate::plugin) fn open_project_map(&self) {
+        let Some(session) = self.session.clone().filter(|_| self.needs_ui("project")) else {
             return;
         };
         let (map, host, chats) = (self.map.clone(), self.host.clone(), self.chats.clone());
@@ -38,9 +39,23 @@ impl Plugin {
         tokio::spawn(async move { screen.open(&host, source, from_map).await });
     }
 
+    /// Opens the map of the project's code, or goes to the open one.
+    pub(in crate::plugin) fn open_code_map(&self) {
+        let Some((root, session)) = self.project().filter(|_| self.needs_ui("code-map")) else {
+            return;
+        };
+        let source = code_map_screen::Source {
+            root,
+            socket: session.socket(),
+            keys: session.config.keys.clone(),
+        };
+        let (screen, host) = (self.code_map.clone(), self.host.clone());
+        tokio::spawn(async move { screen.open(&host, source).await });
+    }
+
     /// Takes a `ui/flow/action`, of a map or of a review's.
     pub(in crate::plugin) fn flow_action(&self, params: &Value) {
-        if self.teams.action(&self.host, params) || self.roadmap.action(&self.host, params) {
+        if self.teams.action(&self.host, params) || self.code_map.action(&self.host, params) {
             return;
         }
         match self.map.action(params) {
@@ -49,6 +64,9 @@ impl Plugin {
             Some(Chosen::Teams) => self.open_teams(true),
             Some(Chosen::Tidy) => self.tidy_map(false),
             Some(Chosen::Untidy) => self.tidy_map(true),
+            Some(Chosen::Import) => self.copy_tasks(),
+            Some(Chosen::Read(text)) => self.tell_user(Level::Info, &text),
+            Some(Chosen::Waits(scope, name)) => self.show_waits(scope, name),
             Some(Chosen::Agent(agent)) => self.open_agent(agent),
             Some(Chosen::Elsewhere(it)) => self.tell_user(Level::Info, &it.to_string()),
             Some(Chosen::Model(card)) => self.show_card_models(card),
@@ -56,6 +74,23 @@ impl Plugin {
             Some(Chosen::Team(about, wish)) => self.team_action(*about, wish),
             Some(Chosen::Nothing) => {}
         }
+    }
+
+    /// Copies the tasks of `TASKS.md` to the plan, once the user says yes.
+    fn copy_tasks(&self) {
+        let Some((root, session)) = self.project() else {
+            return;
+        };
+        let socket = session.socket();
+        let host = self.host.clone();
+        tokio::spawn(async move {
+            let (level, said) = match (Source { root, socket }).import(&host).await {
+                Ok(None) => return,
+                Ok(Some(said)) => (Level::Info, said),
+                Err(problem) => problem,
+            };
+            show(&host, true, level, said).await;
+        });
     }
 
     /// Tidies the map, or puts it back.
@@ -86,11 +121,11 @@ impl Plugin {
     /// Takes a `ui/flow/closed`, of whichever map it was.
     pub(in crate::plugin) fn flow_closed(&self, params: &Value) {
         self.map.closed(params);
-        self.roadmap.closed(params);
         if self.teams.flow_closed(params) {
             let (map, host) = (self.map.clone(), self.host.clone());
             tokio::spawn(async move { map.focus(&host).await });
         }
+        self.code_map.flow_closed(&self.host, params);
         self.chats.flow_closed(params);
     }
 }

@@ -9,7 +9,7 @@ use ruvi_harness_sandbox::CanaryRegistry;
 use serde::Deserialize;
 
 use super::sanitize;
-use crate::walkthrough::{SUMMARY_NODE_ID, clip};
+use crate::walkthrough::{SUMMARY_NODE_ID, clip, names_file};
 
 /// Longest text kept for one node, in characters: about two sentences, and
 /// less than a node holds, so it never pushes out the harness's own facts.
@@ -29,6 +29,17 @@ pub struct Node {
     /// Its file; the summary has none.
     #[serde(default)]
     pub path: Option<String>,
+}
+
+impl Node {
+    /// Whether anything in it names `file`. A node of a file that is not in
+    /// the review has no path, but its id and its title may still tell.
+    #[must_use]
+    pub fn names(&self, file: &str) -> bool {
+        self.path.as_deref() == Some(file)
+            || names_file(&self.id, file)
+            || self.title.contains(file)
+    }
 }
 
 /// The question about `nodes`. It has no code: the agent wrote it, so its

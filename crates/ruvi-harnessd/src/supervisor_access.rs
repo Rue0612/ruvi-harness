@@ -20,16 +20,18 @@ use crate::agents::AgentSlot;
 use crate::allowed::change::Change;
 use crate::allowed::files::look;
 use crate::allowed::request_tool::AskAccess;
-use crate::allowed::requests::Who;
+use crate::allowed::requests::{Given, Who};
 use crate::allowed::store::Allowed;
 use crate::allowed::tool::{AllowedCommandTool, AllowedIn, TOOL_ALLOWED_COMMAND, ZoneCAllowed};
+use crate::chats::ChatKey;
 use crate::supervisor::{
-    INTERNAL_ERROR, INVALID_PARAMS, METHOD_NOT_FOUND, RpcError, RpcResult, Supervisor,
+    CHAT_ERROR, INTERNAL_ERROR, INVALID_PARAMS, METHOD_NOT_FOUND, RpcError, RpcResult, Supervisor,
     WORKTREE_ERROR, err_code, parse_params,
 };
 use crate::supervisor_agent::AgentIdParams;
 use crate::supervisor_team_talk::AgentTalk;
-use crate::team_goals::TeamRequest;
+use crate::team_asks::call_hash;
+use crate::team_goals::{Goal, TeamRequest};
 use crate::worktrees::WorktreeStore;
 
 /// How every method here starts.
@@ -94,16 +96,41 @@ struct Yes {
     always: bool,
 }
 
+/// What the user allows with an answer, after it was looked at.
+struct Grant {
+    allowed: Allowed,
+    /// In this project from now on, and not only once.
+    always: bool,
+}
+
+impl Grant {
+    /// What the agent hears of it.
+    fn news(&self) -> String {
+        let how = if self.always {
+            "in this project"
+        } else {
+            "once, until the end of this turn"
+        };
+        let text = self.allowed.command().text();
+        format!(
+            "The user allowed a command {how}. Run it with {TOOL_ALLOWED_COMMAND}, exactly so:\n\
+             {text}"
+        )
+    }
+}
+
 /// Where a request waits.
 enum Waiting {
     Chat(Call),
     Team(TeamRequest),
+    /// Of an agent that the project's chat opened.
+    Opened(Call),
 }
 
 impl Waiting {
     /// The allowed command that it is about, when a file of one changed.
     fn changed_command(&self) -> Option<&str> {
-        let (Self::Chat(call) | Self::Team(TeamRequest { call, .. })) = self;
+        let (Self::Chat(call) | Self::Opened(call) | Self::Team(TeamRequest { call, .. })) = self;
         call.changed_command()
     }
 }
@@ -182,6 +209,11 @@ impl Supervisor {
                 let _ = self.answered(&who, &request.id, Waiting::Chat(request.call), None);
             }
         }
+        for (who, call) in self.project_chats.agents.requests() {
+            if who.root == *root && about_it(&call) {
+                let _ = self.answered(&who, &call_hash(&call), Waiting::Opened(call), None);
+            }
+        }
         for request in self.goals.access() {
             if request.root == *root && about_it(&request.call) {
                 let who = Who::new(root, &request.agent);
@@ -209,6 +241,13 @@ impl Supervisor {
         if let Some(call) = self.requests.waits(who, id) {
             return Ok(Waiting::Chat(call));
         }
+        if let Ok(key) = ChatKey::new(&who.root, &who.agent) {
+            self.learn_opened(&who.root, &key);
+        }
+        let mut opened = self.project_chats.agents.requests().into_iter();
+        if let Some((_, call)) = opened.find(|(its, call)| its == who && call_hash(call) == id) {
+            return Ok(Waiting::Opened(call));
+        }
         let team = self.goals.access_of(&who.root, &who.agent, id);
         team.map(Waiting::Team).ok_or_else(not_waiting)
     }
@@ -222,59 +261,75 @@ impl Supervisor {
         {
             return Err((INVALID_PARAMS, ANOTHER.to_owned()));
         }
-        // Allowed before the agent can hear of it.
-        let news = req.allow.map(|yes| self.allow(&who, &worktree, &yes));
-        self.answered(&who, &req.request, waiting, news.transpose()?)?;
+        let grant = req.allow.map(|yes| grant(&worktree, &yes));
+        self.answered(&who, &req.request, waiting, grant.transpose()?)?;
         Ok(json!({}))
     }
 
-    /// Allows the command, and returns what the agent hears.
-    fn allow(&self, who: &Who, worktree: &Path, yes: &Yes) -> Result<String, RpcError> {
-        let allowed = read(&yes.command, worktree)?;
-        if allowed.seen() != yes.seen {
-            return Err((INVALID_PARAMS, CHANGED.to_owned()));
+    /// Allows what `grant` says, if anything.
+    fn allow(&self, who: &Who, grant: Option<Grant>) -> Result<(), RpcError> {
+        match grant {
+            Some(grant) if grant.always => self.keep(who, grant.allowed),
+            Some(grant) => {
+                self.requests.allow_once(who, grant.allowed);
+                Ok(())
+            }
+            None => Ok(()),
         }
-        let text = allowed.command().text().to_owned();
-        if yes.always {
-            self.allowed
-                .keep(&who.root, allowed)
-                .map_err(err_code(INTERNAL_ERROR))?;
-            return Ok(format!(
-                "The user allowed a command in this project. Run it with {TOOL_ALLOWED_COMMAND}, \
-                 exactly so:\n{text}"
-            ));
-        }
-        self.requests.allow_once(who, allowed);
-        Ok(format!(
-            "The user allowed a command once, until the end of this turn. Run it with \
-             {TOOL_ALLOWED_COMMAND}, exactly so:\n{text}"
-        ))
     }
 
-    /// Takes the request away and has the agent hear `news`, if any.
+    /// Puts `allowed` in the list of the project of `who`.
+    fn keep(&self, who: &Who, allowed: Allowed) -> Result<(), RpcError> {
+        let kept = self.allowed.keep(&who.root, allowed);
+        kept.map_err(err_code(INTERNAL_ERROR))
+    }
+
+    /// Takes the request away, allows what `grant` says and has the agent
+    /// hear of it. All of it or nothing: an answer to a request that does not
+    /// wait any more allows nothing, and the agent never hears of a command
+    /// that it may not run yet.
     fn answered(
         &self,
         who: &Who,
         request: &str,
         waiting: Waiting,
-        news: Option<String>,
+        grant: Option<Grant>,
     ) -> Result<(), RpcError> {
+        let news = grant.as_ref().map(Grant::news);
         match waiting {
             Waiting::Chat(_) => {
-                if !self.requests.answered(who, request) {
+                let (kept, once) = match grant {
+                    Some(grant) if grant.always => (Some(grant.allowed), None),
+                    grant => (None, grant.map(|grant| grant.allowed)),
+                };
+                let keep = || kept.map_or(Ok(()), |allowed| self.keep(who, allowed));
+                let given = Given { news, once };
+                if !self.requests.answered(who, request, given, keep)? {
                     return Err(not_waiting());
-                }
-                if let Some(news) = news {
-                    self.requests.tell(who, news);
                 }
                 self.agents.changes().tell();
                 Ok(())
             }
+            Waiting::Opened(call) => {
+                let key = ChatKey::new(&who.root, &who.agent).map_err(err_code(CHAT_ERROR))?;
+                self.answer_opened(&who.root, key, |agents, key| {
+                    let starts =
+                        agents.answer_request(key, &call, news, || self.allow(who, grant))?;
+                    starts.ok_or_else(not_waiting)
+                })
+            }
             Waiting::Team(team) => {
-                let answer = self.goals.change(&team.goal, |goal| {
-                    goal.team.answer_access(&team.task, &team.call, news)
-                });
-                answer.ok_or_else(not_waiting)?.map_err(|_| not_waiting())
+                let answer = |goal: &mut Goal| {
+                    let work = goal.team.work(&team.task);
+                    if !work.is_some_and(|work| work.asks().any(|call| *call == team.call)) {
+                        return Err(not_waiting());
+                    }
+                    self.allow(who, grant)?;
+                    let answer = goal.team.answer_access(&team.task, &team.call, news);
+                    answer.map_err(|_| not_waiting())
+                };
+                let answer = self.goals.change(&team.goal, answer);
+                answer.ok_or_else(not_waiting)?
             }
         }
     }
@@ -328,6 +383,16 @@ impl Supervisor {
                 "command": request.call.changed_command(),
             })
         });
+        let opened = self.project_chats.agents.requests();
+        let opened = opened.into_iter().map(|(who, call)| {
+            json!({
+                "id": who.agent,
+                "repoRoot": who.root,
+                "request": call_hash(&call),
+                "why": call.summary,
+                "command": call.changed_command(),
+            })
+        });
         let teams = self.goals.access().into_iter().map(|request| {
             json!({
                 "id": request.agent,
@@ -339,7 +404,7 @@ impl Supervisor {
                 "task": request.task,
             })
         });
-        chats.chain(teams).collect()
+        chats.chain(opened).chain(teams).collect()
     }
 
     /// A turn of `slot` starts: what the agent hears of its requests.
@@ -352,6 +417,16 @@ impl Supervisor {
 /// `text` as a command, with its files as they are in `worktree`.
 fn read(text: &str, worktree: &Path) -> Result<Allowed, RpcError> {
     Allowed::new(text, worktree, SystemTime::now()).map_err(err_code(INVALID_PARAMS))
+}
+
+/// What `yes` allows, when its files are still those that the user read.
+fn grant(worktree: &Path, yes: &Yes) -> Result<Grant, RpcError> {
+    let allowed = read(&yes.command, worktree)?;
+    if allowed.seen() != yes.seen {
+        return Err((INVALID_PARAMS, CHANGED.to_owned()));
+    }
+    let always = yes.always;
+    Ok(Grant { allowed, always })
 }
 
 /// What the user reads before they allow `allowed`.
@@ -373,13 +448,16 @@ impl AskAccess for AgentTalk {
         let goals = &self.supervisor.goals;
         if let Some(goal) = goals.of_agent(&self.root, &self.agent) {
             // An agent that lost its task meanwhile has nobody to ask for.
-            let ask = |goal: &mut crate::team_goals::Goal| {
+            let ask = |goal: &mut Goal| {
                 let _ = goal.team.request_access(&self.agent, call, limits);
             };
             goals.change(&goal, ask);
             return;
         }
         let who = Who::new(&self.root, &self.agent);
+        if self.supervisor.request_opened(&who, &call) {
+            return;
+        }
         if self.supervisor.requests.ask(&who, call, limits) {
             self.supervisor.agents.changes().tell();
         }
