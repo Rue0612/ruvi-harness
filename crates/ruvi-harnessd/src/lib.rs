@@ -108,6 +108,7 @@ pub mod file_lock;
 pub mod git;
 pub mod git_config;
 pub mod git_reader;
+mod git_run;
 pub mod hidden_chars;
 pub mod join;
 #[cfg(unix)]
