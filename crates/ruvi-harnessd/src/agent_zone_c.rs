@@ -1,20 +1,23 @@
 //! Runs an agent's console commands (`shell_cargo`, `shell_git`) for real:
 //! offline in Zone C (a sandbox of Ruvi's service), one global console
-//! lease per command and a fresh private `TMPDIR` each time.
+//! place per command (decision `0123`) and a fresh private `TMPDIR` each time.
 
 use std::ffi::{OsStr, OsString};
-use std::fmt::Debug;
+use std::fmt::{Debug, Write as _};
 use std::fs;
+use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use collective::compact::clean_line;
+use ruvi_harness_sandbox::private_fs::ensure_private_dir;
 use ruvi_harness_sandbox::{
     DEFAULT_CONSOLE_FSIZE_BYTES, ResourceLimits, RunStop, Sandboxes, ZoneCSpec,
 };
 
+use crate::quotas::LeaseKind;
 use crate::worktrees::AgentGit;
 use crate::worktrees::closed::delete;
 
@@ -25,17 +28,11 @@ const CACHE_ENV: &str = "XDG_CACHE_HOME";
 const CACHE_DIR: &str = "cache";
 /// Prefix of each command's private temporary directory.
 const COMMAND_DIR_PREFIX: &str = "cmd-";
-
-/// Takes and returns the global Zone C console leases (quota).
-pub trait CommandLeases: Send + Sync + Debug {
-    /// Takes one console lease for `task_id`.
-    ///
-    /// # Errors
-    /// When the global console quota is exhausted.
-    fn acquire(&self, task_id: &str) -> Result<u64, String>;
-    /// Returns a lease taken with [`CommandLeases::acquire`].
-    fn release(&self, lease_id: u64);
-}
+/// Prefix of the directory for the files a command gets in place of those of
+/// the worktree. It is not in the temporary one, which the command can change.
+const FIXED_DIR_PREFIX: &str = "fixed-";
+/// Rights on such a file. It may be a script.
+const FIXED_FILE_MODE: u32 = 0o500;
 
 /// What one console command produced.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -48,10 +45,12 @@ pub struct ConsoleRun {
     pub stderr: String,
     /// The run hit its wall-clock timeout.
     pub timed_out: bool,
+    /// How long it waited for its turn before it ran.
+    pub waited: Duration,
 }
 
 /// A run's exit and its standard output's exact bytes.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RawRun {
     /// Exit code, or `None` when killed by a signal or the timeout.
     pub exit_code: Option<i32>,
@@ -61,6 +60,8 @@ pub struct RawRun {
     pub stderr: Vec<u8>,
     /// The run hit its wall-clock timeout.
     pub timed_out: bool,
+    /// How long it waited for its turn before it ran.
+    pub waited: Duration,
 }
 
 /// Runs one program with exactly the given arguments in the agent's Zone C.
@@ -76,6 +77,9 @@ pub trait CommandConsole: Send + Sync + Debug {
 /// `_meta` key of a console tool result carrying the command's exit status
 /// (a number, or `null` after a signal or the time limit), for the shims.
 pub const EXIT_CODE_META: &str = "ruvi-harness/exitCode";
+
+/// A shorter wait than this is not worth telling the agent.
+const LONG_WAIT: Duration = Duration::from_secs(10);
 
 /// Marks every line saying that a console command never started (no lease,
 /// no scratch directory, no sandbox), so the flight recorder can tell it
@@ -120,6 +124,8 @@ pub struct ZoneCCommand {
     pub seq: AtomicU64,
     /// Ends the agent's commands when the agent is stopped.
     pub stop: RunStop,
+    /// For whom they run, which says who goes first.
+    pub caller: Caller,
 }
 
 /// What differs between the programs a [`ZoneCCommand`] runs.
@@ -131,35 +137,29 @@ pub struct CommandSetup<'a> {
     pub target_dir: Option<&'a Path>,
     /// Home whose `.cargo` and `.rustup` the program may read.
     pub home: Option<&'a Path>,
+    /// Texts that stand at a path of the worktree, relative to it, in place of
+    /// the file there. The program can't change them.
+    pub fixed: &'a [(&'a str, &'a str)],
     /// Environment set after Zone C clears it.
     pub env: &'a [(&'a str, &'a str)],
-    /// Wall-clock limit of one run.
+    /// Wall-clock limit of one run. The wait for its place does not count.
     pub timeout: Duration,
+    /// Among which places its own is.
+    pub place: LeaseKind,
 }
 
-/// Returns its console lease when dropped, whatever happens to the run.
-struct LeaseGuard<'a> {
-    leases: &'a dyn CommandLeases,
-    lease_id: u64,
+/// The files of one command that stand in place of those of the worktree,
+/// deleted when dropped.
+struct FixedFiles {
+    dir: PathBuf,
+    /// Each file, and where it stands.
+    files: Vec<(PathBuf, PathBuf)>,
 }
 
-impl Drop for LeaseGuard<'_> {
+impl Drop for FixedFiles {
     fn drop(&mut self) {
-        self.leases.release(self.lease_id);
+        let _ = delete(&self.dir);
     }
-}
-
-fn create_private_dir(dir: &Path) -> std::io::Result<()> {
-    collective::private_fs::create_private_dir(dir)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(
-            dir,
-            fs::Permissions::from_mode(collective::private_fs::PRIVATE_DIR_MODE),
-        )?;
-    }
-    Ok(())
 }
 
 impl ZoneCCommand {
@@ -175,6 +175,7 @@ impl ZoneCCommand {
             stdout: String::from_utf8_lossy(&outcome.stdout).into_owned(),
             stderr: String::from_utf8_lossy(&outcome.stderr).into_owned(),
             timed_out: outcome.timed_out,
+            waited: outcome.waited,
         })
     }
 
@@ -205,20 +206,39 @@ impl ZoneCCommand {
         self.run_until(setup, args, input, &RunStop::default())
     }
 
-    /// A temporary directory that no other command has or had: another
-    /// console may use the same parent at the same time, and a daemon that
-    /// died left some there.
-    fn new_tmp_dir(&self) -> std::io::Result<PathBuf> {
-        create_private_dir(&self.console_dir)?;
+    /// A directory that no other command has or had: another console may use
+    /// the same parent at the same time, and a daemon that died left some
+    /// there.
+    fn new_dir(&self, prefix: &str) -> std::io::Result<PathBuf> {
+        ensure_private_dir(&self.console_dir)?;
         loop {
             let seq = self.seq.fetch_add(1, Ordering::Relaxed);
-            let dir = self.console_dir.join(format!("{COMMAND_DIR_PREFIX}{seq}"));
+            let dir = self.console_dir.join(format!("{prefix}{seq}"));
             match fs::create_dir(&dir) {
                 Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {}
                 Err(err) => return Err(err),
-                Ok(()) => return create_private_dir(&dir).map(|()| dir),
+                Ok(()) => return ensure_private_dir(&dir).map(|()| dir),
             }
         }
+    }
+
+    /// Writes `texts` in a new directory. `None` when there are none.
+    fn fix(&self, texts: &[(&str, &str)]) -> std::io::Result<Option<FixedFiles>> {
+        if texts.is_empty() {
+            return Ok(None);
+        }
+        let dir = self.new_dir(FIXED_DIR_PREFIX)?;
+        let mut fixed = FixedFiles {
+            dir,
+            files: Vec::new(),
+        };
+        for (number, (path, text)) in texts.iter().enumerate() {
+            let source = fixed.dir.join(number.to_string());
+            fs::write(&source, text)?;
+            fs::set_permissions(&source, fs::Permissions::from_mode(FIXED_FILE_MODE))?;
+            fixed.files.push((source, self.worktree.join(path)));
+        }
+        Ok(Some(fixed))
     }
 
     fn run_until(
@@ -229,19 +249,44 @@ impl ZoneCCommand {
         stop: &RunStop,
     ) -> Result<RawRun, String> {
         let program = setup.program;
-        let lease_id = self
-            .leases
-            .acquire(&self.task_id)
-            .map_err(|err| format!("{program}{NOT_STARTED}{err}"))?;
-        let _lease = LeaseGuard {
-            leases: self.leases.as_ref(),
-            lease_id,
-        };
+        let (_lease, waited) = self.wait_for_place(setup, args, stop)?;
         let not_started = |err| format!("{program}{NOT_STARTED}{err}");
-        let tmp_dir = self.new_tmp_dir().map_err(not_started)?;
-        create_private_dir(&tmp_dir.join(CACHE_DIR))
-            .and_then(|()| setup.target_dir.map_or(Ok(()), create_private_dir))
-            .map_err(not_started)?;
+        let fixed = self.fix(setup.fixed).map_err(not_started)?;
+        let tmp_dir = self.tmp_dir(setup).map_err(not_started)?;
+        let fixed = fixed.as_ref().map_or(&[][..], |fixed| &fixed.files);
+        let os_args: Vec<OsString> = args.iter().map(OsString::from).collect();
+        let program_name = OsStr::new(program);
+        let outcome = self.with_spec(setup, &tmp_dir, fixed, |spec| {
+            self.sandboxes
+                .run_zone_c_until(spec, program_name, &os_args, input, stop)
+        });
+        let _ = delete(&tmp_dir);
+        let outcome = outcome.map_err(|err| format!("{program}{NOT_STARTED}{err}"))?;
+        Ok(RawRun {
+            exit_code: outcome.exit_code,
+            stdout: outcome.stdout,
+            stderr: outcome.stderr,
+            timed_out: outcome.timed_out,
+            waited,
+        })
+    }
+
+    /// A new temporary directory for `setup`, and the directory it keeps.
+    fn tmp_dir(&self, setup: &CommandSetup<'_>) -> std::io::Result<PathBuf> {
+        let tmp_dir = self.new_dir(COMMAND_DIR_PREFIX)?;
+        ensure_private_dir(&tmp_dir.join(CACHE_DIR))?;
+        setup.target_dir.map_or(Ok(()), ensure_private_dir)?;
+        Ok(tmp_dir)
+    }
+
+    /// Gives `start` what `setup` may see and do with `tmp_dir`.
+    fn with_spec<T>(
+        &self,
+        setup: &CommandSetup<'_>,
+        tmp_dir: &Path,
+        fixed_files: &[(PathBuf, PathBuf)],
+        start: impl FnOnce(&ZoneCSpec<'_>) -> T,
+    ) -> T {
         let canary_env_file = self
             .canary_env_file
             .as_deref()
@@ -250,9 +295,10 @@ impl ZoneCCommand {
         let mut spec = ZoneCSpec {
             worktree: &self.worktree,
             git: self.git.zone(),
-            tmp_dir: &tmp_dir,
+            tmp_dir,
             cargo_target_dir: setup.target_dir,
             canary_env_file,
+            fixed_files,
             path_var: self.path_var.as_deref(),
             home: setup.home,
             limits: ResourceLimits::console_defaults(),
@@ -262,19 +308,7 @@ impl ZoneCCommand {
         let cache_inside = spec.tmp_inside().join(CACHE_DIR);
         env.extend(cache_inside.to_str().map(|dir| (CACHE_ENV, dir)));
         spec.extra_env = &env;
-        let os_args: Vec<OsString> = args.iter().map(OsString::from).collect();
-        let program_name = OsStr::new(program);
-        let outcome = self
-            .sandboxes
-            .run_zone_c_until(&spec, program_name, &os_args, input, stop);
-        let _ = delete(&tmp_dir);
-        let outcome = outcome.map_err(|err| format!("{program}{NOT_STARTED}{err}"))?;
-        Ok(RawRun {
-            exit_code: outcome.exit_code,
-            stdout: outcome.stdout,
-            stderr: outcome.stderr,
-            timed_out: outcome.timed_out,
-        })
+        start(&spec)
     }
 }
 
@@ -316,8 +350,17 @@ pub fn answer_with(program: &str, body: &str, run: &ConsoleRun) -> ShellAnswer {
     } else {
         String::new()
     };
+    let waited = if run.waited >= LONG_WAIT {
+        format!(
+            "\n[it waited {} s for its turn: other commands had all the places]",
+            run.waited.as_secs()
+        )
+    } else {
+        String::new()
+    };
+    let status = status_line(program, run);
     ShellAnswer {
-        compact: format!("{body}{too_big}{separator}{}", status_line(program, run)),
+        compact: format!("{body}{too_big}{separator}{status}{waited}"),
         full: format!("{}{}", run.stdout, run.stderr),
         exit_code: if run.timed_out { None } else { run.exit_code },
     }
@@ -332,6 +375,18 @@ pub fn plain_lines(text: &str, max: usize) -> String {
         .map(clean_line)
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// The first `max` lines of all the run wrote, and how many more there are.
+#[must_use]
+pub fn first_lines(run: &ConsoleRun, max: usize) -> String {
+    let text = format!("{}\n{}", run.stdout, run.stderr);
+    let mut body = plain_lines(&text, max);
+    let total = text.lines().filter(|line| !line.trim().is_empty()).count();
+    if total > max {
+        let _ = write!(body, "\n[{} more lines in the full output]", total - max);
+    }
+    body
 }
 
 /// `args` (`{ "args": [...] }`) as strings, or the line the agent reads.
@@ -350,6 +405,13 @@ pub fn string_args(tool: &str, arguments: &serde_json::Value) -> Result<Vec<Stri
         })
         .ok_or_else(|| format!("{tool} requires `args`, an array of strings"))
 }
+
+#[path = "agent_zone_c_lease.rs"]
+mod lease;
+#[path = "agent_zone_c_open.rs"]
+mod open;
+
+pub use lease::{Caller, CommandLeases};
 
 #[cfg(test)]
 mod tests {

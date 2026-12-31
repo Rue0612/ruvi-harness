@@ -8,16 +8,20 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use ruvi_harnessd::project_chat::PROJECT_CHAT;
 use ruvi_plugin_sdk::protocol::{METHOD_NOT_FOUND, UiPendingItem, UiPendingParams, methods};
 use serde_json::Value;
 
+use crate::access_waits::{self, InChat};
 use crate::agents_map::{GROUPED, OnMap, RETRY, running, running_after};
 use crate::ai_plan::AiPlan;
 use crate::chat::{Chats, one_line, team_place};
 use crate::home_facts::Place;
+use crate::notices::Told;
 use crate::other_ruvis_join::{Elsewhere, pending, said};
 use crate::other_ruvis_said::{self, Kind};
 use crate::outcome::Agent;
+use crate::review_waits::{ReviewWaits, ToReview};
 use crate::team_asks::listed;
 use crate::team_list::{Goal, GoalState, OnTeam, Task, TaskState, Teams};
 use ruvi_plugin_sdk::tokio::host::Host;
@@ -39,6 +43,8 @@ pub struct Waits {
 #[derive(Default)]
 struct State {
     teams: Teams,
+    /// The daemon answered the last call.
+    up: bool,
     /// The agents that run.
     agents: Vec<OnMap>,
     sent: Vec<UiPendingItem>,
@@ -46,18 +52,28 @@ struct State {
     refused: bool,
     /// What the list has of the other Ruvis, by id.
     elsewhere: HashMap<String, Elsewhere>,
+    /// What agents ask in their chats.
+    in_chats: Vec<(UiPendingItem, InChat)>,
     /// This Ruvi lists only what is in the chats.
     old_ruvi: bool,
 }
 
-/// What the teams want, as the daemon said last.
+/// What the teams want and which reviews wait, as the daemon said last.
 #[derive(Clone, Default)]
-pub struct TeamWaits(Arc<Mutex<State>>);
+pub struct TeamWaits {
+    state: Arc<Mutex<State>>,
+    reviews: ReviewWaits,
+}
 
 impl TeamWaits {
     fn lock(&self) -> MutexGuard<'_, State> {
         // A panic while holding the lock leaves the state usable.
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The reviews that wait in chats with no tab.
+    pub const fn reviews(&self) -> &ReviewWaits {
+        &self.reviews
     }
 
     /// Shows what the teams of the project at `place` want when `with_teams`,
@@ -66,8 +82,15 @@ impl TeamWaits {
     pub async fn follow(self, host: Host, chats: Chats, mut place: Place, with_teams: bool) {
         let root = place.root.take();
         place.root = root.map(|root| root.canonicalize().unwrap_or(root));
+        let reviews = self.reviews.clone();
+        let reviews = reviews.follow(place.clone(), chats.news().clone());
+        tokio::join!(reviews, self.follow_running(host, chats, place, with_teams));
+    }
+
+    async fn follow_running(self, host: Host, chats: Chats, place: Place, with_teams: bool) {
         let mut heard = chats.news().listen();
         let (mut seen, mut pause) = (None, Duration::ZERO);
+        let mut told = Told::default();
         loop {
             let next = running_after(pause, &place.socket, seen);
             tokio::pin!(next);
@@ -80,18 +103,33 @@ impl TeamWaits {
             };
             pause = if let Ok(now) = answer {
                 seen = Some(now.seen);
+                chats.opened.set(now.opened);
                 {
                     let mut state = self.lock();
+                    state.up = true;
                     state.agents = now.agents;
-                    if with_teams {
-                        state.teams = now.teams;
-                    }
+                    state.teams = if with_teams {
+                        now.teams
+                    } else {
+                        // Any chat can ask for access.
+                        Teams {
+                            access: now.teams.access,
+                            ..Teams::default()
+                        }
+                    };
+                }
+                if with_teams {
+                    self.tell(&host, &chats, &place, &mut told).await;
                 }
                 tokio::time::sleep(GROUPED).await;
                 Duration::ZERO
             } else {
                 // They went with their daemon.
-                self.lock().agents.clear();
+                {
+                    let mut state = self.lock();
+                    state.up = false;
+                    state.agents.clear();
+                }
                 // A daemon that starts again counts from the start.
                 seen = None;
                 RETRY
@@ -99,18 +137,52 @@ impl TeamWaits {
         }
     }
 
+    /// Tells the user what happened to the teams since the last time.
+    async fn tell(&self, host: &Host, chats: &Chats, place: &Place, told: &mut Told) {
+        let Some(root) = place.root.as_deref() else {
+            return;
+        };
+        let teams = self.lock().teams.clone();
+        let (mut happened, snapshot) = told.diff(&teams, root, list(&teams, root));
+        // An open chat shows what its agent wants.
+        happened.waits = not_in_chats(happened.waits, chats);
+        if happened.tell(host, &place.socket).await
+            && let Some(snapshot) = snapshot
+        {
+            told.commit(snapshot);
+        }
+    }
+
     async fn show(&self, host: &Host, chats: &Chats, place: &Place) {
         let teams = self.show_in_chats(host, chats);
         let own = place.root.as_deref();
         let all = own.map_or_else(Vec::new, |root| list(&teams, root));
-        self.tell_others(&all, chats, place);
+        let access = own.map_or_else(Vec::new, |root| {
+            access_waits::listed(&teams, &chats.opened, root)
+        });
+        let reviews = self.to_review(chats, own);
+        self.tell_others(&all, &access, &reviews, chats, place);
+        self.lock().in_chats.clone_from(&access);
         let (elsewhere, whose): (Vec<_>, HashMap<_, _>) = pending(&place.others.projects(own))
             .into_iter()
             .map(|(item, it)| (item.clone(), (item.id, it)))
             .unzip();
+        let open: HashSet<Agent> = chats.agents().into_iter().collect();
+        // The project's chat asks what the agents it opened want.
+        let is_shown = |(root, id): &Agent| {
+            let project = (root.clone(), PROJECT_CHAT.to_owned());
+            open.contains(&(root.clone(), id.clone()))
+                || chats.opened.of(root).has(id) && open.contains(&project)
+        };
+        let not_open = |(_, asks): &(_, InChat)| !is_shown(&asks.agent);
+        // The project's chat lists the work of the agents that it opened.
+        let in_line =
+            |item: &UiPendingItem| own.is_some_and(|root| chats.has_line_of(root, &item.place));
         let mut items: Vec<UiPendingItem> = not_in_chats(all, chats)
             .into_iter()
             .map(|waits| waits.item)
+            .chain(access.into_iter().filter(not_open).map(|(item, _)| item))
+            .chain(reviews.into_iter().filter(|item| !in_line(item)))
             .chain(elsewhere)
             .collect();
         items.truncate(MAX_ITEMS);
@@ -138,17 +210,61 @@ impl TeamWaits {
         }
     }
 
+    /// What the list says of the reviews that wait in chats with no tab.
+    fn to_review(&self, chats: &Chats, own: Option<&Path>) -> Vec<UiPendingItem> {
+        let Some(root) = own else {
+            return Vec::new();
+        };
+        let open = chats.agents().into_iter().filter(|(project, _)| {
+            project == root || project.canonicalize().is_ok_and(|project| project == root)
+        });
+        let open = open.map(|(_, id)| id).collect();
+        {
+            let state = self.lock();
+            let here = |agent: &&OnMap| {
+                let its = (agent.repo_root.clone(), agent.id.clone());
+                // Its goal says what waits.
+                agent.repo_root == root && state.teams.task_of(&its).is_none()
+            };
+            let agents = state.up.then(|| state.agents.iter().filter(here));
+            self.reviews.saw(agents, open);
+        }
+        let waiting = self.reviews.list();
+        // One that waits for a yes goes on with its work after it.
+        let known = chats.opened.of(root);
+        let rests = waiting.iter().filter(|its| !known.is_waiting(&its.id));
+        rests.map(ToReview::item).collect()
+    }
+
     /// Tells the other Ruvis about the agents here and `all` that the teams
     /// want: they don't see the chats of this one.
-    fn tell_others(&self, all: &[Waits], chats: &Chats, place: &Place) {
-        let pending = all.iter().filter_map(|waits| {
-            Some(other_ruvis_said::Waits {
-                kind: Kind::named(&waits.item.kind)?,
-                text: waits.item.text.clone(),
-                place: waits.item.place.clone(),
-                agent: waits.about.task.as_ref().and_then(|t| t.agent.clone()),
-            })
+    fn tell_others(
+        &self,
+        all: &[Waits],
+        access: &[(UiPendingItem, InChat)],
+        reviews: &[UiPendingItem],
+        chats: &Chats,
+        place: &Place,
+    ) {
+        let of_teams = all.iter().map(|waits| {
+            let task = waits.about.task.as_ref();
+            (&waits.item, task.and_then(|task| task.agent.clone()))
         });
+        let of_access = access
+            .iter()
+            .map(|(item, one)| (item, Some(one.agent.1.clone())));
+        let of_reviews = reviews.iter().map(|item| (item, Some(item.place.clone())));
+        let pending = of_teams
+            .chain(of_access)
+            .chain(of_reviews)
+            .filter_map(|(item, agent)| {
+                Some(other_ruvis_said::Waits {
+                    kind: Kind::named(&item.kind)?,
+                    text: item.text.clone(),
+                    place: item.place.clone(),
+                    agent,
+                })
+            });
         let (own, needs) = (place.root.as_deref(), chats.needs());
         let said = said(own, &self.lock().agents, &needs, pending.collect());
         place.others.say(said);
@@ -158,6 +274,14 @@ impl TeamWaits {
     /// Ruvi.
     pub fn find_elsewhere(&self, id: &str) -> Option<Elsewhere> {
         self.lock().elsewhere.get(id).cloned()
+    }
+
+    /// What a chat asks with `id` in the pending list, while it waits.
+    pub fn find_in_chat(&self, id: &str) -> Option<InChat> {
+        let state = self.lock();
+        let mut all = state.in_chats.iter();
+        let (_, found) = all.find(|(item, _)| item.id == id)?;
+        Some(found.clone())
     }
 
     /// The thing with `id` in the pending list, while it waits.
@@ -188,6 +312,7 @@ impl TeamWaits {
     /// Asks the daemon now, and shows what it says in the open chats.
     pub async fn refresh(&self, host: &Host, chats: &Chats, socket: &Daemon) {
         if let Ok(now) = running(socket, None).await {
+            chats.opened.set(now.opened);
             self.lock().teams = now.teams;
         }
         self.show_in_chats(host, chats);
@@ -196,6 +321,8 @@ impl TeamWaits {
     fn show_in_chats(&self, host: &Host, chats: &Chats) -> Teams {
         let teams = self.lock().teams.clone();
         chats.show_team(host, &teams);
+        chats.show_access(host, &teams);
+        chats.show_opened(host);
         teams
     }
 }
@@ -299,7 +426,8 @@ fn of_task(
     };
     match task.state {
         TaskState::NeedsYes => {
-            let asks = task.asks().iter().map(|ask| {
+            let asks = task.asks().iter().filter(|ask| !ask.is_access());
+            let asks = asks.map(|ask| {
                 let id = format!("{id}/{}", ask.hash);
                 let text = listed(ask);
                 let item = item(id, "permission", text, its(task.agent.as_ref()));

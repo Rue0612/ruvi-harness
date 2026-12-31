@@ -1,7 +1,7 @@
 //! Tests for reading a chat's log while it changes.
 
 use super::*;
-use crate::chats::{Chat, WorksFor, now};
+use crate::chats::{Chat, Talk, WorksFor, now};
 
 const PAGES_OF: u64 = 60;
 
@@ -12,6 +12,7 @@ fn block(number: u64, text: &str) -> Block {
         kind: "user".to_owned(),
         text: text.to_owned(),
         names: None,
+        at: None,
     }
 }
 
@@ -33,6 +34,9 @@ fn chat() -> (tempfile::TempDir, Chats, ChatKey) {
         unread: false,
         memory: 0,
         works_for: WorksFor::default(),
+        plan_task: None,
+        talk: Talk::default(),
+        opened: None,
     };
     chats.store(&chats.hold(&key).unwrap(), &chat).unwrap();
     (dir, chats, key)
@@ -91,7 +95,8 @@ fn a_failed_compaction_blocks_neither_saving_nor_opening() {
 #[test]
 fn a_compaction_without_its_note_still_opens() {
     let (_dir, chats, key) = chat();
-    fs::create_dir(chats.dir(&key).join(NEW_COMPACT_META_FILE)).unwrap();
+    let new_compact_meta = format!("{COMPACT_META_FILE}{}", crate::private_store::NEW_SUFFIX);
+    fs::create_dir(chats.dir(&key).join(new_compact_meta)).unwrap();
     chats
         .save(&key, &[block(1, "one"), block(1, "two")])
         .unwrap();

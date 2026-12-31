@@ -35,6 +35,10 @@ impl PeerAsk for KeptForUser<'_> {
         }
     }
 
+    fn keeps(&self, method: &str) -> bool {
+        method == AGENT_CONFIRM
+    }
+
     fn notify(&mut self, _method: &str, _params: &Value) {}
 }
 

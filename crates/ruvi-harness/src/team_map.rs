@@ -1,4 +1,4 @@
-//! The map of teams (harness decision `0039`): the project in the middle of
+//! The map of the project (harness decision `0039`): it is in the middle of
 //! its teams, a team in the middle of its goals, and a goal in the middle of
 //! its agents. Ruvi gets every map at once and moves between them.
 //!
@@ -15,11 +15,12 @@ use crate::agents_map_cards::{
     Cards, DEFAULT, MUTED, OnMap, agent_card, card_id, project_name, span,
 };
 use crate::outcome::Agent;
-use crate::team_list::{Area, Goal, OnTeam, Task, Teams, in_area, uses};
+use crate::roadmap_cards::{Plan, Status};
+use crate::team_list::{Area, Goal, GoalState, OnTeam, Task, Teams, uses};
 use crate::team_map_cards::{
-    ACCENT, ALL_TEAMS, Card, MAX_LINES, On, action, goal_card, project_card, small_goal_card,
-    team_card,
+    ACCENT, ALL_TEAMS, Card, MAX_LINES, action, copy_tasks, goal_card, project_card,
 };
+use crate::team_map_tasks::small_goal_card;
 use crate::team_places::{Places, Slot, number_of, slot, unnumbered};
 
 /// Most cards over all the maps: Ruvi refuses more (`:help plugin-api`).
@@ -43,6 +44,8 @@ pub struct Scene<'a> {
     /// Every running agent. One that this Ruvi waits for says so.
     pub agents: &'a [OnMap],
     pub teams: &'a Teams,
+    /// The plan of this Ruvi's project.
+    pub plan: &'a Plan,
     /// The projects of the other Ruvis, which only they change.
     pub elsewhere: &'a BTreeSet<PathBuf>,
     /// What each agent needs from the user in this Ruvi.
@@ -66,6 +69,10 @@ pub fn cards(scene: &Scene<'_>, places: &mut Places) -> Cards {
         scene,
         places,
         left_out: 0,
+        waiting: BTreeSet::new(),
+        worked: BTreeSet::new(),
+        works: Vec::new(),
+        boarded: BTreeSet::new(),
         map: Cards {
             nodes: Vec::new(),
             edges: Vec::new(),
@@ -74,17 +81,19 @@ pub fn cards(scene: &Scene<'_>, places: &mut Places) -> Cards {
             agents: HashMap::new(),
             elsewhere: HashMap::new(),
             teams: HashMap::new(),
-            placed: true,
+            tasks: HashMap::new(),
             born: Vec::new(),
             tidy: None,
         },
     };
+    drawing.find_workers(own);
     let others: Vec<_> = roots.into_iter().collect();
     drawing.project(own, None, &others);
     for root in others {
         let map = card_id("P", root);
         drawing.project(root, Some(&map), &[]);
     }
+    drawing.plan_map(own);
     drawing.finish(own)
 }
 
@@ -92,6 +101,14 @@ struct Drawing<'a, 'p> {
     scene: &'a Scene<'a>,
     places: &'p mut Places,
     left_out: usize,
+    /// The goals whose own card already waits for the user, by id.
+    waiting: BTreeSet<String>,
+    /// The tasks of the plan that an agent or a team works on, by place.
+    worked: BTreeSet<usize>,
+    /// The cards of the board and the timeline.
+    works: Vec<Work>,
+    /// The goals that have a card there, by id.
+    boarded: BTreeSet<String>,
     map: Cards,
 }
 
@@ -195,9 +212,11 @@ impl<'a> Drawing<'a, '_> {
     fn about(&self, root: &Path) -> Card {
         let goals = self.goals_of(root);
         let agents = self.scene.agents.iter().filter(|a| a.repo_root == root);
+        let plan = self.plan_of(root);
         project_card(
             &project_name(root),
             &goals,
+            plan,
             agents.count(),
             self.needs(root),
         )
@@ -207,7 +226,10 @@ impl<'a> Drawing<'a, '_> {
     fn needs(&self, root: &Path) -> usize {
         let goals: usize = self.goals_of(root).iter().map(|goal| goal.needs()).sum();
         let alone = self.alone_in(root);
-        goals + alone.iter().filter(|agent| agent.waits()).count()
+        let alone = alone.iter().filter(|agent| agent.waits()).count();
+        let tasks = self.free_tasks(root).into_iter();
+        let review = |at: &usize| self.scene.plan.rows()[*at].status == Status::Review;
+        goals + alone + tasks.filter(review).count()
     }
 
     /// The map of a project, and those of its teams and goals. `others` are
@@ -216,7 +238,7 @@ impl<'a> Drawing<'a, '_> {
         let hub = card_id("p", root);
         let areas = self.areas_of(root);
         let goals = self.goals_of(root);
-        let alone = self.alone_in(root);
+        let alone = self.no_team(root);
         let here: Vec<&Goal> = goals
             .iter()
             .copied()
@@ -230,6 +252,7 @@ impl<'a> Drawing<'a, '_> {
             .iter()
             .map(|agent| agent_id(agent))
             .chain(others.iter().map(|root| other_id(root)))
+            .chain(self.has_plan_map(root).then(|| plan_id(root)))
             .collect();
         let held = rest.iter().filter_map(|id| self.places.of(id)).collect();
         let kept = self.place_teams(&areas, &goals, &here, map, held);
@@ -261,7 +284,13 @@ impl<'a> Drawing<'a, '_> {
             Some((goal.id.clone(), number))
         });
         if map.is_none() && self.scene.own == Some(root) {
-            self.map.tidy = Some(snapshot(root, &areas, &goals, &here, &places));
+            self.map.tidy = Some(snapshot(
+                root,
+                &areas,
+                &here,
+                &self.busy_teams(&areas, &goals),
+                &places,
+            ));
         }
         let born = Born {
             root: root.to_path_buf(),
@@ -273,18 +302,7 @@ impl<'a> Drawing<'a, '_> {
         }
 
         self.hub(&hub, root, map);
-        for area in &areas {
-            let id = team_id(area);
-            let goals = in_area(&goals, &area.id);
-            // An idle team leaves the map. Its place stays its own.
-            if goals.is_empty() {
-                continue;
-            }
-            let card = team_card(area, &goals, On::Beside);
-            self.put(&id, map, at(&id), Some(&team_map(area)), card);
-            // Thick lines are only for a goal and its teams.
-            self.join(&hub, &id, MUTED);
-        }
+        self.teams(&hub, map, &areas, &goals, &places);
         for goal in here {
             let id = goal_id(map, goal);
             self.goal(&id, goal, map, None, at(&id));
@@ -295,16 +313,7 @@ impl<'a> Drawing<'a, '_> {
                 self.join(&id, &team_id(area), link(is_busy(goal)));
             }
         }
-        for agent in alone {
-            let id = agent_id(agent);
-            // Ruvi refuses a map with a card that is there twice.
-            if self.map.agents.contains_key(&id) {
-                self.left_out += 1;
-                continue;
-            }
-            self.lone(&id, agent, map, at(&id));
-            self.join(&hub, &id, MUTED);
-        }
+        self.no_teams_work(&hub, root, map, &places);
         for other in others {
             let (id, opens) = (other_id(other), card_id("P", other));
             let (at, new) = (at(&id), self.new_in(other));
@@ -336,6 +345,7 @@ impl<'a> Drawing<'a, '_> {
         // After the others, so that `<CR>` stays what it was.
         if let Some(actions) = node.and_then(|node| node["actions"].as_array_mut()) {
             actions.push(action(ALL_TEAMS, "all teams", key));
+            actions.push(copy_tasks(self.scene.keys));
         }
     }
 
@@ -346,11 +356,16 @@ impl<'a> Drawing<'a, '_> {
             return;
         };
         let new = self.new_in(&agent.repo_root);
-        let mut node = agent_card(id, agent, new, self.scene.keys);
+        let task = self.task_of(agent);
+        let name = task.map(|at| self.scene.plan.rows()[at].task.name.as_str());
+        let mut node = agent_card(id, agent, name, new, self.scene.keys);
         node["card"]["map"] = json!(map);
         node["card"]["place"] = json!({ "column": column, "row": row });
         self.map.nodes.push(node);
         self.map.agents.insert(id.to_owned(), agent.clone());
+        if self.scene.own == Some(&*agent.repo_root) && !agent.elsewhere {
+            self.on_board(id, self.status_of(agent, task), task);
+        }
     }
 
     /// The card of a goal beside its team or its project.
@@ -364,7 +379,7 @@ impl<'a> Drawing<'a, '_> {
     ) {
         let (keys, opens) = (self.scene.keys, goal_map(goal));
         let only = goal.tasks.first().filter(|_| opens.is_none());
-        let card = if let Some(task) = only {
+        let mut card = if let Some(task) = only {
             let agent = self.agent_of(goal, task);
             small_goal_card(goal, task, agent, self.owed(task, goal), keys)
         } else {
@@ -374,8 +389,12 @@ impl<'a> Drawing<'a, '_> {
             }
             card
         };
+        // The cards of its agents say it for any other goal.
+        let is_whole = only.is_some() || goal.state == GoalState::Draft;
+        card.waits = is_whole && goal.needs() > 0 && self.waiting.insert(goal.id.clone());
         self.put(id, map, at, opens.as_deref(), card);
         self.remember(id, goal, only);
+        self.goal_on_board(id, goal);
     }
 
     /// Says which teams a goal is of: not all of its lines are drawn.
@@ -415,6 +434,11 @@ mod end;
 
 #[path = "team_map_places.rs"]
 mod places;
+
+#[path = "team_map_plan.rs"]
+mod plan;
+use plan::{Work, plan_id, plan_map};
+
 use places::snapshot;
 
 #[cfg(test)]

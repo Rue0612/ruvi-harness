@@ -5,12 +5,14 @@
 use crate::daemon::Daemon;
 use std::collections::HashMap;
 use std::io::{self, Write as _};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use crate::daemon::DaemonClient;
+use ruvi_harness_sandbox::plain_file::read_small_text;
+use ruvi_harness_sandbox::private_fs::ensure_private_dir;
 use ruvi_plugin_sdk::protocol::{
     BufferRef, DiagnosticSeverity, EditorDiagnosticsSetParams, SetDiagnostic,
 };
@@ -26,9 +28,11 @@ pub(crate) const WRITTEN: &str = "BufWritePost";
 /// The folder of these files, in the plugin's data directory.
 pub const PLANS_DIR: &str = "plans";
 /// Only the user reads them: they have the tests that no agent may see.
-const DIR_MODE: u32 = 0o700;
 const FILE_MODE: u32 = 0o600;
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+/// Far more than a plan may have, so that the daemon can say what is wrong
+/// with one that is a little too long.
+const MAX_TEXT_BYTES: usize = 1024 * 1024;
 /// Characters of the hash in a file's name.
 const SHORT: usize = 12;
 
@@ -37,8 +41,10 @@ const SHORT: usize = 12;
 pub struct Edit {
     /// `daemon.sock`.
     pub socket: Daemon,
-    /// The draft's id.
+    /// Its id.
     pub goal: String,
+    /// The only task that may change, in a goal that runs.
+    pub task: Option<String>,
     /// Of the text the daemon has.
     pub hash: String,
     pub text: String,
@@ -75,26 +81,31 @@ pub struct PlanTexts {
 }
 
 /// The file of `edit` in `dir`. Another text of the same plan has another
-/// file, so what the user has not sent is never written over.
+/// file, and so has each task that may change alone: what the user has not
+/// sent is never written over, or sent for another task.
 fn file(dir: &Path, edit: &Edit) -> PathBuf {
     let letters = |text: &str| -> String {
-        let safe = |c: &char| c.is_ascii_alphanumeric() || *c == '-';
+        let safe = |c: &char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_');
         text.chars().filter(safe).collect()
     };
     let hash: String = letters(&edit.hash).chars().take(SHORT).collect();
-    dir.join(format!("{}-{hash}.toml", letters(&edit.goal)))
+    let task = edit
+        .task
+        .as_deref()
+        .map(|task| format!("-{}", letters(task)));
+    let task = task.unwrap_or_default();
+    dir.join(format!("{}-{hash}{task}.toml", letters(&edit.goal)))
 }
 
 /// Makes `dir`. Ruvi names files in its events without links in the path, so
 /// this does too.
-fn place(dir: &Path) -> io::Result<PathBuf> {
-    let mut builder = std::fs::DirBuilder::new();
-    builder.recursive(true).mode(DIR_MODE).create(dir)?;
+pub(crate) fn place(dir: &Path) -> io::Result<PathBuf> {
+    ensure_private_dir(dir)?;
     dir.canonicalize()
 }
 
 /// Writes `text` to a new file at `path`. A link there is not followed.
-fn write(path: &Path, text: &str) -> io::Result<()> {
+pub(crate) fn write(path: &Path, text: &str) -> io::Result<()> {
     match std::fs::remove_file(path) {
         Err(err) if err.kind() != io::ErrorKind::NotFound => return Err(err),
         _ => {}
@@ -199,8 +210,9 @@ impl PlanTexts {
         // Open already: the user goes on where they were.
         let known = {
             let open = self.lock();
+            let of = |edit: &Edit| (edit.goal.clone(), edit.task.clone(), edit.hash.clone());
             let mut open = open.iter();
-            open.find(|(_, had)| had.goal == edit.goal && had.hash == edit.hash)
+            open.find(|(_, had)| of(had) == of(&edit))
                 .map(|(path, _)| path.clone())
         };
         if let Some(path) = known {
@@ -218,10 +230,12 @@ impl PlanTexts {
     }
 
     /// Whether the file at `path` has a text of the user that the daemon did
-    /// not take, from before Ruvi closed or from now.
+    /// not take, from before Ruvi closed or from now. One that can't be read
+    /// may be theirs.
     fn has_unsent(&self, path: &Path, edit: &Edit) -> bool {
-        let Ok(text) = std::fs::read_to_string(path) else {
-            return false;
+        let text = match read_small_text(path, MAX_TEXT_BYTES) {
+            Err(err) => return err.kind() != io::ErrorKind::NotFound,
+            Ok(text) => text,
         };
         let open = self.lock();
         text != edit.text && open.get(path).is_none_or(|had| had.text != text)
@@ -251,7 +265,7 @@ impl PlanTexts {
         let Some(edit) = self.lock().get(path).cloned() else {
             return;
         };
-        let text = match std::fs::read_to_string(path) {
+        let text = match read_small_text(path, MAX_TEXT_BYTES) {
             // Back to the text the daemon has: nothing is wrong any more.
             Ok(text) if text == edit.text => {
                 mark(host, buffer, &[]).await;
@@ -260,10 +274,16 @@ impl PlanTexts {
             Ok(text) => text,
             Err(err) => return tell(host, Level::Error, err.to_string()).await,
         };
-        let params = json!({ "goal": edit.goal, "hash": edit.hash, "text": text });
+        let mut params = json!({ "goal": edit.goal, "hash": edit.hash, "text": text });
+        let method = if let Some(task) = &edit.task {
+            params["task"] = json!(task);
+            "team/change_task"
+        } else {
+            "team/change"
+        };
         let client = DaemonClient::new(&edit.socket);
         let called = tokio::task::spawn_blocking(move || {
-            let answer = client.call("team/change", &params);
+            let answer = client.call(method, &params);
             let answer = answer.map_err(|err| err.to_string())?;
             serde_json::from_value::<Answer>(answer).map_err(|err| err.to_string())
         });
@@ -289,8 +309,11 @@ impl PlanTexts {
                 {
                     (open.hash, open.text) = (hash, text);
                 }
-                let message = "the plan on the map has your text; nothing started";
-                tell(host, Level::Info, message.to_owned()).await;
+                let message = match &edit.task {
+                    None => "the plan on the map has your text; nothing started".to_owned(),
+                    Some(task) => format!("{task} has your text; start a new agent on its card"),
+                };
+                tell(host, Level::Info, message).await;
             }
         }
     }
@@ -299,7 +322,8 @@ impl PlanTexts {
     /// text that it did not take stays for `days`.
     pub fn finish(&self, days: u32) {
         for (path, edit) in self.lock().drain() {
-            let is_kept = std::fs::read_to_string(&path).is_ok_and(|text| text == edit.text);
+            let is_kept =
+                read_small_text(&path, MAX_TEXT_BYTES).is_ok_and(|text| text == edit.text);
             if is_kept || days == 0 {
                 let _ = std::fs::remove_file(path);
             }

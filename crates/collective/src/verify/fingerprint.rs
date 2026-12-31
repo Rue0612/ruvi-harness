@@ -1,9 +1,12 @@
 //! What a verification report is valid for: `HEAD` and the content of every
 //! changed path (`docs/verification-design.md` §3).
 
+use std::fmt;
+
 use sha2::{Digest, Sha256};
 
 use super::status::{Change, WorktreeStatus};
+use crate::memory::anchor::{SHA256_ALGO, tagged_sha256};
 
 /// Length of a SHA-256 digest written as hexadecimal.
 pub const SHA256_HEX_LEN: usize = 64;
@@ -20,6 +23,13 @@ const NO_HEAD: &[u8] = b"no-head";
 /// A SHA-256 over `HEAD` and the changed paths with their content.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Fingerprint([u8; 32]);
+
+/// Written as the memory's hashes are: `sha256:<lowercase hex>`.
+impl fmt::Display for Fingerprint {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(tagged_sha256(SHA256_ALGO, &self.0).as_str())
+    }
+}
 
 /// The content of one changed path, as the caller learned it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

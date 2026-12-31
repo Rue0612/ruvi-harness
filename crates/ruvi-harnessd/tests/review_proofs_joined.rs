@@ -7,7 +7,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use ruvi_harnessd::chats::{ChatKey, Chats};
+use ruvi_harnessd::chats::{Chat, ChatKey, Chats, Talk, WorksFor};
 use ruvi_harnessd::supervisor::{GlobalQuotas, Supervisor};
 use serde_json::{Value, json};
 
@@ -80,18 +80,6 @@ impl Fixture {
     }
 
     /// Keeps a chat for the agent, as one that a chat started has.
-    fn save_chat(&self) {
-        let repo = self.repo.path().canonicalize().expect("repo");
-        let key = ChatKey::new(&repo, &self.id).expect("key");
-        let chat = json!({
-            "id": self.id, "backend": "test", "sessionId": "s-1", "lastUsed": 0,
-        });
-        let chat = serde_json::from_value(chat).expect("a chat");
-        let chats = Chats::new(self.data.path());
-        let hold = chats.hold(&key).expect("hold");
-        chats.store(&hold, &chat).expect("chat");
-    }
-
     fn call(&self, method: &str, params: &Value) -> Value {
         let request = json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params });
         let answer = self.supervisor.handle_request(&request).expect("an answer");
@@ -124,6 +112,31 @@ impl Fixture {
         let nodes = answer["nodes"].as_array().expect("nodes");
         let gates = nodes.iter().find(|node| node["id"] == "gates");
         gates.expect("the gates node").clone()
+    }
+
+    /// The user finished the review that ends at `head`.
+    fn user_is_done(&self, head: &Value) {
+        let chats = Chats::new(self.data.path());
+        let repo = self.repo.path().canonicalize().expect("repo");
+        let hold = chats.hold(&ChatKey::new(&repo, &self.id).expect("key"));
+        let chat = Chat {
+            id: self.id.clone(),
+            backend: "test".to_owned(),
+            session_id: "s-1".to_owned(),
+            title: None,
+            last_used: 0,
+            remade: false,
+            reviewed: head.as_str().map(str::to_owned),
+            reviewed_test: false,
+            model: None,
+            unread: false,
+            memory: 0,
+            opened: None,
+            works_for: WorksFor::default(),
+            talk: Talk::default(),
+            plan_task: None,
+        };
+        chats.store(&hold.expect("hold"), &chat).expect("chat");
     }
 
     fn user_writes(&self, path: &str, text: &str) {
@@ -226,7 +239,7 @@ fn code_in_the_chats_pull_request_counts() {
         return;
     }
     let fx = Fixture::new();
-    fx.save_chat();
+    fx.user_is_done(&Value::Null);
     write(&fx.worktree, "src/lib.rs", SANDBOX_55);
     let first = fx.prepare(None);
     assert_eq!(first["pullRequest"], Value::Null);
@@ -261,4 +274,23 @@ fn code_in_the_chats_pull_request_counts() {
     assert_eq!(gates["kind"], "tip", "{gates}");
     assert_eq!(fx.prepare(None)["pullRequest"]["files"], json!([]));
     assert_eq!(fx.prepare(None)["pullRequest"], Value::Null);
+}
+
+/// The user rejected the first version, and the agent did the lines again:
+/// what the review shows is what is tested.
+#[test]
+fn a_rejected_change_done_again_is_tested() {
+    if !service::is_there("review_proofs_joined") {
+        return;
+    }
+    let fx = Fixture::new();
+    let version = |name: &str| SANDBOX_BEFORE.replace("pub trampoline", name);
+    write(&fx.worktree, "src/lib.rs", &version("pub launcher"));
+    let rejected = fx.prepare(None);
+    fx.user_is_done(&rejected["head"]);
+    write(&fx.worktree, "src/lib.rs", &version("pub starter"));
+    let prepared = fx.prepare(None);
+    assert_eq!(prepared["base"], rejected["head"]);
+    let gates = fx.gates(&prepared, &json!([]));
+    assert_ne!(gates["title"], "Not tested", "{gates}");
 }

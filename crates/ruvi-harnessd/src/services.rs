@@ -27,12 +27,16 @@ use ruvi_harness_sandbox::unix_socket;
 use serde::Deserialize;
 use serde_json::json;
 
+use crate::lifetime::Lifetime;
 use crate::log::say;
 
 /// Asks for the connections of the clients, for as long as it stays open.
 const TAKE: &str = "connections/take";
 /// One of them, with its descriptor beside the line.
 const CONNECTION: &str = "connection";
+/// Says that an agent is at work, for as long as it stays open. Ruvi shows it
+/// in its tray icon.
+const WORK: &str = "service/work";
 /// Longest line. They are short: this only bounds what is kept.
 const MAX_LINE_BYTES: usize = 4096;
 
@@ -73,6 +77,30 @@ impl Services {
     pub fn close(&self) {
         let _ = self.0.shutdown(Shutdown::Write);
     }
+}
+
+/// Keeps a `service/work` connection to the socket at `path` open while an
+/// agent takes a turn. A Ruvi that doesn't know it closes it, and nothing
+/// else changes.
+pub fn tell_work(path: &Path, life: &Lifetime) {
+    // One at once: from then on Ruvi can tell an idle agent from a service
+    // that never says.
+    drop(open_work(path));
+    loop {
+        life.wait_until_working(true);
+        let open = open_work(path);
+        life.wait_until_working(false);
+        drop(open);
+    }
+}
+
+fn open_work(path: &Path) -> Option<UnixStream> {
+    let open = unix_socket::connect(path).and_then(|mut stream| {
+        let line = format!("{}\n", json!({ "method": WORK, "params": {} }));
+        stream.write_all(line.as_bytes()).map(|()| stream)
+    });
+    open.map_err(|err| say(&format!("cannot tell Ruvi about the work: {err}")))
+        .ok()
 }
 
 /// The connections that Ruvi's service passes.

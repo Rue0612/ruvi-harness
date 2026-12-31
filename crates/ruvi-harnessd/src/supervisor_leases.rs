@@ -9,6 +9,7 @@ use super::{NOT_NOW, RpcError, RpcResult, Supervisor, map_quota_error, parse_par
 use crate::agents::AgentSlot;
 #[cfg(unix)]
 use crate::backend::{AgentEvent, TurnReport};
+use crate::day_spend::Amount;
 use crate::quotas::{LeaseKind, QuotaError, QuotaSnapshot};
 #[cfg(unix)]
 use crate::spend::TurnUsage;
@@ -64,7 +65,7 @@ impl Supervisor {
         let req: AcquireParams = parse_params(params)?;
         let lease_id = match req.kind {
             LeaseKind::Agent => self.quotas.acquire_agent(req.task_id),
-            LeaseKind::Command => self.quotas.acquire_command(req.task_id),
+            kind => self.quotas.acquire_command(kind, req.task_id),
         }
         .map_err(map_quota_error)?;
         Ok(json!({
@@ -76,6 +77,10 @@ impl Supervisor {
     pub(super) fn handle_quota_release(&self, params: Value) -> RpcResult {
         let req: ReleaseParams = parse_params(params)?;
         let kind = self.quotas.release(req.lease_id).map_err(map_quota_error)?;
+        if kind == LeaseKind::Agent {
+            // Something may wait for this place.
+            self.agents.changes().tell();
+        }
         Ok(json!({
             "kind": kind,
             "snapshot": self.quotas.snapshot(),
@@ -84,7 +89,7 @@ impl Supervisor {
 
     pub(super) fn handle_quota_record(&self, params: Value) -> RpcResult {
         let req: RecordUsageParams = parse_params(params)?;
-        match self.record_usage(req.tokens, req.cost_micros) {
+        match self.record_usage(Amount::new(req.tokens, req.cost_micros)) {
             // It is counted, and written later.
             Ok(()) | Err((NOT_NOW, _)) => {}
             Err(err) => return Err(err),
@@ -101,32 +106,18 @@ impl Supervisor {
     pub(crate) fn free_agent_lease(&self, task_id: &str) -> Result<Option<u64>, RpcError> {
         match self.quotas.acquire_agent(task_id) {
             Ok(lease_id) => Ok(Some(lease_id)),
-            Err(QuotaError::AgentsExhausted { .. } | QuotaError::Busy(_)) => Ok(None),
+            Err(
+                QuotaError::AgentsExhausted { .. }
+                | QuotaError::NoRoomForCommands { .. }
+                | QuotaError::Busy(_),
+            ) => Ok(None),
             Err(err) => Err(map_quota_error(err)),
         }
-    }
-
-    pub(crate) fn acquire_command_lease(&self, task_id: &str) -> Result<u64, RpcError> {
-        self.quotas
-            .acquire_command(task_id)
-            .map_err(map_quota_error)
     }
 
     /// Whether one more agent may run now.
     pub(crate) fn has_free_place(&self) -> bool {
-        let QuotaSnapshot { limits, usage } = self.quota_snapshot();
-        usage.active_agents < limits.max_global_agents
-    }
-
-    /// A place for one more command, or `None` while all are taken
-    /// or nobody can tell.
-    #[cfg(unix)]
-    pub(crate) fn free_command_lease(&self, task_id: &str) -> Result<Option<u64>, RpcError> {
-        match self.quotas.acquire_command(task_id) {
-            Ok(lease_id) => Ok(Some(lease_id)),
-            Err(QuotaError::CommandsExhausted { .. } | QuotaError::Busy(_)) => Ok(None),
-            Err(err) => Err(map_quota_error(err)),
-        }
+        self.quotas.has_free_place()
     }
 
     pub(crate) fn release_lease(&self, lease_id: u64) {
@@ -147,9 +138,9 @@ impl Supervisor {
         self.quotas.check_session_budgets().map_err(map_quota_error)
     }
 
-    pub(crate) fn record_usage(&self, tokens: u64, cost_micros: u64) -> Result<(), RpcError> {
+    pub(crate) fn record_usage(&self, amount: Amount) -> Result<(), RpcError> {
         // On disk at once, so not even a crash gives a second budget.
-        let recorded = self.quotas.record_usage(tokens, cost_micros);
+        let recorded = self.quotas.record_usage(amount);
         recorded.map_err(map_quota_error)
     }
 

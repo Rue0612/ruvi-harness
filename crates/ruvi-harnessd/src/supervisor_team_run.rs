@@ -306,7 +306,7 @@ impl Supervisor {
             Err((NOT_NOW, _)) => return Turn::Held,
             Err((_, why)) => return Turn::Refused(why),
         }
-        let before = slot.spend().tokens();
+        let before = slot.spend().spent().tokens;
         let turn = AgentPromptParams {
             images: Vec::new(),
             repo_path: post.root.clone(),
@@ -316,8 +316,10 @@ impl Supervisor {
             confirm: true,
             keep: false,
             cancelled: None,
+            message: None,
             diagnostics: None,
             marked: Vec::new(),
+            goal: None,
         };
         let mut user = KeptForUser {
             goals: &self.goals,
@@ -325,7 +327,7 @@ impl Supervisor {
             agent: &post.agent,
         };
         let ended = self.run_turn(slot, turn, Some(&mut user));
-        let spent = slot.spend().tokens().saturating_sub(before);
+        let spent = slot.spend().spent().tokens.saturating_sub(before);
         self.goals.spent(&post.goal, &post.task, spent);
         if slot.proxy_killed() {
             return Turn::Over(Why::Unsafe);

@@ -1,5 +1,5 @@
 //! What the pull request of a review says: the agent's own title and text,
-//! and then what the harness knows of each change and test (decision 0095).
+//! and then what the harness knows of each change and test (decision 0147).
 //! Ruvi leaves out the lines about changes the user rejected.
 
 use ruvi_harnessd::chats::sent::SentCode;

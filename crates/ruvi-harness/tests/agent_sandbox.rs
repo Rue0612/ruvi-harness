@@ -99,6 +99,7 @@ fn as_agent_until(f: &Fixture, script: &str, stop: &RunStop) -> Option<RunOutcom
         tmp_dir: &f.tmp_dir,
         cargo_target_dir: None,
         canary_env_file: None,
+        fixed_files: &[],
         path_var: path.as_deref(),
         home: None,
         limits: ResourceLimits::console_defaults(),

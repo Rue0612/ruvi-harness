@@ -16,9 +16,10 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use serde::{Deserialize, Serialize};
 
-use crate::day_spend::DaySpend;
+use crate::day_spend::{Amount, DaySpend};
 use crate::disk::DiskUse;
 use crate::limits::Limits;
+use crate::line::Line;
 use crate::places::{NoPlace, Place, Places};
 use crate::shared::{SharedDir, say};
 use crate::spend_format::{format_bytes, format_tokens, format_usd, reached_soft_warning};
@@ -27,6 +28,9 @@ use crate::spend_format::{format_bytes, format_tokens, format_usd, reached_soft_
 pub const DEFAULT_MAX_GLOBAL_AGENTS: usize = 4;
 /// Default maximum concurrent Zone C console commands across all projects.
 pub const DEFAULT_MAX_GLOBAL_COMMANDS: usize = 4;
+/// Default maximum concurrent small commands, such as `git` and reading
+/// files, across all projects. Each takes milliseconds and little memory.
+pub const DEFAULT_MAX_GLOBAL_SMALL_COMMANDS: usize = 16;
 /// Default aggregate disk budget for harness worktrees and temporary caches
 /// (10 GiB).
 pub const DEFAULT_MAX_DISK_BYTES: u64 = 10 * 1024 * 1024 * 1024;
@@ -41,8 +45,10 @@ pub const DEFAULT_MAX_SESSION_COST_MICROS: u64 = 25_000_000;
 pub struct GlobalQuotas {
     /// Maximum concurrent agents allowed across all projects and clients.
     pub max_global_agents: usize,
-    /// Maximum concurrent console commands allowed across all projects.
+    /// Maximum concurrent builds and tests allowed across all projects.
     pub max_global_commands: usize,
+    /// Maximum concurrent small commands allowed across all projects.
+    pub max_global_small_commands: usize,
     /// Maximum aggregate disk usage allowed in bytes.
     pub max_disk_bytes: u64,
     /// Maximum total session tokens before pausing new agent work.
@@ -56,6 +62,7 @@ impl Default for GlobalQuotas {
         Self {
             max_global_agents: DEFAULT_MAX_GLOBAL_AGENTS,
             max_global_commands: DEFAULT_MAX_GLOBAL_COMMANDS,
+            max_global_small_commands: DEFAULT_MAX_GLOBAL_SMALL_COMMANDS,
             max_disk_bytes: DEFAULT_MAX_DISK_BYTES,
             max_session_tokens: DEFAULT_MAX_SESSION_TOKENS,
             max_session_cost_micros: DEFAULT_MAX_SESSION_COST_MICROS,
@@ -64,13 +71,17 @@ impl Default for GlobalQuotas {
 }
 
 /// Kind of concurrency slot granted by [`QuotaEnforcer`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LeaseKind {
     /// Active Zone A agent/driver execution slot.
     Agent,
-    /// Active Zone C console command slot.
+    /// A command that may build, test or run long.
     Command,
+    /// A command that takes little and ends at once.
+    Small,
+    /// A tool that the user added, while it is open.
+    Tool,
 }
 
 /// Failure acquiring or updating a global execution quota (always fail-closed).
@@ -83,6 +94,15 @@ pub enum QuotaError {
         active: usize,
         /// Configured cap.
         limit: usize,
+    },
+    /// One more agent of this project would take the sandboxes its commands
+    /// need.
+    #[error(
+        "this project already has {active} agents open. One more would leave no room for their commands, since Ruvi runs only so many sandboxes at once. Close an agent first, or lower `max_global_small_commands` or `max_global_commands`"
+    )]
+    NoRoomForCommands {
+        /// The agents of this project.
+        active: usize,
     },
     /// Global concurrent console command cap reached.
     #[error("global console command quota exhausted ({active}/{limit} active, in all projects)")]
@@ -168,8 +188,12 @@ pub struct QuotaUsage {
     pub active_commands: usize,
     /// Disk the agents' files took when a worktree was last made, in bytes.
     pub disk_bytes_used: u64,
-    /// Cumulative tokens recorded since the first use of the day.
+    /// Cumulative tokens recorded since the first use of the day, without
+    /// those read again from a cache.
     pub tokens_used: u64,
+    /// Those read again from a cache, which only count in the cost.
+    #[serde(default)]
+    pub cached_tokens_used: u64,
     /// Cumulative cost recorded since the first use of the day (USD microdollars).
     pub cost_micros_used: u64,
 }
@@ -191,7 +215,10 @@ pub struct QuotaEnforcer {
     limits: Limits,
     spend: DaySpend,
     places: Places,
+    line: Line,
     disk: DiskUse,
+    /// Locked while an agent gets its place.
+    starting: Mutex<()>,
     /// Never locked while something waits for the other services.
     own: Mutex<Own>,
 }
@@ -222,7 +249,9 @@ impl QuotaEnforcer {
             limits: Limits::of(shared),
             spend: DaySpend::new(shared),
             places: Places::new(shared),
+            line: Line::default(),
             disk,
+            starting: Mutex::default(),
             own: Mutex::default(),
         }
     }
@@ -256,43 +285,18 @@ impl QuotaEnforcer {
                 active_commands: commands.max(self.own_places(LeaseKind::Command)),
                 disk_bytes_used: self.own().disk_bytes_used,
                 tokens_used: spent.tokens,
+                cached_tokens_used: spent.cached_tokens,
                 cost_micros_used: spent.cost_micros,
             },
         }
     }
 
-    /// Acquires one global agent execution lease for `task_id`, failing closed
-    /// when token, cost, or agent concurrency caps are exhausted.
-    pub fn acquire_agent(&self, task_id: impl Into<String>) -> Result<u64, QuotaError> {
-        self.check_session_budgets()?;
-        let limit = self.config.max_global_agents;
-        let place = self.places.take(LeaseKind::Agent, limit);
-        let place = place.map_err(|err| match err {
-            NoPlace::Full(active) => QuotaError::AgentsExhausted { active, limit },
-            NoPlace::Io(err) => QuotaError::unknown(&err),
-        })?;
-        Ok(self.allocate_lease(LeaseKind::Agent, task_id.into(), place))
-    }
-
-    /// Acquires one global Zone C console command lease for `task_id`, failing
-    /// closed when the command concurrency cap is exhausted.
-    pub fn acquire_command(&self, task_id: impl Into<String>) -> Result<u64, QuotaError> {
-        let limit = self.config.max_global_commands;
-        let place = self.places.take(LeaseKind::Command, limit);
-        let place = place.map_err(|err| match err {
-            NoPlace::Full(active) => QuotaError::CommandsExhausted { active, limit },
-            NoPlace::Io(err) => QuotaError::unknown(&err),
-        })?;
-        Ok(self.allocate_lease(LeaseKind::Command, task_id.into(), place))
-    }
-
     /// Releases a previously acquired lease, freeing its concurrency slot.
     pub fn release(&self, lease_id: u64) -> Result<LeaseKind, QuotaError> {
-        self.own()
-            .leases
-            .remove(&lease_id)
-            .map(|(kind, _, _)| kind)
-            .ok_or(QuotaError::UnknownLease(lease_id))
+        let released = self.own().leases.remove(&lease_id);
+        let kind = released.map(|(kind, _, _)| kind);
+        self.line.look_again();
+        kind.ok_or(QuotaError::UnknownLease(lease_id))
     }
 
     /// Releases every active lease owned by `task_id`, returning how many were
@@ -301,6 +305,7 @@ impl QuotaEnforcer {
         let leases = &mut self.own().leases;
         let before = leases.len();
         leases.retain(|_, (_, owner, _)| owner != task_id);
+        self.line.look_again();
         before.saturating_sub(leases.len())
     }
 
@@ -326,8 +331,8 @@ impl QuotaEnforcer {
 
     /// Accumulates token and cost consumption and trips the session circuit
     /// breaker once either limit is reached or exceeded.
-    pub fn record_usage(&self, tokens: u64, cost_micros: u64) -> Result<(), QuotaError> {
-        self.spend.add(tokens, cost_micros);
+    pub fn record_usage(&self, amount: Amount) -> Result<(), QuotaError> {
+        self.spend.add(amount);
         self.check_session_budgets()
     }
 
@@ -387,18 +392,6 @@ impl QuotaEnforcer {
         own.leases.values().filter(|(k, _, _)| *k == kind).count()
     }
 
-    /// Whether one more agent may run here, now or once another project gives
-    /// a place back. Never waits: this goes by what was seen last.
-    ///
-    /// A service that has places itself doesn't count on those of others. Two
-    /// that did would wait for each other forever.
-    #[must_use]
-    pub fn may_get_a_place(&self) -> bool {
-        let own = self.own_places(LeaseKind::Agent);
-        let limit = self.config.max_global_agents;
-        own < limit && (own == 0 || self.places.last_taken().0 < limit)
-    }
-
     /// Whether something was spent that the others can't see yet.
     #[must_use]
     pub fn owes(&self) -> bool {
@@ -454,6 +447,11 @@ fn elsewhere(bytes: u64) -> String {
     }
     format!(" ({} of it in other projects)", format_bytes(bytes))
 }
+
+#[path = "quotas_commands.rs"]
+mod commands;
+#[path = "quotas_room.rs"]
+mod room;
 
 #[cfg(test)]
 #[path = "quotas_tests.rs"]

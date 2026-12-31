@@ -101,6 +101,7 @@ fn console_command(args: &[OsString]) -> Ran {
         tmp_dir: &dirs.tmp,
         cargo_target_dir: None,
         canary_env_file: None,
+        fixed_files: &[],
         path_var: path_var.as_deref(),
         home: None,
         limits: ResourceLimits::console_defaults(),
@@ -119,6 +120,7 @@ fn agent(args: &[OsString]) -> Ran {
     let _proxy =
         std::os::unix::net::UnixListener::bind(dirs.proxy.join(DEFAULT_PROXY_SOCKET_NAME)).unwrap();
     let spec = ZoneASpec {
+        read_only_worktree: false,
         worktree: &dirs.worktree,
         git: ZoneGit {
             dir: &dirs.git,
@@ -150,6 +152,7 @@ fn helper(args: &[OsString]) -> Ran {
     execute.extend(paths(LOADER_DIRS));
     let sandboxes = Sandboxes::new(PathBuf::from(DAEMON));
     let output = ran::to_the_end(sandboxes.sandbox(SandboxRequest {
+        terminals: false,
         program: "/bin/sh".into(),
         args: args.to_vec(),
         env: vec![("PATH".into(), "/usr/bin:/bin".into())],

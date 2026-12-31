@@ -3,11 +3,13 @@
 //! file the user never commits would get into a copy.
 
 use std::ffi::OsString;
-use std::fs::{File, Metadata};
-use std::io::{self, ErrorKind, Read as _};
+use std::fs::Metadata;
+use std::io::{self, ErrorKind};
 use std::os::unix::ffi::OsStringExt as _;
-use std::os::unix::fs::{FileTypeExt as _, MetadataExt as _, OpenOptionsExt as _};
+use std::os::unix::fs::{FileTypeExt as _, MetadataExt as _};
 use std::path::{Path, PathBuf};
+
+use ruvi_harness_sandbox::plain_file;
 
 use super::{WorktreeError, WorktreeStore};
 use crate::computer;
@@ -69,26 +71,20 @@ impl WorktreeStore {
 /// there, also something that never ends.
 pub(super) fn read_rules(path: &Path) -> io::Result<Vec<u8>> {
     let refused = |why| io::Error::other(format!("`{}` {why}", path.display()));
-    // Without this, opening a pipe waits for somebody to write in it.
-    let nonblock = rustix::fs::OFlags::NONBLOCK.bits().cast_signed();
-    let opened = File::options().read(true).custom_flags(nonblock).open(path);
-    let file = match opened {
-        Err(err) if err.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
-        opened => opened?,
-    };
-    let found = file.metadata()?;
-    if is_null(&found) {
-        return Ok(Vec::new());
+    let limit = usize::try_from(MAX_RULES).unwrap_or(usize::MAX);
+    match plain_file::read_small(path, limit) {
+        Ok(rules) => Ok(rules),
+        Err(err) if err.kind() == ErrorKind::NotFound => Ok(Vec::new()),
+        Err(err) if err.kind() == ErrorKind::FileTooLarge => Err(refused("is too large")),
+        Err(err) if err.kind() == ErrorKind::InvalidInput => {
+            if std::fs::metadata(path).is_ok_and(|found| is_null(&found)) {
+                Ok(Vec::new())
+            } else {
+                Err(refused("is not a file"))
+            }
+        }
+        Err(err) => Err(err),
     }
-    if !found.is_file() {
-        return Err(refused("is not a file"));
-    }
-    let mut rules = Vec::new();
-    file.take(MAX_RULES + 1).read_to_end(&mut rules)?;
-    if rules.len() as u64 > MAX_RULES {
-        return Err(refused("is too large"));
-    }
-    Ok(rules)
 }
 
 /// Whether it is `/dev/null`, a common way to say that there are no rules.

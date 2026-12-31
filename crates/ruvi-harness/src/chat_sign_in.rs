@@ -4,7 +4,8 @@
 use std::collections::HashMap;
 
 use ruvi_plugin_sdk::protocol::{
-    ChatBlockKind, ChatBlockRef, ConfirmChoice, TabRef, UiConfirmParams, UiConfirmResult, methods,
+    ChatBlockKind, ChatBlockRef, ConfirmChoice, ConfirmKind, TabRef, UiConfirmParams,
+    UiConfirmResult, methods,
 };
 use ruvi_plugin_sdk::tokio::host::Host;
 use serde_json::Value;
@@ -22,7 +23,7 @@ use crate::sign_in_view::list;
 const AGAIN: &str = "again";
 const LATER: &str = "later";
 /// Shown when the daemon can't say whose sign-in it was.
-const UNKNOWN: &str = "error: the agent's sign-in ended: choose Sign-ins in :Harness";
+const UNKNOWN: &str = "error: the agent's sign-in ended: run :Harness sign-in";
 
 /// What the card says under its title.
 const fn asks(when: Reached) -> &'static str {
@@ -56,6 +57,7 @@ fn card(one: &SignIn, when: Reached, at: ChatBlockRef) -> UiConfirmParams {
         title: title(one),
         message: asks(when).to_owned(),
         choices: vec![choice(AGAIN, "Sign in again"), choice(LATER, "Not now")],
+        kind: ConfirmKind::Plain,
         cancel_id: None,
         default_id: Some(AGAIN.to_owned()),
         // The approve key is for an agent's asks; this one opens the browser.
@@ -157,6 +159,14 @@ impl Chats {
             }
             let socket = target.socket.clone();
             self.sign_ins.sign_in(host, socket, &one.agent).await;
+            if news.has_signed_in() {
+                break true;
+            }
+            tokio::select! {
+                biased;
+                () = news.signed_in() => break true,
+                () = self.sign_ins.wait_closed() => {}
+            }
         };
         feed.settle(block);
         feed.update(block, &words(over(when, signed_in)));

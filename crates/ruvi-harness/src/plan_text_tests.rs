@@ -11,6 +11,7 @@ fn edit(dir: &Path) -> Edit {
     Edit {
         socket: dir.join(ruvi_harnessd::socket::DEFAULT_SOCKET_NAME).into(),
         goal: "goal-5".to_owned(),
+        task: None,
         hash: "0123456789abcdef".to_owned(),
         text: TEXT.to_owned(),
     }
@@ -131,6 +132,43 @@ async fn a_refusal_leaves_the_text() {
     assert!(!path.exists());
 }
 
+/// Each of two stuck tasks of one plan has a text of its own: the daemon
+/// takes a change only for the task that it is for.
+#[tokio::test]
+async fn two_tasks_of_a_plan_have_two_texts() {
+    let dir = tempfile::tempdir().unwrap();
+    let calls = fake_calls(
+        dir.path(),
+        &[(
+            "team/change_task",
+            json!({ "hash": "second", "problems": [] }),
+        )],
+    );
+    let (texts, mut ruvi) = (PlanTexts::default(), Ruvi::new());
+    let (host, folder) = (ruvi.host.clone(), dir.path().join(PLANS_DIR));
+    let mut paths = Vec::new();
+    for task in ["ask", "keep"] {
+        let edit = Edit {
+            task: Some(task.to_owned()),
+            ..edit(dir.path())
+        };
+        let answer = json!({ "buffer": 1 });
+        let (done, open) = tokio::join!(
+            texts.open(&host, (&folder, 30), edit, Some(task)),
+            ruvi.take(methods::EDITOR_OPEN, &answer)
+        );
+        done.unwrap();
+        paths.push(PathBuf::from(open["path"].as_str().unwrap()));
+    }
+    std::fs::write(&paths[1], "new").unwrap();
+    texts.saved(&host, &written(&paths[1]));
+    ruvi.take(methods::EDITOR_DIAGNOSTICS_SET, &json!(null))
+        .await;
+    ruvi.take("ui/notify", &json!(null)).await;
+    assert_eq!(calls.lock().unwrap()[0]["params"]["task"], "keep");
+    assert_ne!(paths[0], paths[1]);
+}
+
 #[test]
 fn the_line_of_a_task_is_that_of_its_id() {
     assert_eq!(line_of(TEXT, "ask"), Some(4));
@@ -153,4 +191,17 @@ fn an_unmarked_problem_is_told_whole() {
         told(&one, true).unwrap(),
         "the plan did not change: 1 problem, on line 4"
     );
+}
+
+/// A text of the user that can't be read is not lost for that.
+#[tokio::test]
+async fn a_text_that_cannot_be_read_is_not_written_over() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut ruvi = Ruvi::new();
+    let path = opened(&PlanTexts::default(), &mut ruvi, dir.path()).await;
+    for theirs in [vec![b'#'; MAX_TEXT_BYTES + 1], vec![0xff]] {
+        std::fs::write(&path, &theirs).unwrap();
+        opened(&PlanTexts::default(), &mut ruvi, dir.path()).await;
+        assert!(std::fs::read(&path).unwrap() == theirs);
+    }
 }

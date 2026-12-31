@@ -49,10 +49,14 @@ pub(crate) struct OpenedReview {
     pub pull: Pull,
 }
 
-/// Runs the proofs of `opened`: the nodes to add to its walkthrough, and the
+/// Runs the proofs of `opened` as `run`: the nodes to add to its walkthrough, and the
 /// counts of their groups.
-pub(crate) async fn prove(host: &Host, opened: &OpenedReview) -> (Vec<Value>, Vec<Value>) {
-    let (nodes, groups) = match run(host, opened).await {
+pub(crate) async fn prove(
+    host: &Host,
+    opened: &OpenedReview,
+    run: &str,
+) -> (Vec<Value>, Vec<Value>) {
+    let (nodes, groups) = match ask(host, opened, run).await {
         Ok(answer) => answer,
         Err(why) => (vec![problems_node(&[why])], Vec::new()),
     };
@@ -62,23 +66,32 @@ pub(crate) async fn prove(host: &Host, opened: &OpenedReview) -> (Vec<Value>, Ve
     (nodes.unwrap_or_default(), groups)
 }
 
-/// The nodes `review/proofs` answered, plus one for its errors, if any, and
-/// the group counts it asks Ruvi for.
-async fn run(host: &Host, opened: &OpenedReview) -> Result<(Vec<Value>, Vec<Value>), String> {
+/// What `review/proofs` needs to test `opened` on the files as they are now.
+pub(crate) async fn asks(host: &Host, opened: &OpenedReview) -> Result<Value, String> {
     let work = &opened.work;
-    let open = opened
-        .accepted
-        .unsaved(host, &work.target.project_root)
-        .await
-        .map_err(|err| format!("proofs did not run: {err}"))?;
-    let socket = work.target.socket.clone();
-    let params = json!({
-        "repoPath": work.target.project_root,
+    let root = &work.target.project_root;
+    let open = opened.accepted.unsaved(host, root).await?;
+    Ok(json!({
+        "repoPath": root,
         "id": work.target.id,
         "base": work.base,
         "head": work.head,
         "open": open,
-    });
+    }))
+}
+
+/// The nodes `review/proofs` answered, plus one for its errors, if any, and
+/// the group counts it asks Ruvi for.
+async fn ask(
+    host: &Host,
+    opened: &OpenedReview,
+    run: &str,
+) -> Result<(Vec<Value>, Vec<Value>), String> {
+    let mut params = asks(host, opened)
+        .await
+        .map_err(|err| format!("proofs did not run: {err}"))?;
+    params["run"] = json!(run);
+    let socket = opened.work.target.socket.clone();
     let answer =
         tokio::task::spawn_blocking(move || DaemonClient::new(socket).call(REVIEW_PROOFS, &params))
             .await

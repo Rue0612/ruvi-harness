@@ -57,6 +57,7 @@ fn ok_run(stdout: &str, stderr: &str) -> ConsoleRun {
         stdout: stdout.to_owned(),
         stderr: stderr.to_owned(),
         timed_out: false,
+        ..ConsoleRun::default()
     }
 }
 
@@ -143,6 +144,7 @@ fn test_output_is_compacted_and_timeouts_are_named() {
         stdout: libtest.to_owned(),
         stderr: String::new(),
         timed_out: true,
+        ..ConsoleRun::default()
     });
     fx.mode.set(ExecutionMode::Build);
     let answer = fx.tool.execute(&json!({ "args": ["test"] })).unwrap();
@@ -153,4 +155,33 @@ fn test_output_is_compacted_and_timeouts_are_named() {
             .ends_with("cargo was stopped at its time limit")
     );
     assert!(answer.compact.len() < libtest.len());
+}
+
+/// Cargo writes why it built nothing only to stderr, so the summary carries
+/// it, and says who can download a missing crate.
+#[test]
+fn a_run_without_a_result_says_why() {
+    let missing = "error: failed to download `itoa v1.0.19`\n\nCaused by:\n  attempting to make \
+                   an HTTP request, but --offline was specified\n";
+    let broken = "   Compiling x v0.1.0\nerror[E0308]: mismatched types\n --> src/lib.rs:1:25\n\
+                  error: could not compile `x` (lib) due to 1 previous error\n";
+    let told = |command: &str, stderr: &str| {
+        let fx = fixture(ConsoleRun {
+            exit_code: Some(101),
+            stderr: stderr.to_owned(),
+            ..ConsoleRun::default()
+        });
+        fx.mode.set(ExecutionMode::Build);
+        let answer = fx.tool.execute(&json!({ "args": [command] })).unwrap();
+        answer.compact
+    };
+    for command in ["check", "test"] {
+        let text = told(command, missing);
+        assert!(text.contains("failed to download `itoa v1.0.19`"), "{text}");
+        assert!(text.contains(MISSING_CRATE), "{text}");
+        let text = told(command, broken);
+        assert!(text.contains("error[E0308]: mismatched types"), "{text}");
+        assert!(!text.contains("Compiling"), "{text}");
+        assert!(!text.contains(MISSING_CRATE), "{text}");
+    }
 }

@@ -15,6 +15,7 @@
 pub mod cargo;
 pub mod libtest;
 pub mod outputs;
+pub mod stopped;
 
 /// Longest rendered line, in characters, before it is cut with [`ELLIPSIS`].
 pub const MAX_LINE_CHARS: usize = 240;
@@ -43,7 +44,7 @@ pub fn clean_line(text: &str) -> String {
 /// Returns the largest byte index at or below `max.min(text.len())` that
 /// falls on a UTF-8 character boundary.
 ///
-/// Workspace MSRV is Rust `1.89`, so this stands in for
+/// Workspace MSRV is Rust `1.90`, so this stands in for
 /// `str::floor_char_boundary` (stabilized in Rust `1.91.0`).
 #[must_use]
 pub fn floor_char_boundary(text: &str, max: usize) -> usize {

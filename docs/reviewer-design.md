@@ -1,6 +1,6 @@
 # Reviewer design
 
-Decided, 2026-12-23 ([decision 0010](./decisions/0010-reviewer-proves-findings.md)). Built: the signals of §1, except the rows marked "later", the pairing of §2, and §3.
+Decided, 2026-12-23 ([decision 0010](./decisions/0010-reviewer-proves-findings.md), and [0109](./decisions/0109-keys-that-look-for-problems.md) for how it looks). Built: the signals of §1, except the rows marked "later", the pairing of §2, and §3.
 
 ## 1. Signals, at 0 tokens
 
@@ -42,7 +42,7 @@ A refactor must keep its tests. The `tests` gate runs them on the new code. A re
 
 ## 3. Mutation testing, on demand
 
-The review map has a **Test the tests** node. Press `t` on it. The harness replaces the body of each changed function with a simple one, and runs only the tests that reach it. The parser helper picks the bodies from the return type:
+Press `t` anywhere on the review map, or choose **Test the tests** in its right-click menu. The harness replaces the body of each changed function with a simple one, and runs only the tests that reach it. The parser helper picks the bodies from the return type:
 
 | Returns | Bodies tried |
 |---|---|
@@ -57,14 +57,14 @@ Other references, pointers, `!` and `impl Trait` get none, and neither does a bo
 
 | With the broken body | Shows as |
 |---|---|
-| A test fails | Fact: the tests protect this function |
-| Every test passes | Risk: no test notices |
+| A test fails | `tests protect it` on the box |
+| Every test passes | Risk, and `no test notices` on the box |
 | It doesn't build | Not counted |
 | Stopped by the time limit | Unfinished |
 
 - A test that doesn't pass before anything is broken proves nothing, so it isn't used.
 - A function no test reaches is already a risk (§1), so it isn't broken.
-- It costs one build for each broken body. `max_mutated_functions` limits a run, and the map says how many functions were left out.
+- It costs one build for each broken body. `max_mutated_functions` limits a run, and the first box says how many functions were left out.
 - It runs in Zone C, in its own worktree and build directory. Git writes each broken file, so a link planted by a test is never followed.
 
 ## 4. The model
@@ -110,6 +110,6 @@ A finding without a test, or with two different results on the same code, is a s
 
 ## 7. Where findings show
 
-- **Map:** a `Findings · 3` group, each finding linked to its symbol. Ruvi must count them, and today it only draws `passed/total`, so this needs a Ruvi decision.
+- **Map:** on the box of its function, with a filter for them. A finding outside the changed functions goes on the box of its file, or on the first one.
 - **Code:** a comment on the line (Ruvi decision 0031).
 - **The test** opens read-only. Still to check: whether Ruvi can open a file outside the project.

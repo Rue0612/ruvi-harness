@@ -1,5 +1,5 @@
 //! Accepted code that went to a pull request, for the next review of its
-//! chat (decision 0095): it is not in the user's files, so the review and its
+//! chat (decision 0147): it is not in the user's files, so the review and its
 //! proofs count it on top of them until it is.
 
 use std::fs;
@@ -52,6 +52,13 @@ impl Supervisor {
             eprintln!("ruvi-harnessd: chat `{id}`: {err}");
         }
         Some(sent)
+    }
+
+    /// The files that a pull request of agent `id`'s chat has.
+    pub(crate) fn sent_files(&self, store: &WorktreeStore, id: &str) -> Vec<AcceptedFile> {
+        let key = ChatKey::new(store.repo_root(), id).ok();
+        let sent = key.and_then(|key| self.sent(&key));
+        sent.map(|sent| sent.files).unwrap_or_default()
     }
 
     /// What is kept for the chat `key`. A damaged file must not stop its

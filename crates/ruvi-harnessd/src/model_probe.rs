@@ -4,6 +4,7 @@
 //! user's files.
 
 use std::path::Path;
+use std::sync::Arc;
 
 use ruvi_harness_sandbox::private_fs::ensure_private_dir;
 use ruvi_harness_sandbox::{EgressPolicy, Sandboxes, ZoneASpec};
@@ -45,6 +46,7 @@ pub(crate) fn models_of(
     let mut env: Vec<(&str, &str)> = vec![(HOME_ENV, home_str.as_str())];
     env.extend(config.env.iter().map(|(k, v)| (k.as_str(), v.as_str())));
     let spec = ZoneASpec {
+        read_only_worktree: false,
         worktree: &zone.work,
         git: zone.git(),
         tmp_dir: &zone.tmp,
@@ -66,7 +68,7 @@ pub(crate) fn models_of(
     let (program, args) = program_of(config)?;
     let (sandbox, _guard) = sandboxes.zone_a(&spec, program.as_os_str(), &args)?;
 
-    let mut backend = start_backend(backend_id, config, sandbox, &dir.join(LOG));
+    let mut backend = start_backend(backend_id, config, sandbox, &dir.join(LOG), &Arc::default());
     let answered = backend.initialize();
     let _ = backend.shutdown();
     Ok(answered?.models)

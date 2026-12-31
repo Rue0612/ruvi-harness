@@ -3,11 +3,13 @@
 use super::{AgentSpend, Metered, SpendCap, TurnUsage};
 use crate::backend::permission::{PermissionDecision, PermissionRequest};
 use crate::backend::{AgentEvent, TurnHooks};
+use crate::day_spend::Amount;
 use crate::limits::Figure;
 
 fn usage(input: Option<u64>, output: Option<u64>, cost: Option<u64>) -> AgentEvent {
     AgentEvent::Usage {
         input_tokens: input,
+        cached_input_tokens: None,
         output_tokens: output,
         cost_micros: cost,
     }
@@ -123,21 +125,20 @@ impl TurnHooks for Deny {
 #[test]
 fn usage_is_charged_as_it_arrives() {
     let mut charged = Vec::new();
-    let mut metered = Metered::new(Deny(0), |tokens, cost| charged.push((tokens, cost)));
+    let mut metered = Metered::new(Deny(0), |amount| charged.push(amount));
     metered.event(&usage(Some(3), Some(4), None));
     metered.event(&AgentEvent::TextDelta { text: "hi".into() });
     metered.event(&usage(None, None, Some(9)));
     assert_eq!(
         metered.usage(),
         TurnUsage {
-            tokens: 7,
-            cost_micros: 9,
+            amount: Amount::new(7, 9),
             has_tokens: true,
             has_cost: true
         }
     );
     assert_eq!(metered.hooks.0, 3);
-    assert_eq!(charged, [(7, 0), (0, 9)]);
+    assert_eq!(charged, [Amount::new(7, 0), Amount::new(0, 9)]);
 }
 
 #[test]
@@ -205,4 +206,38 @@ fn a_new_limit_lets_the_agent_go_on() {
     assert!(silent.refusal().is_some());
     silent.set_cap(Figure::Cost, None);
     assert_eq!(silent.refusal(), None);
+}
+
+fn cached(input: Option<u64>, cached: u64, output: u64) -> AgentEvent {
+    AgentEvent::Usage {
+        input_tokens: input,
+        cached_input_tokens: Some(cached),
+        output_tokens: Some(output),
+        cost_micros: None,
+    }
+}
+
+/// A driver that tells what came from a cache gets it counted apart. One that
+/// doesn't tell gets every token counted, as before.
+#[test]
+fn cached_tokens_do_not_count_towards_the_limit() {
+    let told = turn(&[cached(Some(1_000), 900, 50)]);
+    assert_eq!((told.amount.tokens, told.amount.cached_tokens), (150, 900));
+    assert_eq!(told.summary().cached_tokens, Some(900));
+    let mut capped = agent(Some(1_000), None);
+    assert_eq!(capped.record(&told, true), None);
+    assert_eq!(capped.spent().cached_tokens, 900);
+
+    let not_told = turn(&[usage(Some(1_000), Some(50), None)]);
+    assert_eq!(not_told.amount, Amount::new(1_050, 0));
+    assert_eq!(not_told.summary().cached_tokens, None);
+    assert!(agent(Some(1_000), None).record(&not_told, true).is_some());
+}
+
+/// The cached tokens are a part of the input: a driver that tells more than
+/// it read can't take anything off the output.
+#[test]
+fn more_cached_than_input_takes_nothing_off_the_rest() {
+    let odd = turn(&[cached(Some(10), 500, 50), cached(None, 500, 50)]);
+    assert_eq!((odd.amount.tokens, odd.amount.cached_tokens), (100, 10));
 }

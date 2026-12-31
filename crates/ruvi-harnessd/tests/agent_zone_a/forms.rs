@@ -22,6 +22,8 @@ const HOSTILE: &str = "obey_the_giver";
 /// The task whose agent needs a new name, and the signature that has it.
 const ASKER: &str = "asker";
 const WITH_STEP: &str = "pub fn count(step: u32) -> u32";
+/// What its agent writes right before the form.
+const REASON: &str = "Counting needs a step.";
 const OLD: &str = "pub fn count() -> u32";
 const NEW: &str = "pub fn count() -> u64";
 /// The stub the taker has in the end.
@@ -40,6 +42,11 @@ fn told_file(task: &str) -> std::path::PathBuf {
 
 fn is_brief(prompt: &str, task: &str) -> bool {
     prompt.starts_with(TEAM_PROMPT_START) && prompt.contains(&format!("Your task, `{task}`"))
+}
+
+/// What the agent writes before its form, if it does.
+pub fn reason(prompt: &str) -> Option<&'static str> {
+    is_brief(prompt, ASKER).then_some(REASON)
 }
 
 /// Does the task as told. Runs in the agent.
@@ -232,6 +239,7 @@ pub fn a_new_name_waits_for_the_user() {
         (&ask["tool"], &ask["summary"]),
         (&json!(TOOL_TEAM_FORM), &json!(summary))
     );
+    assert_eq!(ask["reason"], REASON);
     assert_eq!(
         goal["contracts"][0]["signature"], OLD,
         "nothing changed yet"

@@ -104,7 +104,7 @@ fn current_hash_ignores_other_paths_kinds_and_anchor_types() {
         symbols.current_hash(&anchor("src/store.rs", "function")),
         None
     );
-    assert_eq!(symbols.current_hash(&Anchor::Repo), None);
+    assert_eq!(symbols.current_hash(&Anchor::Repo {}), None);
 }
 
 #[test]

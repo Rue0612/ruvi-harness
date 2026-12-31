@@ -43,12 +43,17 @@ async fn the_home_window_picks_a_model_for_a_role() {
     let mut ruvi = Ruvi::new();
     let (view, opened) = open(dir.path(), &mut ruvi, None).await;
     assert!(text(&opened, 0).starts_with("Default"));
+    // Lines: the four roles.
+    assert_eq!(opened["selectable"], json!([0, 1, 2, 3]));
 
     // Team agents is the fourth line.
     assert_eq!(view.key(&ruvi.host, &press(CHOOSE, 3)), None);
     let listed = ruvi.take(host_methods::UI_UPDATE, &Value::Null).await;
     assert_eq!(text(&listed, 0), "Model of: Team agents");
     // Lines: title, blank, default, agent, opus.
+    let can = listed["selectable"].as_array().unwrap();
+    assert!(!can.contains(&json!(0)) && !can.contains(&json!(1)));
+    assert!(can.contains(&json!(4)));
     let asks = view.key(&ruvi.host, &press(CHOOSE, 4));
     let opus = Choice {
         agent: "claude".to_owned(),
@@ -114,4 +119,21 @@ async fn the_chat_window_changes_the_chat_or_a_role() {
     );
     ruvi.take(host_methods::UI_CLOSE, &Value::Null).await;
     assert_eq!(view.key(&ruvi.host, &press(CHOOSE, 3)), None);
+}
+
+#[tokio::test]
+async fn showing_twice_reuses_the_existing_float() {
+    let dir = tempfile::tempdir().unwrap();
+    fake(dir.path(), &[("model/list", list())]);
+    let mut ruvi = Ruvi::new();
+    let (view, _) = open(dir.path(), &mut ruvi, None).await;
+
+    let (shown, host) = (view.clone(), ruvi.host.clone());
+    let socket = dir.path().join("daemon.sock").into();
+    let second = tokio::spawn(async move {
+        shown.show(&host, socket, KeysConfig::default(), None).await;
+    });
+    let updated = ruvi.take(host_methods::UI_UPDATE, &Value::Null).await;
+    assert_eq!(updated["view"], VIEW);
+    second.await.unwrap();
 }

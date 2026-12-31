@@ -5,7 +5,8 @@ use std::path::Path;
 
 use serde_json::json;
 
-use super::{AgentConfig, AgentConfigError, HARNESS_PLUGIN_NAME};
+use super::{AgentConfig, AgentConfigError};
+use crate::trusted_config::HARNESS_PLUGIN_NAME;
 
 const URL: &str = "https://github.com/o/claude-driver";
 
@@ -297,4 +298,58 @@ fn a_driver_path_that_could_break_out_of_a_fixed_file_is_refused() {
         install(&root, "claude", URL, &fixed("hooks.json", "{}"));
         assert!(by_release().resolve("claude", &root).is_ok());
     }
+}
+
+#[test]
+fn oversized_and_non_utf8_sidecar_manifests_are_bad_installs() {
+    let tmp = tempfile::tempdir().unwrap();
+    install(tmp.path(), "claude", URL, "");
+    let manifest = tmp
+        .path()
+        .join(HARNESS_PLUGIN_NAME)
+        .join("claude")
+        .join("source")
+        .join("ruvi-sidecar.toml");
+
+    let oversized = "#".repeat(64 * 1024 + 1);
+    std::fs::write(&manifest, oversized).unwrap();
+    let err = by_release().resolve("claude", tmp.path()).unwrap_err();
+    assert!(matches!(err, AgentConfigError::BadInstall { .. }), "{err}");
+    assert!(err.to_string().contains("larger than"), "{err}");
+
+    std::fs::write(&manifest, [0xff, 0xfe]).unwrap();
+    let err = by_release().resolve("claude", tmp.path()).unwrap_err();
+    assert!(matches!(err, AgentConfigError::BadInstall { .. }), "{err}");
+}
+
+#[cfg(unix)]
+#[test]
+fn fifo_manifest_is_refused_and_symlink_manifest_is_followed() {
+    use std::os::unix::fs::symlink;
+    use std::process::Command;
+
+    let tmp = tempfile::tempdir().unwrap();
+    install(tmp.path(), "claude", URL, DEFAULTS);
+    let manifest = tmp
+        .path()
+        .join(HARNESS_PLUGIN_NAME)
+        .join("claude")
+        .join("source")
+        .join("ruvi-sidecar.toml");
+
+    let real = tmp.path().join("linked-manifest.toml");
+    std::fs::rename(&manifest, &real).unwrap();
+    symlink(&real, &manifest).unwrap();
+    assert!(by_release().resolve("claude", tmp.path()).is_ok());
+
+    std::fs::remove_file(&manifest).unwrap();
+    assert!(
+        Command::new("mkfifo")
+            .arg(&manifest)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let err = by_release().resolve("claude", tmp.path()).unwrap_err();
+    assert!(matches!(err, AgentConfigError::BadInstall { .. }), "{err}");
 }

@@ -172,11 +172,12 @@ fn daemon(
             while reader.read_line(&mut line).unwrap() > 0 {
                 let request: Value = serde_json::from_str(&line).unwrap();
                 // Asked for on the side, at any time: left unanswered.
-                if request["method"] == "review/proofs" {
+                let method = request["method"].as_str().unwrap();
+                if method.starts_with("review/proofs") {
                     break;
                 }
                 answered += 1;
-                let result = match request["method"].as_str().unwrap() {
+                let result = match method {
                     "daemon/status" => json!({ "writePolicy": policy }),
                     "review/prepare" => {
                         seen = Some(request["params"].clone());

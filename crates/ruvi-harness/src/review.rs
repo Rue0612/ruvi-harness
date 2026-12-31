@@ -16,8 +16,10 @@ use std::path::Path;
 use std::sync::Arc;
 
 use crate::daemon::DaemonClient;
+use ruvi_harness_sandbox::plain_file::read_small_text;
 use ruvi_harnessd::chats::sent::SentCode;
 use ruvi_harnessd::join::MarkedSymbol;
+use ruvi_harnessd::review::MAX_REVIEW_BYTES;
 #[cfg(test)]
 use ruvi_harnessd::review::text_sha256;
 use ruvi_harnessd::walkthrough::{MAX_NODE_BODY_CHARS, clip};
@@ -45,6 +47,8 @@ use ruvi_plugin_sdk::protocol::{PULL_REQUEST_REFUSED, methods};
 pub(crate) const REVIEW_POLICY: &str = "review";
 /// Title prefix of a turn's review tab.
 const REVIEW_TITLE_PREFIX: &str = "Review";
+/// Said of an open review whose files all changed on the same lines since.
+const NOTHING_LEFT: &str = "nothing left to apply";
 /// Said of the file of a judging test.
 const JUDGED_THIS_WORK: &str = "is the test of the plan that judged this work. \
     The agent did not write it.";
@@ -150,7 +154,7 @@ pub async fn after_turn(
             let id = &answer["flow"];
             reviews
                 .mutations
-                .opened(id, target, &work.base, &work.head, &flow["nodes"]);
+                .opened(id, target, (&work.base, &work.head), &flow);
             let nodes = (raw_nodes, nodes_of(&flow));
             reviews.tests.mapped(host, shown.review, id, nodes);
             if explain {
@@ -209,7 +213,11 @@ impl Work {
     pub(crate) fn note(&self, id: u64, review: &Review) -> String {
         let count = review.proposed.len();
         let files = if count == 1 { "file" } else { "files" };
-        let mut note = format!("Review {id} · {count} {files}");
+        let mut note = if count == 0 {
+            format!("Review {id} · {NOTHING_LEFT}")
+        } else {
+            format!("Review {id} · {count} {files}")
+        };
         if let Some(summary) = self.summary(review) {
             let _ = write!(note, "\n{summary}");
         }
@@ -425,6 +433,7 @@ fn join_diverged(
 ) -> Result<Vec<JoinFileResult>, String> {
     let params = json!({
         "repoPath": target.project_root,
+        "id": target.id,
         "base": base,
         "head": head,
         "files": files,
@@ -482,13 +491,10 @@ pub(crate) async fn current(
             Err(_) => Current::Unreadable,
         };
     }
-    match std::fs::read(&file) {
+    match read_small_text(&file, MAX_REVIEW_BYTES) {
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => Current::Missing,
         Err(_) => Current::Unreadable,
-        Ok(bytes) => String::from_utf8(bytes).map_or(Current::Unreadable, |text| Current::Text {
-            text,
-            buffer: None,
-        }),
+        Ok(text) => Current::Text { text, buffer: None },
     }
 }
 

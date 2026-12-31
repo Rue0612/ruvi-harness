@@ -1,6 +1,6 @@
 # 0041. Accepted code reaches the agents that run
 
-Accepted, 2026-12-26. Code that went to a pull request is not sent: see [0095](./0095-a-chat-goes-on-the-same-pull-request.md).
+Accepted, 2026-12-26. Code that went to a pull request is not sent: see [0147](./0147-a-chat-goes-on-the-same-pull-request.md).
 
 **Decision:** when you accept a change, the other running agents of the project get it between two of their steps. The harness keeps no record of it.
 - **Only the change travels.** The plugin sends each file's text before and after the accept (`agent/accepted`), and the daemon joins the difference into the agent's own files, in its Zone C. Your other edits stay with you. Undoing the accept sends the opposite change.

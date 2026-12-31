@@ -6,7 +6,8 @@
 use std::io::ErrorKind;
 use std::path::Path;
 
-use ruvi_harnessd::review::text_sha256;
+use ruvi_harness_sandbox::plain_file::read_small_text;
+use ruvi_harnessd::review::{MAX_REVIEW_BYTES, text_sha256};
 use serde_json::json;
 
 use crate::review_wire::{Before, Change, Current, OpenBuffer, Review, base};
@@ -99,7 +100,7 @@ fn users_copy(
     if buffers.iter().filter(is_it).any(|open| open.modified) {
         return Err(UNSAVED);
     }
-    let text = std::fs::read_to_string(&file).map_err(|_| UNREADABLE)?;
+    let text = read_small_text(&file, MAX_REVIEW_BYTES).map_err(|_| UNREADABLE)?;
     if base != Some(text_sha256(&text).as_str()) {
         return Err(CHANGED);
     }

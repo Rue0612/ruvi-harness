@@ -24,6 +24,7 @@ use crate::agent_home::{self, AgentHome};
 use crate::agent_images;
 use crate::agent_mcp::AgentMcpServer;
 use crate::agent_mcp_service::AgentToolService;
+use crate::agent_memory_search::AgentNotes;
 use crate::agent_shell_cargo::TurnMode;
 use crate::agent_stats::AgentStats;
 use crate::agent_stop::{cut_off, kill_switch};
@@ -37,11 +38,13 @@ use crate::backend::{
 };
 use crate::chats::Chat;
 use crate::config_backends::{BackendConfig, expand_home};
+use crate::config_tools::InstalledTool;
 use crate::limits::Saved;
 use crate::shim;
 use crate::sign_in::{Renewal, SignIn, SignInError};
 use crate::spend::AgentSpend;
 use crate::supervisor_models::RunningModel;
+use crate::turn_waits::TurnWaits;
 use crate::worktrees::closed::delete;
 use crate::worktrees::{AgentGit, AgentWorktree, WorktreeError, WorktreeStore};
 
@@ -67,6 +70,8 @@ pub struct LaunchInputs<'a> {
     pub config: &'a BackendConfig,
     /// The fresh worktree the agent works in.
     pub worktree: &'a AgentWorktree,
+    /// It may not change that worktree.
+    pub only_reads: bool,
     /// The repository's worktrees.
     pub store: &'a WorktreeStore,
     /// The agent's own git directory, inside `agent_dir`, filled by
@@ -82,8 +87,12 @@ pub struct LaunchInputs<'a> {
     pub lease_id: u64,
     /// MCP tools served to this agent on its own socket.
     pub mcp_service: Arc<dyn AgentToolService>,
+    /// The MCP servers it is told of.
+    pub mcp_servers: Vec<McpServerSpec>,
     /// The current turn's execution mode, shared with those tools.
     pub turn_mode: Arc<TurnMode>,
+    /// The agent's commands that wait for their turn.
+    pub waits: Arc<TurnWaits>,
     /// Where those tools ask the user of the current turn.
     pub asks: Arc<TurnAsks>,
     /// Ends the commands those tools run.
@@ -92,6 +101,8 @@ pub struct LaunchInputs<'a> {
     pub editor_diagnostics: Arc<EditorDiagnostics>,
     /// The messages the current turn replies to, shared with those tools.
     pub marked: Arc<MarkedMessages>,
+    /// The project's notes those tools give.
+    pub notes: Option<Arc<AgentNotes>>,
     /// The accepted code those tools deliver.
     pub accepted: Arc<AcceptedCode>,
     /// The task's flight recorder.
@@ -153,7 +164,7 @@ pub enum LaunchError {
     #[error(transparent)]
     SignIn(#[from] SignInError),
     /// Nobody is signed in with the agents' own login.
-    #[error("agent `{0}` is not signed in: choose Sign-ins in :Harness")]
+    #[error("agent `{0}` is not signed in: run :Harness sign-in")]
     NotSignedIn(String),
     /// The user doesn't list a site that the agent needs.
     #[error("{0}")]
@@ -170,17 +181,20 @@ pub(crate) fn start_backend(
     config: &BackendConfig,
     sandbox: Sandbox,
     log: &Path,
+    waits: &Arc<TurnWaits>,
 ) -> Box<dyn AgentBackend + Send> {
     let turn = Duration::from_secs(config.turn_timeout_secs);
     match config.kind {
         BackendKind::Driver => Box::new(
             DriverBackend::new(backend_id, sandbox)
                 .with_turn_timeout(turn)
+                .with_turn_waits(Arc::clone(waits))
                 .with_stderr_log(log.to_path_buf()),
         ),
         BackendKind::Acp => Box::new(
             AcpBackend::new(backend_id, sandbox)
                 .with_turn_timeout(turn)
+                .with_turn_waits(Arc::clone(waits))
                 .with_stderr_log(log.to_path_buf()),
         ),
     }
@@ -215,16 +229,15 @@ pub fn launch(input: &LaunchInputs<'_>) -> Result<(AgentSlot, BackendCapabilitie
     let (proxy, mcp, secrets, canary_env) =
         start_servers(input, &agent_dir, &dirs, Arc::clone(&kill_target))?;
 
-    let path_var = config.search_path();
+    let (path_var, helper_dir) = (config.search_path(), shim::git_helper_dir()?);
     let tools: Vec<PathBuf> = tool_paths(config);
     let tool_refs: Vec<&Path> = tools.iter().map(PathBuf::as_path).collect();
-    let ro_refs = path_pairs(&home.read_only);
-    let writable_refs = path_pairs(&home.writable);
-    let helper_dir = shim::git_helper_dir()?;
+    let (ro_refs, writable_refs) = (path_pairs(&home.read_only), path_pairs(&home.writable));
     let home_str = dirs.home.to_string_lossy().into_owned();
     let mut env: Vec<(&str, &str)> = vec![(HOME_ENV, home_str.as_str())];
     env.extend(config.env.iter().map(|(k, v)| (k.as_str(), v.as_str())));
     let spec = ZoneASpec {
+        read_only_worktree: input.only_reads,
         worktree: &worktree.path,
         git: input.git.zone(),
         tmp_dir: &dirs.tmp_dir,
@@ -247,30 +260,30 @@ pub fn launch(input: &LaunchInputs<'_>) -> Result<(AgentSlot, BackendCapabilitie
     let (sandbox, guard) = sandboxes.zone_a(&spec, program.as_os_str(), &args)?;
 
     let log = agent_dir.join(AGENT_LOG);
-    let mut backend = start_backend(backend_id, config, sandbox, &log);
+    let mut backend = start_backend(backend_id, config, sandbox, &log, &input.waits);
     let caps = backend.initialize()?;
     let session = backend.open_session(&SessionOpenRequest {
         task_id: worktree.id.clone(),
         cwd: worktree.path.clone(),
         model: input.model.clone(),
-        resume_session_id: input
-            .resume
-            .filter(|chat| chat.has_session())
-            .map(|chat| chat.session_id.clone()),
+        resume_session_id: input.resume.and_then(Chat::session),
         capsule_context: input.told_first.clone(),
-        mcp_servers: harness_mcp_servers(input.own_program),
+        mcp_servers: input.mcp_servers.clone(),
     })?;
     let cancel = backend.cancel_handle(&session.session_id)?;
     *kill_target.lock().unwrap_or_else(PoisonError::into_inner) = Some(cancel.clone());
     if proxy.is_killed() {
         cut_off(&cancel, &input.commands);
     }
+    let spend_cap = input.limits.cap(config.spend_cap());
     let slot = AgentSlot {
         info: agent_info(input, session.session_id, log),
+        kind: caps.kind,
         images_dir: agent_images::dir_in(&dirs.home, &caps),
         git: input.git.clone(),
         backend: Arc::new(Mutex::new(backend)),
         cancel,
+        mcp_servers: input.mcp_servers.clone(),
         lease_id: input.lease_id,
         permission_timeout: Duration::from_secs(config.permission_timeout_secs),
         turn_mode: Arc::clone(&input.turn_mode),
@@ -278,21 +291,21 @@ pub fn launch(input: &LaunchInputs<'_>) -> Result<(AgentSlot, BackendCapabilitie
         commands: input.commands.clone(),
         editor_diagnostics: Arc::clone(&input.editor_diagnostics),
         marked: Arc::clone(&input.marked),
+        notes: input.notes.clone(),
         accepted: Arc::clone(&input.accepted),
         stats: Arc::clone(&input.stats),
         activity: Activity::new(
             Arc::clone(&input.changes),
             input.resume.and_then(|chat| chat.title.clone()),
+            Arc::clone(&input.waits),
         ),
         chat: input.claim.chat.key().clone(),
+        plan_task: Mutex::new(input.resume.and_then(|chat| chat.plan_task.clone())),
         model: Mutex::new(RunningModel::new(input.model.clone())),
         secrets,
         stopped: AtomicBool::new(false),
         turns: AtomicU64::new(0),
-        spend: Mutex::new(AgentSpend::new(
-            &worktree.id,
-            input.limits.cap(config.spend_cap()),
-        )),
+        spend: Mutex::new(AgentSpend::new(&worktree.id, spend_cap)),
         resources: Mutex::new(Some(ZoneResources {
             proxy,
             mcp,
@@ -367,6 +380,7 @@ fn start_servers(
         input.worktree.id.clone(),
         kill_target,
         input.commands.clone(),
+        input.notes.clone(),
     );
     let proxy = EgressProxyServer::start(
         dirs.proxy_dir.join(DEFAULT_PROXY_SOCKET_NAME),
@@ -385,7 +399,11 @@ fn start_servers(
 /// The daemon-generated MCP server list for an agent: the in-zone bridge to
 /// its own socket. Fails closed: without a usable bridge the agent starts
 /// with no MCP server at all, never with another one, and the log says why.
-pub(crate) fn harness_mcp_servers(own_program: &Path) -> Vec<McpServerSpec> {
+/// `added` are the tools there that the user added.
+pub(crate) fn harness_mcp_servers(
+    own_program: &Path,
+    added: &[InstalledTool],
+) -> Vec<McpServerSpec> {
     McpServerSpec::harness_bridge(own_program).map_or_else(
         || {
             eprintln!(
@@ -394,7 +412,12 @@ pub(crate) fn harness_mcp_servers(own_program: &Path) -> Vec<McpServerSpec> {
             );
             Vec::new()
         },
-        |server| vec![server],
+        |mut server| {
+            // The harness decides about each call to them, as for its own.
+            let names = added.iter().map(|tool| tool.name.clone());
+            server.non_edit_tools.extend(names);
+            vec![server]
+        },
     )
 }
 

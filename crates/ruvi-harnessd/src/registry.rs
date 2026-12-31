@@ -19,9 +19,13 @@ use sha2::{Digest, Sha256};
 
 use crate::git::{Git, GitError};
 use crate::git_config::ProgramSetting;
+use crate::worktrees::MAX_FILE_NAME_BYTES;
 
 /// Number of leading SHA-256 digest bytes encoded in canonical `repo_id`s.
 const REPO_ID_HASH_BYTES: usize = 8;
+/// Most characters of a repository's name in its `repo_id`, which also names
+/// a directory: `-` and the hash in hex fit after it.
+const MAX_REPO_ID_NAME: usize = MAX_FILE_NAME_BYTES - 1 - 2 * REPO_ID_HASH_BYTES;
 /// Required directory name of a non-bare repository's shared git directory.
 const DOT_GIT: &str = ".git";
 
@@ -73,6 +77,7 @@ fn canonical_repo_id(repo_root: &Path, common_dir: &Path) -> String {
         .unwrap_or_default()
         .chars()
         .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+        .take(MAX_REPO_ID_NAME)
         .collect();
     let digest = Sha256::digest(common_dir.as_os_str().as_encoded_bytes());
     let hash = digest[..REPO_ID_HASH_BYTES]

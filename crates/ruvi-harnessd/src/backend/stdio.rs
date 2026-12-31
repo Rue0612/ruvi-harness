@@ -17,6 +17,7 @@ use ruvi_harness_sandbox::{Launch, Output, Pipes, Running};
 use serde_json::{Value, json};
 
 use super::BackendError;
+use crate::turn_waits::TurnWaits;
 
 /// Maximum permitted bytes for a single newline-delimited JSON-RPC message
 /// (4 MiB). Prevents unbounded allocation on hostile agent stdout.
@@ -49,19 +50,73 @@ enum ReaderOutcome {
 /// Clones share the child's stdin, so another thread can send a notification
 /// (such as a cancel) while a call is waiting for its response.
 #[derive(Clone)]
-pub struct RpcWriter {
-    stdin: Arc<Mutex<Option<ChildStdin>>>,
+pub struct RpcWriter(Arc<Mutex<Input>>);
+
+/// The child's stdin.
+struct Input {
+    /// `None` once it is closed.
+    stdin: Option<ChildStdin>,
+    /// Lines kept back until the turn that starts has its prompt written.
+    /// `None` when nothing is.
+    held: Option<Vec<String>>,
+}
+
+impl Input {
+    fn write(&mut self, line: &str) -> Result<(), BackendError> {
+        let stdin = self.stdin.as_mut().ok_or(BackendError::TransportClosed)?;
+        writeln!(stdin, "{line}")?;
+        Ok(stdin.flush()?)
+    }
+}
+
+/// Forgets what was kept back for a turn, once dropped.
+pub struct HeldBack(RpcWriter);
+
+impl Drop for HeldBack {
+    fn drop(&mut self) {
+        self.0.lock().held = None;
+    }
 }
 
 impl RpcWriter {
+    fn lock(&self) -> MutexGuard<'_, Input> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// A turn starts: a cancel from now on waits until its prompt is written.
+    /// An agent ignores one that comes before.
+    pub(super) fn hold_back(&self) -> HeldBack {
+        self.lock().held = Some(Vec::new());
+        HeldBack(self.clone())
+    }
+
+    /// Writes a notification about the turn in flight, after its prompt.
+    pub(super) fn notify_turn(&self, method: &str, params: &Value) -> Result<(), BackendError> {
+        let line = serde_json::to_string(&notification(method, params))?;
+        let mut input = self.lock();
+        if input.stdin.is_some()
+            && let Some(held) = &mut input.held
+        {
+            held.push(line);
+            return Ok(());
+        }
+        input.write(&line)
+    }
+
+    /// Writes the prompt of a turn, and what waited for it.
+    fn write_prompt(&self, request: &Value) -> Result<(), BackendError> {
+        let line = serde_json::to_string(request)?;
+        let mut input = self.lock();
+        input.write(&line)?;
+        for line in input.held.take().unwrap_or_default() {
+            input.write(&line)?;
+        }
+        Ok(())
+    }
+
     /// Writes a JSON-RPC notification (no `id`) to the child process.
     pub fn send_notification(&mut self, method: &str, params: &Value) -> Result<(), BackendError> {
-        let payload = json!({
-            "jsonrpc": JSONRPC_VERSION,
-            "method": method,
-            "params": params,
-        });
-        self.write_json(&payload)
+        self.write_json(&notification(method, params))
     }
 
     /// Writes a successful JSON-RPC response matching an incoming request `id`.
@@ -85,25 +140,19 @@ impl RpcWriter {
     }
 
     fn write_json(&mut self, value: &Value) -> Result<(), BackendError> {
-        let encoded = serde_json::to_string(value)?;
-        let mut guard = self.stdin.lock().unwrap_or_else(PoisonError::into_inner);
-        let Some(stdin) = guard.as_mut() else {
-            return Err(BackendError::TransportClosed);
-        };
-        writeln!(stdin, "{encoded}")?;
-        stdin.flush()?;
-        Ok(())
+        let line = serde_json::to_string(value)?;
+        self.lock().write(&line)
     }
 
     /// Drops the child's stdin handle so it observes EOF immediately.
     pub(crate) fn close(&mut self) {
-        let taken = self
-            .stdin
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take();
+        let taken = self.lock().stdin.take();
         drop(taken);
     }
+}
+
+fn notification(method: &str, params: &Value) -> Value {
+    json!({ "jsonrpc": JSONRPC_VERSION, "method": method, "params": params })
 }
 
 /// The child process. Clones share it, so another thread can kill it while a
@@ -160,9 +209,10 @@ impl StdioJsonRpc {
 
         Ok(Self {
             process: AgentProcess(Arc::new(Mutex::new(child))),
-            writer: RpcWriter {
-                stdin: Arc::new(Mutex::new(Some(stdin))),
-            },
+            writer: RpcWriter(Arc::new(Mutex::new(Input {
+                stdin: Some(stdin),
+                held: None,
+            }))),
             rx: Some(rx),
             reader: Some(reader),
             next_id: 1,
@@ -198,18 +248,32 @@ impl StdioJsonRpc {
         params: &Value,
         on_incoming: impl FnMut(&mut RpcWriter, &Value) -> Result<(), BackendError>,
     ) -> Result<Value, BackendError> {
-        self.call_with_timeout(method, params, self.timeout, on_incoming)
+        let (id, request) = self.next_request(method, params);
+        let written = self.writer.write_json(&request);
+        written.map_err(|err| self.explain_exit(err))?;
+        let timeout = self.timeout;
+        self.answer_to(id, method, || timeout, on_incoming)
     }
 
-    /// [`Self::call_with_handler`] with its own wall-clock `timeout`, for calls
-    /// such as a prompt turn that run much longer than ordinary requests.
-    pub fn call_with_timeout(
+    /// [`Self::call_with_handler`] for the prompt of a turn, which has its own
+    /// wall-clock `timeout`, longer by what is spent in `waits`. A cancel that
+    /// waited for it goes right after.
+    pub fn call_turn(
         &mut self,
         method: &str,
         params: &Value,
-        timeout: Duration,
-        mut on_incoming: impl FnMut(&mut RpcWriter, &Value) -> Result<(), BackendError>,
+        (timeout, waits): (Duration, &TurnWaits),
+        on_incoming: impl FnMut(&mut RpcWriter, &Value) -> Result<(), BackendError>,
     ) -> Result<Value, BackendError> {
+        let (id, request) = self.next_request(method, params);
+        let written = self.writer.write_prompt(&request);
+        written.map_err(|err| self.explain_exit(err))?;
+        let waited_before = waits.total();
+        let limit = || timeout + waits.total().saturating_sub(waited_before);
+        self.answer_to(id, method, limit, on_incoming)
+    }
+
+    fn next_request(&mut self, method: &str, params: &Value) -> (u64, Value) {
         let id = self.next_id;
         self.next_id = self.next_id.saturating_add(1);
         let request = json!({
@@ -218,13 +282,21 @@ impl StdioJsonRpc {
             "method": method,
             "params": params,
         });
-        self.writer
-            .write_json(&request)
-            .map_err(|err| self.explain_exit(err))?;
+        (id, request)
+    }
 
-        let deadline = Instant::now() + timeout;
+    /// Waits for the response to request `id`, for up to `limit`, which may grow
+    /// meanwhile.
+    fn answer_to(
+        &mut self,
+        id: u64,
+        method: &str,
+        limit: impl Fn() -> Duration,
+        mut on_incoming: impl FnMut(&mut RpcWriter, &Value) -> Result<(), BackendError>,
+    ) -> Result<Value, BackendError> {
+        let started = Instant::now();
         loop {
-            let remaining = deadline.saturating_duration_since(Instant::now());
+            let remaining = limit().saturating_sub(started.elapsed());
             if remaining.is_zero() {
                 return Err(BackendError::Timeout {
                     method: method.to_owned(),
@@ -242,11 +314,7 @@ impl StdioJsonRpc {
                 }
                 Ok(Err(ReaderOutcome::Protocol(msg))) => return Err(BackendError::Protocol(msg)),
                 Ok(Err(ReaderOutcome::Io(err))) => return Err(BackendError::Io(err)),
-                Err(RecvTimeoutError::Timeout) => {
-                    return Err(BackendError::Timeout {
-                        method: method.to_owned(),
-                    });
-                }
+                Err(RecvTimeoutError::Timeout) => continue,
                 Err(RecvTimeoutError::Disconnected) => {
                     return Err(self.explain_exit(BackendError::TransportClosed));
                 }
@@ -379,3 +447,7 @@ fn read_stdout_loop<R: Read>(stdout: R, tx: &mpsc::SyncSender<Result<Value, Read
         }
     }
 }
+
+#[cfg(test)]
+#[path = "stdio_tests.rs"]
+mod tests;

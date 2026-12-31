@@ -73,15 +73,6 @@ impl Status {
             Self::Removed => "removed",
         }
     }
-
-    /// The theme color of the change, as `ui/flow` names it.
-    pub(crate) const fn style(self) -> &'static str {
-        match self {
-            Self::Added => "ok",
-            Self::Changed => "warn",
-            Self::Removed => "risk",
-        }
-    }
 }
 
 /// One changed file of the turn.
@@ -102,11 +93,12 @@ pub struct ChangedFile {
     pub same_text: Option<String>,
 }
 
-/// Id of the node that runs mutation testing.
-pub const MUTATE_NODE_ID: &str = "mutate";
-/// Id of its action, as `ui/flow/action` names it.
+/// Id of the map's action that runs mutation testing, as `ui/flow/action`
+/// names it.
 pub const MUTATE_ACTION_ID: &str = "mutate";
-/// Key of its action.
+/// What the bar under the map says that it does.
+pub const MUTATE_HINT: &str = "test the tests";
+/// Its key.
 const MUTATE_KEY: &str = "t";
 
 /// What a walkthrough is built from.
@@ -231,7 +223,7 @@ pub fn build_flow(input: &WalkthroughInput<'_>) -> Value {
     let blast = input.base.blast_radius(&changed_nodes, DEFAULT_BLAST_DEPTH);
     let facts = layout::Facts {
         blast: blast.affected.len(),
-        uncertain: blast.uncertain,
+        uncertain: blast.uncertain.len(),
         coverage: input.head.coverage(),
         held: input.held,
         runs: runs::summary(input.files),
@@ -430,9 +422,9 @@ fn changed_facts(
     };
     let blast = input.base.blast_radius(&[old], DEFAULT_BLAST_DEPTH);
     // Direct callers are said above, so only what is behind them is new.
-    if blast.affected.len() > users.len() || blast.uncertain > 0 {
+    if blast.affected.len() > users.len() || !blast.uncertain.is_empty() {
         let reach = counted(blast.affected.len(), "symbol");
-        let sure = match blast.uncertain {
+        let sure = match blast.uncertain.len() {
             0 => String::new(),
             unsure => format!(", {unsure} not for sure"),
         };

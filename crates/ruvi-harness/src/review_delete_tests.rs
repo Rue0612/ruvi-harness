@@ -113,3 +113,20 @@ fn a_file_of_the_pull_request_is_deleted_there() {
     assert_eq!(review.gone, [("b.rs".to_owned(), ALREADY.to_owned())]);
     assert_eq!(review.proposed, [] as [Value; 0]);
 }
+
+/// A review can't carry it, so it is not read whole either.
+#[test]
+fn a_file_too_large_for_a_review_is_held() {
+    let dir = project(&["a.rs"]);
+    let text = " ".repeat(MAX_REVIEW_BYTES + 1);
+    std::fs::write(dir.path().join("a.rs"), &text).unwrap();
+    let mut review = Review::default();
+    let base_sha256 = Some(text_sha256(&text));
+    let change = Change {
+        base_sha256,
+        ..deletion("a.rs")
+    };
+    review.add_deletion(dir.path(), &[], change);
+    assert_eq!(held(&review), [UNREADABLE]);
+    assert_eq!(review.proposed, [Value::Null; 0]);
+}

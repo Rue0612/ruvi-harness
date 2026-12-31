@@ -201,11 +201,8 @@ impl Git {
             .env("GIT_TERMINAL_PROMPT", "0")
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_CONFIG_GLOBAL", NO_GLOBAL_CONFIG);
-        if let Self::Worktree {
-            index: Some(index), ..
-        } = self
-        {
-            command.env(INDEX_ENV, index);
+        if let Self::Worktree { index, .. } = self {
+            command.envs(index.iter().map(|index| (INDEX_ENV, index)));
         }
         command.envs(env.iter().copied());
         output_with(&mut command, input).map_err(|e| could_not_run(args, &e))

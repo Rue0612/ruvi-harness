@@ -61,6 +61,7 @@ pub(crate) fn wire(
         sockets,
         mounts: request.mounts.iter().map(mount).collect(),
         loopback: request.network != Network::None,
+        terminals: request.terminals,
         limits: limits(request.limits),
         ..services::SandboxRequest::default()
     })
@@ -80,6 +81,7 @@ const fn limits(limits: ResourceLimits) -> services::Limits {
         file_bytes: limits.fsize_bytes,
         open_files: limits.nofile,
         address_space_bytes: limits.address_space_bytes,
+        nice: None,
     }
 }
 

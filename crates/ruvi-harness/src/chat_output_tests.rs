@@ -170,7 +170,7 @@ fn turn_end_formats_turn_spend_and_renders_soft_quota_warnings() {
     let answer = Ok(json!({
         "text": "Done.",
         "report": { "stop_reason": "end_turn" },
-        "turnUsage": { "tokens": 4_200, "costMicros": 80_000 },
+        "turnUsage": { "tokens": 4_200, "cachedTokens": 90_000, "costMicros": 80_000 },
         "quotaWarnings": [
             "All agents: $20.00 of $25.00 used."
         ]
@@ -187,7 +187,7 @@ fn turn_end_formats_turn_spend_and_renders_soft_quota_warnings() {
         last,
         (
             ChatBlockKind::TurnMeta,
-            "a-1 · turn ended · 4.2k tok · $0.08".to_owned()
+            "a-1 · turn ended · 4.2k tok · 90k cached · $0.08".to_owned()
         )
     );
     assert_eq!(end, TurnEnd::Finished, "soft warnings stay non-blocking");
@@ -254,4 +254,24 @@ fn a_warning_or_refusal_about_a_limit_names_the_key() {
         )]
     );
     assert_eq!(turn().end(&Err("unknown agent".to_owned())).0, []);
+}
+
+#[test]
+fn an_opened_agent_shows_also_past_the_limit() {
+    let mut output = TurnOutput::new("a-1", Path::new("/w"));
+    let note =
+        |kind: &str, text: &str| json!({ "id": "a-1", "turn": 1, "kind": kind, "text": text });
+    let chunk = "x".repeat(CHUNK_LIMIT_BYTES);
+    for _ in 0..=TURN_OUTPUT_LIMIT_BYTES / CHUNK_LIMIT_BYTES {
+        output.accept(&note("text", &chunk));
+    }
+    assert_eq!(output.accept(&note("text", "more")), []);
+    let named = json!({ "id": "b-2", "title": "Fix\nit \u{1b}[31m" }).to_string();
+    let shown = output.accept(&note(OPENED_OUTPUT, &named));
+    let [ChatOut::Opened { agent, task }] = &shown[..] else {
+        panic!("{shown:?}");
+    };
+    assert_eq!(agent, "b-2");
+    assert!(!task.contains(char::is_control), "{task:?}");
+    assert_eq!(output.accept(&note(OPENED_OUTPUT, "{}")), []);
 }

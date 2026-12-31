@@ -15,6 +15,7 @@ fn agent() -> SandboxPolicy {
         tmp_dir: Path::new("/data/agent-tmp/a-1"),
         cargo_target_dir: None,
         canary_env_file: None,
+        fixed_files: &[],
         path_var: Some(OsStr::new("/usr/bin:relative:/home/u/bin:/usr/bin")),
         home: Some(Path::new("/home/u")),
         limits: ResourceLimits::default(),

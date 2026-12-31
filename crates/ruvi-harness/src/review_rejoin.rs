@@ -1,6 +1,7 @@
 //! An open review joined again with the user's files, after they changed
 //! (`docs/collective-design.md` §8, Ruvi's decision 0050).
 
+use ruvi_harnessd::chats::sent::SentCode;
 use ruvi_plugin_sdk::tokio::host::Host;
 use serde_json::{Value, json};
 
@@ -9,13 +10,14 @@ use ruvi_plugin_sdk::protocol::{STALE_VERSION, methods};
 use crate::review::{assemble_review, nodes_of, point_into};
 use crate::review_proofs::OpenedReview;
 use crate::review_pull_text::Pull;
+use crate::review_wire::base;
 
 /// How often a join starts over because the user was typing in the file.
 const MAX_TRIES: usize = 3;
 
 /// Joins the work of `opened` with the user's files as they are now, and
 /// updates the review in Ruvi and in its chat. Returns it as it is now, or
-/// `None` when that changes nothing or nothing can be joined.
+/// `None` when that changes nothing.
 ///
 /// # Errors
 /// When a file can't be read or joined, or Ruvi refuses the update. The
@@ -35,10 +37,12 @@ pub(crate) async fn rejoin(
         if files.proposed == opened.files.proposed && on == opened.pull.on {
             return Ok(None);
         }
-        if files.proposed.is_empty() {
-            // Ruvi can't show a review of nothing; its map says why.
-            return Ok(None);
-        }
+        let changes = if files.proposed.is_empty() {
+            // Ruvi can't show a review of no file, nor close one.
+            nothing_in(opened, on.as_ref())
+        } else {
+            files.proposed.clone()
+        };
         let mut pull = Pull {
             on,
             ..opened.pull.clone()
@@ -47,7 +51,7 @@ pub(crate) async fn rejoin(
         let update = json!({
             "review": opened.review,
             "description": opened.work.summary(&files).unwrap_or_default(),
-            "changes": files.proposed,
+            "changes": changes,
             "pullRequest": pull.told,
         });
         match host
@@ -67,6 +71,22 @@ pub(crate) async fn rejoin(
             Err(err) => return Err(err.message),
         }
     }
+}
+
+/// Changes that propose nothing for each file of `opened`: its description
+/// says why, and the user can end it. A file that `on` has starts from there.
+fn nothing_in(opened: &OpenedReview, on: Option<&SentCode>) -> Vec<Value> {
+    let root = &opened.work.target.project_root;
+    let paths = opened.files.proposed_paths.iter();
+    paths
+        .map(|path| {
+            let mut change = json!({ "path": root.join(path), "edits": [] });
+            if let Some(file) = on.and_then(|on| on.file(path)) {
+                change["base"] = base(file.after.as_deref());
+            }
+            change
+        })
+        .collect()
 }
 
 /// Points `raw_nodes`, as the daemon sent them, into `joined`, and returns

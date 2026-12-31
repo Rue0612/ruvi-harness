@@ -96,3 +96,16 @@ fn many_to_many_tasks_share_repo_collective_across_worktrees_and_isolate_same_na
             .all(|entry| entry.identity.repo_id != first_att.repo_id)
     );
 }
+
+/// An id that fits stays as it is: notes and explanations on disk are found
+/// by it.
+#[test]
+fn a_repo_id_is_never_too_long_to_name_a_directory() {
+    let id = |len: usize| {
+        let root = Path::new("/p").join("n".repeat(len));
+        canonical_repo_id(&root, &root.join(DOT_GIT))
+    };
+    assert!(id(MAX_REPO_ID_NAME).starts_with(&format!("{}-", "n".repeat(MAX_REPO_ID_NAME))));
+    assert_eq!(id(MAX_REPO_ID_NAME).len(), MAX_FILE_NAME_BYTES);
+    assert_eq!(id(MAX_FILE_NAME_BYTES).len(), MAX_FILE_NAME_BYTES);
+}

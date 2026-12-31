@@ -9,6 +9,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use crate::daemon::DaemonClient;
+use ruvi_harness_sandbox::plain_file::read_small_text;
+use ruvi_harnessd::review::MAX_REVIEW_BYTES;
 use ruvi_plugin_sdk::tokio::host::Host;
 use serde_json::{Value, json};
 
@@ -194,7 +196,7 @@ async fn text_after(host: &Host, path: &Path, file: &Value) -> Result<String, St
             None => Err("the editor gave no text".to_owned()),
         };
     }
-    std::fs::read_to_string(path).map_err(|err| err.to_string())
+    read_small_text(path, MAX_REVIEW_BYTES).map_err(|err| err.to_string())
 }
 
 #[cfg(test)]

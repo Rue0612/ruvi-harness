@@ -142,7 +142,8 @@ fn too_many_values_are_refused() {
     watch(script, 2).0.unwrap();
 }
 
-/// Values that overlap, and quotes and expansions that never close, must not
+/// Values that overlap, names with no value on one line, and quotes and
+/// expansions that never close must not
 /// make reading a large file take long.
 #[test]
 fn hostile_files_are_read_soon() {
@@ -154,6 +155,7 @@ fn hostile_files_are_read_soon() {
         "KEY=`",
         "a=\"${",
         "KEY=",
+        "KEY= ",
     ] {
         let script = format!("KEY=\"{}", piece.repeat(900_000 / piece.len()));
         let started = Instant::now();

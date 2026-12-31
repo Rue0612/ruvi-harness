@@ -1,8 +1,8 @@
-# 0095. A chat goes on the same pull request
+# 0147. A chat goes on the same pull request
 
 Accepted, 2026-12-28. Changes [0041](./0041-accepted-code-reaches-running-agents.md) for code that went to a pull request, and adds to [0029](./0029-proofs-on-your-files.md) and [0068](./0068-the-agent-explains-its-review.md).
 
-**Decision:** when Ruvi sends an accepted review to GitHub ([Ruvi decision 0086](https://github.com/Rue0612/ruvi/blob/main/docs/decisions/0086-an-accepted-review-becomes-a-pull-request.md)), the accepted code is on a branch there and not in your files. The harness knows that, and the chat's next review adds to the same pull request.
+**Decision:** when Ruvi sends an accepted review to GitHub ([Ruvi decision 0122](https://github.com/Rue0612/ruvi/blob/main/docs/decisions/0122-an-accepted-review-becomes-a-pull-request.md)), the accepted code is on a branch there and not in your files. The harness knows that, and the chat's next review adds to the same pull request.
 - **Kept for each chat:** the branch, its last commit, the ticket that proves to Ruvi who made it, and each accepted file as you had it and as you accepted it. It is in the chat's directory, only you can read it, and no agent's sandbox has it. It goes with the chat. A chat never gets the branch of another.
 - **The next review of the chat** starts from that text for those files, so it shows only what is new. Its proofs run on your files with that code joined in.
 - **The other agents don't get that code.** They would build on what may never be merged. After the merge and your `git pull` it is in your files, where a new agent starts.
