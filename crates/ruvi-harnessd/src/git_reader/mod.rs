@@ -42,7 +42,7 @@ pub use self::listing::{
 };
 pub use self::object_id::{InvalidObjectId, OBJECT_ID_HEX_LEN, ObjectId};
 pub use self::shim::ShimError;
-pub(crate) use self::shim::{ALTERNATES_FILE, alternates_line, write_atomically};
+pub(crate) use self::shim::{ALTERNATES_FILE, alternates_line};
 pub use self::version::{GitRelease, PATCHED_RELEASES, is_patched, parse_git_version};
 // Shared with the indexer runner (`crate::cartography`), which confines and
 // watches its helper process the same way.

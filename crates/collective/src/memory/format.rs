@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 
 #[cfg(unix)]
 use crate::private_fs::PRIVATE_DIR_MODE;
-use crate::private_fs::{create_private_dir, private_options, process_tag};
+use crate::private_fs::{create_private_dir, write_atomic_private};
 
 /// Value of the `format` field identifying a memory directory.
 pub const MEMORY_FORMAT_NAME: &str = "collective-memory";
@@ -168,20 +168,11 @@ fn copy_dir(from: &Path, to: &Path) -> io::Result<()> {
 
 /// Atomically writes `format.json` (temporary file then rename).
 fn write_version(memory_dir: &Path, version: u32) -> Result<(), FormatError> {
-    use std::io::Write;
     let file = FormatFile {
         format: MEMORY_FORMAT_NAME.to_owned(),
         version,
     };
-    let tmp = memory_dir.join(format!(".{FORMAT_FILE}.{}.tmp", process_tag()));
-    let mut out = private_options()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .open(&tmp)?;
-    out.write_all(&serde_json::to_vec(&file)?)?;
-    out.sync_all()?;
-    fs::rename(&tmp, memory_dir.join(FORMAT_FILE))?;
+    write_atomic_private(&memory_dir.join(FORMAT_FILE), &serde_json::to_vec(&file)?)?;
     Ok(())
 }
 

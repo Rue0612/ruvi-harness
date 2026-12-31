@@ -128,7 +128,7 @@ fn what_can_not_be_written_counts_and_is_written_later() {
 #[test]
 fn what_the_others_can_not_hear_is_no_sure_count() {
     let dir = tempfile::tempdir().unwrap();
-    let in_the_way = dir.path().join(format!("{SPEND_FILE}.new"));
+    let in_the_way = dir.path().join(SPEND_FILE);
     fs::create_dir(&in_the_way).unwrap();
     let own = service(dir.path());
     own.add(Amount::new(7, 5));
