@@ -191,6 +191,8 @@ impl Git {
         env: &[(&str, &str)],
         input: Option<&str>,
     ) -> Result<Output, GitError> {
+        #[cfg(test)]
+        trace::record(args);
         let mut command = computer::program(GIT_PROGRAM).map_err(|e| could_not_run(args, &e))?;
         command.args(["-c", NO_RECURSE]);
         command.args(self.location_args());
@@ -328,6 +330,39 @@ fn failure(args: &[&str], output: &Output) -> GitError {
 #[cfg(not(test))]
 fn limits() -> git_run::Limits {
     git_run::LIMITS
+}
+
+#[cfg(test)]
+pub(crate) mod trace {
+    use std::cell::RefCell;
+
+    thread_local! {
+        static LOG: RefCell<Option<Vec<Vec<String>>>> = const { RefCell::new(None) };
+    }
+
+    pub(super) fn record(args: &[&str]) {
+        LOG.with(|log| {
+            if let Some(entries) = log.borrow_mut().as_mut() {
+                entries.push(args.iter().map(|&arg| arg.to_owned()).collect());
+            }
+        });
+    }
+
+    /// Runs `run` while recording the git arguments of every `Git::output`
+    /// invocation on the current thread.
+    pub(crate) fn capture<T>(run: impl FnOnce() -> T) -> (T, Vec<Vec<String>>) {
+        struct Reset;
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                LOG.with(|log| *log.borrow_mut() = None);
+            }
+        }
+        LOG.with(|log| *log.borrow_mut() = Some(Vec::new()));
+        let _reset = Reset;
+        let result = run();
+        let calls = LOG.with(|log| log.borrow_mut().take().unwrap_or_default());
+        (result, calls)
+    }
 }
 
 #[cfg(test)]

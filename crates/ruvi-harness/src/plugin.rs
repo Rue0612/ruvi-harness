@@ -273,7 +273,7 @@ impl Plugin {
             #[cfg(unix)]
             methods::UI_FIELD_SUBMIT => self.field_submit(&params),
             #[cfg(unix)]
-            methods::UI_CLOSED => self.view_closed(params),
+            methods::UI_CLOSED => self.view_closed(&params),
             #[cfg(unix)]
             methods::UI_RESIZED => self.view_resized(&params),
             #[cfg(unix)]
@@ -328,6 +328,8 @@ impl Plugin {
             Subcommand::Chat => return self.list_chats(),
             Subcommand::SignIn(agent) => return self.show_sign_ins(agent),
             Subcommand::Notifications => return self.show_notices(),
+            Subcommand::Notes => return self.show_notes(),
+            Subcommand::Commands => return self.show_commands(),
             Subcommand::Restart => return self.restart(),
             _ => {}
         }

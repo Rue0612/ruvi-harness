@@ -107,6 +107,8 @@ mod review_accepted;
 mod review_again;
 mod review_delete;
 mod review_heads;
+#[cfg(unix)]
+mod review_io;
 mod review_mutants;
 mod review_proofs;
 mod review_rejoin;

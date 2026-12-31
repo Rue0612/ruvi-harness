@@ -38,8 +38,10 @@ struct Mutable {
     head: String,
     /// The walkthrough's nodes by id, without the results of a run.
     nodes: HashMap<String, Value>,
-    /// The action of the map that runs it.
+    /// The action of the map that runs it, with what the bar says of it now.
     action: Value,
+    /// What else the map offers.
+    other: Option<Value>,
     /// The run that is going.
     running: Option<String>,
     /// What the last run answered.
@@ -75,6 +77,7 @@ impl Mutations {
             head: head.to_owned(),
             nodes: nodes.filter_map(by_id).collect(),
             action: action.clone(),
+            other: None,
             running: None,
             answer: None,
         };
@@ -95,6 +98,22 @@ impl Mutations {
             same.cloned().unwrap_or(node)
         };
         nodes.into_iter().map(with_result).collect()
+    }
+
+    /// Everything the map `flow` offers once it also offers `other`, or
+    /// nothing else: an update replaces all the actions of a map.
+    pub fn offering(&self, flow: &Value, mut other: Option<Value>) -> Value {
+        if let Some(other) = &mut other {
+            let label = other["label"].as_str().unwrap_or_default();
+            other["hint"] = json!(label.to_lowercase());
+        }
+        match self.lock().get_mut(&flow.to_string()) {
+            Some(open) => {
+                open.other = other;
+                open.actions()
+            }
+            None => json!(other.into_iter().collect::<Vec<_>>()),
+        }
     }
 
     /// `ui/flow/closed`: a run has nowhere to show its results then.
@@ -121,6 +140,7 @@ impl Mutations {
                 return;
             }
             mutable.running = Some(new_run());
+            mutable.action["hint"] = json!(RUNNING_HINT);
             mutable.clone()
         };
         let (mutations, host) = (self.clone(), host.clone());
@@ -130,7 +150,7 @@ impl Mutations {
     }
 
     async fn run(&self, host: &Host, flow: Value, mutable: Mutable) {
-        let running = json!({ "flow": flow, "actions": [mutable.action_saying(RUNNING_HINT)] });
+        let running = json!({ "flow": flow, "actions": mutable.actions() });
         update(host, &running).await;
         let socket = mutable.target.socket.clone();
         let params = json!({
@@ -167,10 +187,11 @@ impl Mutations {
         open.answer = Some(answer);
         nodes.extend(open.found().iter().filter_map(by_id));
         let hint = if broke_any { MUTATE_HINT } else { NOTHING_HINT };
+        open.action["hint"] = json!(hint);
         Some(json!({
             "flow": flow,
             "upsertNodes": nodes.into_values().collect::<Vec<_>>(),
-            "actions": [open.action_saying(hint)],
+            "actions": open.actions(),
         }))
     }
 }
@@ -180,10 +201,9 @@ fn by_id(node: &Value) -> Option<(String, Value)> {
 }
 
 impl Mutable {
-    fn action_saying(&self, hint: &str) -> Value {
-        let mut action = self.action.clone();
-        action["hint"] = json!(hint);
-        action
+    fn actions(&self) -> Value {
+        let actions = std::iter::once(&self.action).chain(&self.other);
+        json!(actions.collect::<Vec<_>>())
     }
 
     /// The nodes that the last run says something of, with it: each function

@@ -84,17 +84,17 @@ impl Plugin {
     }
 
     /// Takes a `ui/closed`, of whichever list or window it was.
-    pub(super) fn view_closed(&self, params: Value) {
-        self.map.plans.closed(&params);
-        self.chats.access.closed(&params);
-        self.saved.closed(&params);
-        self.home.sign_ins.closed(&params);
-        self.windows.models.closed(&params);
-        self.windows.limits.closed(&params);
-        self.windows.notices.closed(&params);
-        self.windows.waits.closed(&params);
-        self.commands_closed(&params);
-        self.teams.view_closed(&params);
+    pub(super) fn view_closed(&self, params: &Value) {
+        self.map.plans.closed(params);
+        self.chats.access.closed(params);
+        self.saved.closed(params);
+        self.home.sign_ins.closed(params);
+        self.windows.models.closed(params);
+        self.windows.limits.closed(params);
+        self.windows.notices.closed(params);
+        self.windows.waits.closed(params);
+        self.commands_closed(params);
+        self.teams.view_closed(params);
         self.worktrees.closed(params);
     }
 

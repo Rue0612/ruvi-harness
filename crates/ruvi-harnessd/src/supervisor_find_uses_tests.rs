@@ -73,19 +73,19 @@ impl MapBackend for Fake {
         unreachable!("find_uses needs the links too")
     }
 
-    fn committed_links(&self, head: &str) -> Result<TreeIndex, String> {
+    fn committed_links(&self, head: &str) -> Result<Arc<CommittedLinks>, String> {
         let file = |(path, text): &(&str, &str)| {
             let path = (*path).to_owned();
             (path.clone(), file_index(path, &indexed(text)))
         };
-        Ok(TreeIndex {
+        Ok(Arc::new(CommittedLinks::from_tree(TreeIndex {
             tree: ObjectId::parse(head).unwrap(),
             files: self.committed.iter().map(file).collect::<BTreeMap<_, _>>(),
             crates: CrateNames::new(),
             build_code: BuildCode::default(),
             other_files: 0,
             skipped: Skipped::default(),
-        })
+        })))
     }
 
     fn read_dirty(&self, paths: &[&str]) -> Vec<Result<(String, String), String>> {

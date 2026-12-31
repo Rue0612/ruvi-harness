@@ -15,6 +15,8 @@ fn parse_subcommands() {
         Ok(Subcommand::SignIn(Some("claude".into())))
     );
     assert_eq!(parse("notifications"), Ok(Subcommand::Notifications));
+    assert_eq!(parse("notes"), Ok(Subcommand::Notes));
+    assert_eq!(parse("commands"), Ok(Subcommand::Commands));
     assert_eq!(parse("list"), Ok(Subcommand::List));
     assert_eq!(parse("new claude"), Ok(Subcommand::New("claude".into())));
     assert_eq!(parse("open a-1"), Ok(Subcommand::Open("a-1".into())));
@@ -67,6 +69,8 @@ fn parse_subcommands() {
         "usage x",
         "sign-in a b",
         "notifications extra",
+        "notes extra",
+        "commands extra",
     ] {
         assert!(parse(bad).is_err(), "{bad}");
     }
@@ -86,6 +90,8 @@ fn only_git_commands_take_the_busy_flag() {
         Subcommand::SignIn(None),
         Subcommand::SignIn(Some("claude".into())),
         Subcommand::Notifications,
+        Subcommand::Notes,
+        Subcommand::Commands,
     ] {
         assert!(!sub.uses_git(), "{sub:?}");
     }
@@ -255,4 +261,19 @@ fn a_subcommand_is_typed_in_any_case_and_keeps_its_argument() {
         Ok(Subcommand::SignIn(Some("Claude".to_owned())))
     );
     assert_eq!(parse("NOTIFICATIONS"), Ok(Subcommand::Notifications));
+    assert_eq!(parse("NOTES"), Ok(Subcommand::Notes));
+    assert_eq!(parse("Commands"), Ok(Subcommand::Commands));
+}
+
+#[test]
+fn notes_and_commands_need_ruvi_outside_the_editor() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path().join("project");
+    std::fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "--quiet"]);
+    let config = HarnessConfig::default();
+    for sub in [Subcommand::Notes, Subcommand::Commands] {
+        let out = run(&sub, &repo, tmp.path(), &config);
+        assert_eq!(out, Outcome::warn(TABS_NEED_RUVI.to_owned()), "{sub:?}");
+    }
 }

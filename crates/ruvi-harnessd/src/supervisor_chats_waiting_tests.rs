@@ -91,3 +91,112 @@ fn the_line_of_an_opened_agent_agrees() {
     let line = &fx.sup.project_chats.agents.list(&fx.sup.agents)[0];
     assert_eq!((line["files"].as_u64(), waiting(&fx).len()), (Some(1), 1));
 }
+
+fn save_chat(fx: &Fixture, id: &str, title: &str, last_used: u64, reviewed: Option<String>) {
+    use crate::chats::{Chat, Talk, WorksFor};
+
+    let key = ChatKey::new(&fx.repo, id).unwrap();
+    let chat = Chat {
+        id: id.to_owned(),
+        backend: "claude".to_owned(),
+        session_id: format!("s-{id}"),
+        title: Some(title.to_owned()),
+        last_used,
+        remade: false,
+        reviewed,
+        reviewed_test: false,
+        model: None,
+        unread: false,
+        memory: 0,
+        works_for: WorksFor::default(),
+        plan_task: None,
+        talk: Talk::default(),
+        opened: None,
+    };
+    fx.sup
+        .chats
+        .store(&fx.sup.chats.hold(&key).unwrap(), &chat)
+        .unwrap();
+}
+
+fn count_git_cmd(calls: &[Vec<String>], subcmd: &str) -> usize {
+    calls
+        .iter()
+        .filter(|args| args.first().map(String::as_str) == Some(subcmd))
+        .count()
+}
+
+#[test]
+fn many_clean_saved_chats_hoist_shared_git_queries_and_scale_linearly() {
+    use crate::chats::now;
+
+    let fx = fixture();
+    let store = WorktreeStore::open(&fx.repo, fx.sup.collective.data_dir()).unwrap();
+    let base_time = now();
+
+    // 12 saved chats: 4 untouched (1..=4), 3 reviewed (5..=7), 3 unreviewed (8..=10),
+    // 1 dirty (11), 1 missing worktree with committed work (12), plus 1 team chat (13)
+    // and 1 broken start ref (14) that must not hide other waiting chats.
+    for index in 1..=14u64 {
+        let id = format!("claude-{index}");
+        let own = store.get_or_remake(&id, || store.head()).unwrap().0;
+        let mut reviewed = None;
+        if (5..=10).contains(&index) || index == 12 {
+            std::fs::write(
+                own.path.join(format!("f_{index}.rs")),
+                format!("fn f{index}() {{}}\n"),
+            )
+            .unwrap();
+            fx.call("worktree/checkpoint", &json!({ "id": id }))
+                .unwrap();
+            if (5..=7).contains(&index) {
+                reviewed = Some(git(&own.path, &["rev-parse", "HEAD"]).trim().to_owned());
+            }
+            if index == 12 {
+                std::fs::remove_dir_all(&own.path).unwrap();
+            }
+        } else if index == 11 || index == 13 {
+            std::fs::write(own.path.join("dirty.rs"), "fn dirty() {}\n").unwrap();
+        } else if index == 14 {
+            git(
+                store.common_dir(),
+                &["update-ref", "-d", &format!("refs/ruvi/start/{id}")],
+            );
+        }
+        save_chat(
+            &fx,
+            &id,
+            &format!("Chat {index}"),
+            base_time + index,
+            reviewed,
+        );
+        if index == 13 {
+            fx.sup.mark_team(&ChatKey::new(&fx.repo, &id).unwrap());
+        }
+    }
+
+    let (result, calls) = crate::git::trace::capture(|| waiting(&fx));
+    // Ordered last-used first: 12 (missing+committed), 11 (dirty), 10, 9, 8 (unreviewed).
+    let expected = vec![
+        json!({ "id": "claude-12", "title": "Chat 12" }),
+        json!({ "id": "claude-11", "title": "Chat 11" }),
+        json!({ "id": "claude-10", "title": "Chat 10" }),
+        json!({ "id": "claude-9", "title": "Chat 9" }),
+        json!({ "id": "claude-8", "title": "Chat 8" }),
+    ];
+    assert_eq!(result, expected);
+
+    // Shared repository queries run exactly once per RPC.
+    assert_eq!(count_git_cmd(&calls, "worktree"), 1);
+    assert_eq!(count_git_cmd(&calls, "for-each-ref"), 1);
+    let head_lookups = calls
+        .iter()
+        .filter(|args| args.as_slice() == ["rev-parse", "--verify", "HEAD^{commit}"])
+        .count();
+    assert_eq!(head_lookups, 1);
+    // Dirty-check fast path never scans the index.
+    assert_eq!(count_git_cmd(&calls, "ls-files"), 0);
+    // Untouched (4) and reviewed (3) chats short-circuit without `rev-list`;
+    // only the 3 clean unreviewed + 1 missing committed chat run `rev-list`.
+    assert_eq!(count_git_cmd(&calls, "rev-list"), 4);
+}
