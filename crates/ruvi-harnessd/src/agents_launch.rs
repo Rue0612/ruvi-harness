@@ -428,6 +428,7 @@ pub(crate) const fn agent_limits() -> ResourceLimits {
         fsize_bytes: Some(DEFAULT_CONSOLE_FSIZE_BYTES),
         nofile: Some(DEFAULT_CONSOLE_NOFILE),
         address_space_bytes: None,
+        nice: None,
     }
 }
 
