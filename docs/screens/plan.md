@@ -2,7 +2,7 @@
 
 The tasks of the project, as a map and as a board. The harness sends the cards once, and Ruvi draws both and goes between them ([0113](../decisions/0113-the-plan-as-map-and-board.md)).
 
-Pictures: Ruvi at `48e29890`, default theme, 100×28 cells, with invented tasks and owners. The question before the copy is of Ruvi at `9ed85a94`.
+Pictures: Ruvi at `37258946`, default theme, 100×28 cells, with invented tasks and owners. The question before the copy is of Ruvi at `9ed85a94`.
 
 ## What it is for
 
@@ -25,17 +25,17 @@ A task goes to the right of the ones it needs in its stage. One of another stage
 
 ### 1. The stages
 
-![The plan's map, with a card for each stage](https://raw.githubusercontent.com/Rue0612/ruvi-media/9b9978aad41ba0a6037f07f94446a822d6b6aaae/ruvi-harness/needs-you-colors/plan-map.png)
+![The plan's map, with a card for each stage](https://raw.githubusercontent.com/Rue0612/ruvi-media/077048f60f40bdf508e5e16ab51b2ac3cfef2ede/ruvi-harness/needs-you-colors/plan-map.png)
 
 ### 2. The tasks of a stage
 
-![The map of one stage](https://raw.githubusercontent.com/Rue0612/ruvi-media/9b9978aad41ba0a6037f07f94446a822d6b6aaae/ruvi-harness/needs-you-colors/plan-stage.png)
+![The map of one stage](https://raw.githubusercontent.com/Rue0612/ruvi-media/077048f60f40bdf508e5e16ab51b2ac3cfef2ede/ruvi-harness/needs-you-colors/plan-stage.png)
 
 ### 3. The board
 
 A column for each status: `Waits`, `Can start`, `Working`, `Needs you` and `Done`, each in the color of its status. A narrow window has the last ones at the side, counted on the first line.
 
-![The board](https://raw.githubusercontent.com/Rue0612/ruvi-media/9b9978aad41ba0a6037f07f94446a822d6b6aaae/ruvi-harness/needs-you-colors/plan-board.png)
+![The board](https://raw.githubusercontent.com/Rue0612/ruvi-media/077048f60f40bdf508e5e16ab51b2ac3cfef2ede/ruvi-harness/needs-you-colors/plan-board.png)
 
 ### 4. Copying the tasks of `TASKS.md`
 

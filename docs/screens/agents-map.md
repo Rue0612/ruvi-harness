@@ -2,7 +2,7 @@
 
 Every running agent, around its project. The harness sends projects, cards and links, and Ruvi draws the map and moves in it ([0023](../decisions/0023-map-of-agents.md)).
 
-Pictures: Ruvi at `48e29890`, default theme, 100×28 cells, with a scripted test agent. The menu is of Ruvi at `1175f11`.
+Pictures: Ruvi at `37258946`, default theme, 100×28 cells, with a scripted test agent. The menu is of Ruvi at `1175f11`.
 
 ## What it is for
 
@@ -24,7 +24,7 @@ At most 64 cards; the rest are counted as `N not shown`. Projects of another Ruv
 
 ### 1. Idle, waiting and working
 
-![The map with four agents](https://raw.githubusercontent.com/Rue0612/ruvi-media/9b9978aad41ba0a6037f07f94446a822d6b6aaae/ruvi-harness/needs-you-colors/agents-map.png)
+![The map with four agents](https://raw.githubusercontent.com/Rue0612/ruvi-media/077048f60f40bdf508e5e16ab51b2ac3cfef2ede/ruvi-harness/needs-you-colors/agents-map.png)
 
 ### 2. The menu of a card
 
