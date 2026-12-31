@@ -31,6 +31,7 @@ use crate::supervisor_agent::AgentIdParams;
 use crate::supervisor_models::check_name;
 use crate::supervisor_project_chat::{is_project_chat, only_answers};
 use crate::supervisor_tools::ConsolePlace;
+use crate::turn_waits::TurnWaits;
 use crate::worktrees::closed::delete;
 use crate::worktrees::{AgentGit, AgentWorktree, WorktreeStore};
 
@@ -50,6 +51,9 @@ struct AgentStartParams {
     /// The model of this agent alone, instead of the one chosen for chats.
     #[serde(default)]
     model: Option<String>,
+    /// The id of the plan's task it will work on.
+    #[serde(default)]
+    task: Option<String>,
 }
 
 /// What an agent starts with.
@@ -92,8 +96,12 @@ impl Supervisor {
         let store = WorktreeStore::open(&req.repo_path, self.collective.data_dir())
             .map_err(err_code(WORKTREE_ERROR))?;
         self.repo_cache.insert(&req.repo_path, &store);
+        self.check_plan_task(store.repo_root(), req.task.as_deref())?;
         let lease_id = self.acquire_agent_lease(&req.backend)?;
         let started = self.start_new(&store, (&req.backend, &config, model), lease_id, |_| Ok(()));
+        if let (Ok((info, _)), Some(task)) = (&started, req.task) {
+            self.agent_has_task(&info.repo_root, &info.id, task);
+        }
         self.answer(lease_id, started)
     }
 
@@ -334,6 +342,8 @@ impl Supervisor {
         let mcp_servers = harness_mcp_servers(&own_program, &plugins);
         let turn_mode = Arc::new(TurnMode::default());
         let asks = Arc::new(TurnAsks::default());
+        let changes = Arc::clone(self.agents.changes());
+        let waits = Arc::new(TurnWaits::new(changes, Arc::clone(&asks)));
         let commands = RunStop::default();
         let diagnostics = Arc::new(EditorDiagnostics::new(worktree.path.clone()));
         let marked = Arc::new(MarkedMessages::default());
@@ -351,7 +361,7 @@ impl Supervisor {
             commands: commands.clone(),
             plugins,
         };
-        let (tools, accepted, notes) = self.console_tools(place, &turn_mode, &asks);
+        let (tools, accepted, notes) = self.console_tools(place, &turn_mode, (&asks, &waits));
         let accepted = Arc::new(accepted);
         let tools = tools
             .with_stats(Arc::clone(&stats))
@@ -377,6 +387,7 @@ impl Supervisor {
             mcp_service: tools,
             mcp_servers,
             turn_mode,
+            waits,
             asks,
             commands,
             editor_diagnostics: diagnostics,
@@ -442,7 +453,9 @@ fn chat_of(info: &AgentInfo, resume: Option<&Chat>) -> Chat {
         unread: resume.is_some_and(|chat| chat.unread),
         memory: 0,
         works_for: resume.map_or_else(WorksFor::default, |chat| chat.works_for),
+        plan_task: resume.and_then(|chat| chat.plan_task.clone()),
         talk: resume.map_or_else(Talk::default, |chat| chat.talk),
+        opened: resume.and_then(|chat| chat.opened.clone()),
     }
 }
 

@@ -2,6 +2,7 @@
 //! [`super::acp::AcpBackend`] and [`super::driver::DriverBackend`].
 
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
 use ruvi_harness_sandbox::{Launch, Output};
@@ -9,6 +10,7 @@ use serde_json::Value;
 
 use super::stdio::{DEFAULT_RPC_TIMEOUT, RpcWriter, StdioJsonRpc};
 use super::{BackendError, DEFAULT_TURN_TIMEOUT};
+use crate::turn_waits::TurnWaits;
 
 /// Standard JSON-RPC 2.0 error code for an unhandled method.
 pub(super) const RPC_METHOD_NOT_FOUND: i64 = -32601;
@@ -20,6 +22,7 @@ pub(super) struct BackendTransport {
     program: Box<dyn Launch + Send>,
     pub(super) timeout: Duration,
     pub(super) turn_timeout: Duration,
+    pub(super) turn_waits: Arc<TurnWaits>,
     stderr_log: Option<PathBuf>,
     transport: Option<StdioJsonRpc>,
 }
@@ -36,6 +39,7 @@ impl BackendTransport {
             program: Box::new(program),
             timeout: DEFAULT_RPC_TIMEOUT,
             turn_timeout: DEFAULT_TURN_TIMEOUT,
+            turn_waits: Arc::default(),
             stderr_log: None,
             transport: None,
         }
@@ -53,9 +57,10 @@ impl BackendTransport {
         &self.provider_id
     }
 
-    /// Wall-clock limit for one prompt turn.
-    pub(super) const fn turn_timeout(&self) -> Duration {
-        self.turn_timeout
+    /// Wall-clock limit for one prompt turn, and the waits that it does not
+    /// count.
+    pub(super) fn turn_limit(&self) -> (Duration, Arc<TurnWaits>) {
+        (self.turn_timeout, Arc::clone(&self.turn_waits))
     }
 
     /// Lazily spawns the subprocess transport if not yet running.

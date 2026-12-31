@@ -31,8 +31,8 @@ Daemon, three zones, quotas, worktrees, driver agents, tool permission dialog, `
 - [ ] One chat per project: you talk in one place, it starts the agents and brings back their answers. Each new agent shows as one thin line under the reply. Approved. It includes the orchestrator of 1.C part D
   1. A capsule of each chat, written after every turn (1.4). Done
   2. The project chat that answers and renews its conversation. Done
-  3. Agents opened from it, one line each
-  4. Their questions in the chat
+  3. Agents opened from it, one line each ([decision 0117](./docs/decisions/0117-the-projects-chat-opens-agents.md)). Done
+  4. Their questions in the chat ([decision 0118](./docs/decisions/0118-an-opened-agent-waits-for-your-yes.md)). Done
   5. Team plans
   6. Notes
   7. Measuring
@@ -95,7 +95,7 @@ Daemon, three zones, quotas, worktrees, driver agents, tool permission dialog, `
 - [ ] Capsules, code graph, explanations and test results for outside tools
 - [x] Write each chat's capsule after every turn
 - [x] One chat for each project that answers questions, with short conversations for the AI ([decision 0110](./docs/decisions/0110-one-chat-for-each-project.md))
-- [ ] The project's chat opens agents, shows a line for each, and answers their questions
+- [x] The project's chat opens agents, shows a line for each, and answers their questions
 - [ ] Offer agents `collective_read_capsule` again, for their own chat only. Until then no agent gets it
 - [ ] README and demo GIF for v1
 

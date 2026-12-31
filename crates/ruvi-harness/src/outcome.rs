@@ -197,6 +197,13 @@ impl Outcomes {
         reasons.chain(reviews).collect()
     }
 
+    /// The agents with an open review.
+    pub fn in_review(&self) -> Vec<Agent> {
+        let state = self.lock();
+        let open = state.open.values();
+        open.map(|shown| shown.agent.clone()).collect()
+    }
+
     /// Takes a `review/resolved`: shows how the review ended in its chat and
     /// keeps the rejection reasons for the agent. Other reviews are ignored.
     /// Returns the agent when the user accepted all of it.

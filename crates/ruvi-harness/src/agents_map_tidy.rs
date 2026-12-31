@@ -56,7 +56,7 @@ async fn move_cards(socket: Daemon, born: Born) -> Result<(), String> {
 }
 
 impl AgentsMap {
-    /// The project's map as drawn now, its flow, and the daemon's socket.
+    /// The project's map as drawn now, its flow and the daemon's socket.
     /// Taken, so that a second press waits for the map to be drawn again.
     fn drawn(&self) -> Option<(u64, Tidy, Daemon)> {
         let mut open = self.lock();
@@ -64,13 +64,13 @@ impl AgentsMap {
         Some((open.flow, open.tidy.take()?, open.socket.clone()))
     }
 
-    /// Puts `tidy` back when `flow` is still open and nothing has drawn over it.
-    fn restore_tidy(&self, flow: u64, tidy: Tidy) {
-        let mut open = self.lock();
-        let Some(open) = open.as_mut().filter(|open| open.flow == flow) else {
-            return;
-        };
-        open.tidy.get_or_insert(tidy);
+    /// Gives `tidy` back when no card moved: the map is not drawn again then,
+    /// and its keys have to go on working. A map opened meanwhile is another
+    /// `flow`, which keeps its own.
+    fn not_moved(&self, flow: u64, tidy: Tidy) {
+        if let Some(open) = self.lock().as_mut().filter(|open| open.flow == flow) {
+            open.tidy.get_or_insert(tidy);
+        }
     }
 
     /// Takes the places before the last tidy-up of cards that are still on
@@ -102,7 +102,7 @@ impl AgentsMap {
             Err(_) => return,
         };
         let Some((moved, back)) = found else {
-            self.restore_tidy(flow, tidy);
+            self.not_moved(flow, tidy);
             let message = "the map is tidy already".to_owned();
             return show(host, true, Level::Info, message).await;
         };
@@ -110,7 +110,7 @@ impl AgentsMap {
         self.undo().push(back);
         if let Err(err) = move_cards(socket, moved).await {
             self.undo().pop();
-            self.restore_tidy(flow, tidy);
+            self.not_moved(flow, tidy);
             let message = format!("the map was not tidied: {err}");
             show(host, true, Level::Error, message).await;
         }
@@ -122,12 +122,12 @@ impl AgentsMap {
             return;
         };
         let Some(back) = self.last(&tidy) else {
-            return self.restore_tidy(flow, tidy);
+            return self.not_moved(flow, tidy);
         };
-        let saved = back.clone();
-        if let Err(err) = move_cards(socket, back).await {
-            self.undo().push(saved);
-            self.restore_tidy(flow, tidy);
+        if let Err(err) = move_cards(socket, back.clone()).await {
+            // Still to be put back.
+            self.undo().push(back);
+            self.not_moved(flow, tidy);
             let message = format!("the map was not put back: {err}");
             show(host, true, Level::Error, message).await;
         }

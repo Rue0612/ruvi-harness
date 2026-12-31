@@ -13,6 +13,7 @@ use ruvi_harnessd::config::KeysConfig;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::chat_opened::OpenedAgent;
 use crate::chat_output::{ChatOut, tool};
 use crate::other_ruvis_said;
 use crate::outcome::Agent;
@@ -138,8 +139,13 @@ impl OnMap {
         let worktree = format!("{}/", self.worktree.display());
         self.now.as_deref().map(|now| match tool(now, &worktree) {
             ChatOut::Tool { text, .. } => text,
-            ChatOut::Block(..) | ChatOut::Stream(_) => String::new(),
+            ChatOut::Block(..) | ChatOut::Stream(_) | ChatOut::Opened { .. } => String::new(),
         })
+    }
+
+    /// Whether no turn of it runs.
+    pub fn is_idle(&self) -> bool {
+        self.state == State::Idle
     }
 
     /// Whether it waits for the user.
@@ -155,6 +161,9 @@ pub struct Running {
     pub seen: u64,
     #[serde(flatten)]
     pub teams: Teams,
+    /// The agents that the chats of projects opened.
+    #[serde(default)]
+    pub opened: Vec<OpenedAgent>,
     /// The projects of the other Ruvis, also those without agents.
     #[serde(skip)]
     pub elsewhere: BTreeSet<PathBuf>,

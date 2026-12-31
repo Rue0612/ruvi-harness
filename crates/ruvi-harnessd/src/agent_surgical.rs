@@ -28,6 +28,7 @@ use crate::agent_surgical_batch::read_batch_in_zone;
 use crate::agent_verify::READ_PROGRAM;
 use crate::agent_zone_c::{CommandSetup, ZoneCCommand};
 use crate::cartography::{BlobIndex, DEFAULT_BLOB_TIMEOUT, IndexerSandbox, SkipCause, index_blobs};
+use crate::quotas::LeaseKind;
 
 /// Tool name: read a line range of a file.
 pub const TOOL_READ_SLICE: &str = "read_slice";
@@ -84,6 +85,7 @@ impl FileReader for ZoneCReader {
             fixed: &[],
             env: &[],
             timeout: DEFAULT_CONSOLE_TIMEOUT,
+            place: LeaseKind::Small,
         };
         let args = [
             READ_LIMIT_OPTION.to_owned(),

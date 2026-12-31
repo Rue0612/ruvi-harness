@@ -3,7 +3,7 @@
 //! turn and stop it (harness ADRs `0003` and `0006`).
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::Duration;
@@ -12,7 +12,6 @@ use ruvi_harness_sandbox::ExecutionMode;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::agent_chat_read::MarkedMessage;
 use crate::agent_confirm::ConfirmContext;
 use crate::agent_images;
 use crate::agent_output::TurnRelay;
@@ -28,7 +27,9 @@ use crate::supervisor::{
     AGENT_ERROR, CANCELLED, INVALID_PARAMS, QUOTA_EXHAUSTED, RpcError, RpcResult, Supervisor,
     WORKTREE_ERROR, err_code, parse_params,
 };
+pub(crate) use crate::supervisor_agent_prompt::AgentPromptParams;
 use crate::supervisor_images::copies_of;
+use crate::supervisor_open_agent::tell_opened;
 use crate::supervisor_project_chat::is_project_chat;
 use crate::worktrees::WorktreeStore;
 
@@ -44,39 +45,6 @@ const LIST_WAIT: Duration = Duration::from_secs(30);
 pub(crate) struct AgentIdParams {
     pub(crate) repo_path: PathBuf,
     pub(crate) id: String,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct AgentPromptParams {
-    pub(crate) repo_path: PathBuf,
-    pub(crate) id: String,
-    pub(crate) prompt: String,
-    #[serde(default, with = "crate::optional_mode")]
-    pub(crate) mode: Option<ExecutionMode>,
-    /// Ask the client with `agent/confirm` when a tool needs permission
-    /// (harness ADR `0004`); without it every such tool is denied.
-    #[serde(default)]
-    pub(crate) confirm: bool,
-    /// Keep the turn for `turn/watch` until the client says with
-    /// `turn/saved` that its blocks are saved (decision 0077).
-    #[serde(default)]
-    pub(crate) keep: bool,
-    /// Set to drop the prompt if it is still waiting for the turn before it.
-    #[serde(skip)]
-    pub(crate) cancelled: Option<Arc<AtomicBool>>,
-    /// The editor's `editor/diagnostics` entries, read by the client when it
-    /// sent this prompt; the worktree's part is what `lsp_diagnostics` shows
-    /// for the turn. Missing means none this turn.
-    #[serde(default)]
-    pub(crate) diagnostics: Option<Value>,
-    /// The chat messages this prompt replies to: all `chat_read` shows for
-    /// the turn.
-    #[serde(default)]
-    pub(crate) marked: Vec<MarkedMessage>,
-    /// Image files the user sends with the message.
-    #[serde(default)]
-    pub(crate) images: Vec<PathBuf>,
 }
 
 impl Supervisor {
@@ -150,7 +118,7 @@ impl Supervisor {
         let images = copies_of(slot, &req.images)?;
         let accepted = slot.accepted.before_turn();
         self.make_ready(slot, &mut **backend)?;
-        let news = accepted.into_iter().chain(self.access_news(slot));
+        let news = accepted.into_iter().chain(self.answers(slot));
         // Under the lock, so a queued prompt cannot replace them mid-turn.
         slot.editor_diagnostics.replace(req.diagnostics.as_ref());
         slot.marked.replace(req.marked);
@@ -182,16 +150,15 @@ impl Supervisor {
         // The agent's tools ask from their own threads while the turn runs.
         let result = thread::scope(|scope| {
             let (_open, incoming) = slot.asks.open();
-            let relay = &relay;
-            let choose = |question: &_| {
-                relay
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .choose(question)
-            };
-            scope.spawn(move || incoming.answer_with(choose));
+            let relay = || relay.lock().unwrap_or_else(PoisonError::into_inner);
+            let choose = move |question: &_| relay().choose(question);
+            let tell = move |line: &str| relay().tell(line);
+            scope.spawn(move || incoming.answer_with(choose, tell));
             backend.send_prompt_hooked(&prompt, &mut recorded)
         });
+        if let Some(message) = &req.message {
+            tell_opened(message, &relay);
+        }
         // Recorded whatever happened, so a failed turn still counts.
         slot.stats.record(recorded.records());
         self.keep_capsule(slot, result.as_ref().ok());
@@ -279,6 +246,7 @@ impl Supervisor {
             "areas": self.goals.list_areas(),
             "plans": self.list_plans(),
             "access": self.list_access(),
+            "opened": self.project_chats.agents.list(&self.agents),
             "seen": seen,
         })
     }

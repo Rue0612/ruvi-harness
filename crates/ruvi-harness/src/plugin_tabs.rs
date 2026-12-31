@@ -276,7 +276,14 @@ impl Plugin {
         let Some((root, session)) = self.project().filter(|_| self.needs_ui("chat")) else {
             return;
         };
+        let open = self.chats.in_review().into_iter();
+        let open = open.filter(|(project, _)| *project == root).map(|on| on.1);
+        let reviews = self.waits.reviews().clone();
         let source = Source {
+            to_review: open
+                .chain(reviews.list().into_iter().map(|w| w.id))
+                .collect(),
+            reviews,
             root,
             socket: session.socket(),
             delete_key: session.config.keys.delete_chat.clone(),
@@ -322,7 +329,7 @@ impl Plugin {
 
 /// Goes to the chat with `target`, or opens it in a tab. An agent that ended
 /// starts again only with a message of the user.
-pub(super) async fn open_chat(host: Host, chats: Chats, target: Target, mut start: chat::Start) {
+pub(crate) async fn open_chat(host: Host, chats: Chats, target: Target, mut start: chat::Start) {
     // The agent of the project's chat only runs while it answers.
     let running = if target.is_project() {
         Ok(None)
@@ -361,28 +368,51 @@ pub(super) async fn open_asking(
     host: Host,
     (chats, waits): (Chats, TeamWaits),
     target: Target,
-    mut start: chat::Start,
+    start: chat::Start,
     hash: &str,
 ) {
-    if chats.asking(&target, hash).is_none() {
-        let worktree = match look(&target, place).await {
-            Ok(worktree) => worktree,
-            Err(problem) => return show(&host, true, Level::Warn, problem).await,
-        };
-        start.asleep = true;
-        let opened = chat::open(&host, &chats, target.clone(), worktree, start);
-        if let Err(err) = opened.await {
-            let message = format!("cannot open the chat: {}", err.message);
-            return show(&host, true, Level::Error, message).await;
-        }
+    if open_asleep(&host, &chats, &target, start).await {
+        waits.refresh(&host, &chats, &target.socket).await;
+        go_to_asking(&host, &chats, &target, hash).await;
     }
-    waits.refresh(&host, &chats, &target.socket).await;
-    let Some((chat, block)) = chats.asking(&target, hash) else {
+}
+
+/// Opens the chat with `target` without starting its agent. `false` when it
+/// can't.
+pub(crate) async fn open_asleep(
+    host: &Host,
+    chats: &Chats,
+    target: &Target,
+    mut start: chat::Start,
+) -> bool {
+    if chats.has(target) {
+        return true;
+    }
+    let worktree = match look(target, place).await {
+        Ok(worktree) => worktree,
+        Err(problem) => {
+            show(host, true, Level::Warn, problem).await;
+            return false;
+        }
+    };
+    start.asleep = true;
+    let opened = chat::open(host, chats, target.clone(), worktree, start);
+    if let Err(err) = opened.await {
+        let message = format!("cannot open the chat: {}", err.message);
+        show(host, true, Level::Error, message).await;
+        return false;
+    }
+    true
+}
+
+/// Goes to the open chat with `target`, on what it asks about `hash`.
+pub(crate) async fn go_to_asking(host: &Host, chats: &Chats, target: &Target, hash: &str) {
+    let Some((chat, block)) = chats.asking(target, hash) else {
         return;
     };
     let feed = chat.clone();
     let _ = tokio::task::spawn_blocking(move || feed.wait_shown()).await;
-    go_to(&host, &chat, block).await;
+    go_to(host, &chat, block).await;
 }
 
 /// Changes the model of an agent with no open chat, and says so.

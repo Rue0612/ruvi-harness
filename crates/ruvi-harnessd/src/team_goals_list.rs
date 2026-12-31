@@ -56,6 +56,7 @@ impl Goal {
             "maxTokens": self.max_tokens,
             "doneAt": self.done_at,
             "areas": self.areas,
+            "planTask": self.plan_task,
             "place": self.place,
             "chosen": self.chosen,
             "contracts": self.contracts_json(),
