@@ -30,6 +30,23 @@ fn body(node: &Value) -> &str {
     node["body"].as_str().unwrap()
 }
 
+fn says_can_run(node: &Value) -> bool {
+    let line = node["card"]["lines"][0].as_array().unwrap();
+    line.iter().any(|run| run["text"] == " · can run")
+}
+
+/// Nobody can answer about it on the map, so Ruvi says nothing there.
+#[test]
+fn a_file_out_of_the_review_still_says_that_it_can_run() {
+    let flow = build_flow(&WalkthroughInput {
+        base: &graph(&[]),
+        head: &graph(&[]),
+        files: &[changed(".cargo/config.toml", Status::Added)],
+        held: &[(".cargo/config.toml".to_owned(), "too large".to_owned())],
+    });
+    assert!(says_can_run(node(&flow, "file:.cargo/config.toml")));
+}
+
 #[test]
 fn each_kind_of_file_is_known_by_its_path() {
     for (path, runs) in [
@@ -89,7 +106,12 @@ fn a_file_that_runs_is_a_risk_and_says_when() {
             .unwrap()
             .clone()
     };
-    assert_eq!(last(main), json!({ "text": " · can run", "style": "risk" }));
+    assert_eq!(
+        last(main),
+        json!({ "text": "~ changed", "style": "info" }),
+        "Ruvi marks it"
+    );
+    assert_eq!(main["card"]["style"], "info");
     let summary = node(&flow, SUMMARY_NODE_ID);
     assert!(
         body(summary)
@@ -126,6 +148,7 @@ fn a_script_is_a_risk_that_the_summary_does_not_name() {
     let script = node(&flow, "file:tools/release");
     assert_eq!(script["kind"], "risk");
     assert!(body(script).starts_with("A script: "), "{script}");
+    assert!(says_can_run(script), "Ruvi doesn't mark a script");
     assert!(!body(node(&flow, SUMMARY_NODE_ID)).contains("once accepted"));
 }
 
@@ -151,4 +174,5 @@ fn a_collapsed_directory_still_says_it_and_is_never_left_out() {
         body(cargo).starts_with("Has files that can run on their own.\n"),
         "{cargo}"
     );
+    assert!(says_can_run(cargo), "Ruvi marks files, not folders");
 }

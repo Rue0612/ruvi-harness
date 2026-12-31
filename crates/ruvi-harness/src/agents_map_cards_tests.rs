@@ -68,10 +68,16 @@ fn each_card_says_what_its_agent_does() {
     assert_eq!(shown[2], ["Task: Why slow?", "Now: Read src/a.rs"]);
     assert_eq!(shown[3], ["Task: Test", "Needs you: Bash: cargo test"]);
     let summary = words(&json!(map.summary));
-    assert_eq!(summary, "3 agents · 1 working · 1 waiting for you · 1 idle");
+    assert_eq!(summary, "3 agents · 1 working · 1 idle");
     assert_eq!(map.first, Some(card_id("a", Path::new("/wt/c-3"))));
     assert_eq!(map.nodes[0]["title"], "words");
     assert_eq!(map.nodes[3]["card"]["style"], "warn");
+    let waits: Vec<_> = map
+        .nodes
+        .iter()
+        .map(|n| n["card"]["waits"] == true)
+        .collect();
+    assert_eq!(waits, [false, false, false, true], "which Ruvi counts");
     assert_eq!(map.nodes[1]["actions"][0]["id"], OPEN);
     assert_eq!(map.nodes[1]["actions"][1]["key"], "n");
 }

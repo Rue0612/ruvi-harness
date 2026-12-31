@@ -235,13 +235,10 @@ impl Counts {
         counts
     }
 
-    /// The counts above zero, each in its color.
+    /// The counts above zero, each in its color. Ruvi adds the cards that wait
+    /// for the user.
     fn spans(self) -> Vec<Value> {
-        let states = [
-            (self.working, "working", INFO),
-            (self.waiting, "waiting for you", WARN),
-            (self.idle, "idle", OK),
-        ];
+        let states = [(self.working, "working", INFO), (self.idle, "idle", OK)];
         let some = states.into_iter().filter(|(number, ..)| *number > 0);
         some.map(|(number, name, style)| span(&format!("{number} {name}"), style))
             .collect()
@@ -459,6 +456,7 @@ pub fn agent_card(id: &str, agent: &OnMap, new: Option<&Value>, keys: &KeysConfi
             "border": "none",
             "style": style,
             "status": span(agent.state.name(), style),
+            "waits": agent.waits(),
             "lines": [task, [now]],
         },
     })

@@ -1,9 +1,9 @@
 //! The second line of a node in the review map: what kind of change it is, in
-//! the color of that kind.
+//! the color of that kind, which its box has too (decision 0126).
 
 use serde_json::{Value, json};
 
-use super::{Item, SameCode, Status};
+use super::{Item, Runs, SameCode, Status};
 
 /// `{count} {noun}`, with an `s` unless there is one.
 pub(super) fn counted(count: usize, noun: &str) -> String {
@@ -21,8 +21,9 @@ pub(crate) fn card(text: &str, style: &str) -> Value {
     json!({ "lines": [[span(text, style)]] })
 }
 
-/// What `item` changes, such as `+ new fn`.
-pub(super) fn change_card(item: &Item) -> Value {
+/// What `item` changes, such as `+ new fn`. Ruvi itself marks what it `asks`
+/// about in a file that runs on its own.
+pub(super) fn change_card(item: &Item, asks: bool) -> Value {
     let what = item.key.as_ref().map_or("file", |key| key.kind.as_str());
     let text = match item.status {
         _ if !item.also.is_empty() => "~ several changes".to_owned(),
@@ -40,7 +41,8 @@ pub(super) fn change_card(item: &Item) -> Value {
     let mut line = vec![span(&text, style)];
     // What the user must see even while the box is small, or before what the
     // agent says in it.
-    if item.runs.is_some() {
+    let ruvi_marks = |runs: Runs| asks && !item.folder && runs.on_its_own();
+    if item.runs.is_some_and(|runs| !ruvi_marks(runs)) {
         line.push(span(" · can run", "risk"));
     }
     if item.hidden {
@@ -49,7 +51,7 @@ pub(super) fn change_card(item: &Item) -> Value {
     if item.untested {
         line.push(span(" · no test", "warn"));
     }
-    json!({ "lines": [line] })
+    json!({ "style": style, "lines": [line] })
 }
 
 /// The `size` of the whole change, and how many of its files run without

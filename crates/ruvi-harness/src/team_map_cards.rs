@@ -44,6 +44,9 @@ pub struct Card {
     pub border: &'static str,
     pub style: &'static str,
     pub status: Option<Value>,
+    /// Whether it is the card to answer. Ruvi counts these over all the maps,
+    /// so each thing to answer is on one of them.
+    pub waits: bool,
     pub lines: Vec<Vec<Value>>,
     pub actions: Vec<Value>,
 }
@@ -103,6 +106,7 @@ pub fn project_card(name: &str, goals: &[&Goal], agents: usize, needs: usize) ->
         border: "double",
         style: INFO,
         status: None,
+        waits: false,
         lines,
         actions: Vec::new(),
     }
@@ -167,6 +171,7 @@ pub fn team_card(area: &Area, goals: &[&Goal], on: On) -> Card {
         // Ruvi gives a folder of no style the theme's colour for teams.
         style: DEFAULT,
         status,
+        waits: false,
         lines,
         actions: Vec::new(),
     }
@@ -265,6 +270,7 @@ pub fn goal_card(goal: &Goal, area: Option<&str>, middle: bool, keys: &KeysConfi
         },
         style: goal_style(goal),
         status: None,
+        waits: false,
         lines,
         actions: iter::once(action(PLAN, "Read the plan", ""))
             .chain(goal_actions(goal, keys))
@@ -321,6 +327,7 @@ impl Card {
                 "border": self.border,
                 "style": self.style,
                 "status": self.status,
+                "waits": self.waits,
                 "lines": self.lines,
                 "map": map,
                 "place": { "column": column, "row": row },

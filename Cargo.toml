@@ -39,7 +39,7 @@ collective = { version = "0.2.0", path = "crates/collective" }
 ruvi-harness-sandbox = { version = "0.2.0", path = "crates/ruvi-harness-sandbox" }
 ruvi-harnessd = { version = "0.2.0", path = "crates/ruvi-harnessd" }
 # Pinned to a commit on Ruvi's main, so it only moves when this line changes.
-ruvi-plugin-sdk = { version = "0.4.0", git = "https://github.com/Rue0612/ruvi", rev = "273072f8bd7a47be44635035bb4b4c228cbc1f2a", features = ["tokio", "services"] }
+ruvi-plugin-sdk = { version = "0.4.0", git = "https://github.com/Rue0612/ruvi", rev = "a814d4d485835f8d363dbdca3654becd1fe88858", features = ["tokio", "services"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 # Counts the columns of text as Ruvi does, to fit its windows (decision 0092).
