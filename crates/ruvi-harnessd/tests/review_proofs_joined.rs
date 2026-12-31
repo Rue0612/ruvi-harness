@@ -130,6 +130,7 @@ impl Fixture {
             model: None,
             unread: false,
             memory: 0,
+            opened: None,
             works_for: WorksFor::default(),
             talk: Talk::default(),
         };

@@ -370,3 +370,28 @@ async fn a_long_error_of_the_daemon_is_shown_cut() {
     assert!(text.contains("eee"), "{text}");
     assert_eq!(text.chars().count(), MAX_TEXT);
 }
+
+#[tokio::test]
+async fn an_agent_with_a_card_is_gone_to() {
+    let now = json!({ "agents": one("working"), "seen": 1 });
+    let mut rig = Rig::new(vec![(Value::Null, now), (json!(1), Value::Null)]);
+    let opening = rig.open();
+    let opened = json!({ "result": { "flow": FLOW } });
+    let map = rig.take(methods::UI_FLOW_OPEN, &opened).await;
+    opening.await.unwrap().unwrap();
+    let go = tokio::spawn({
+        let (map, host) = (rig.map.clone(), rig.host.clone());
+        async move {
+            // It rests, so it has no card, and the map stays as it is.
+            map.go_to_agent(&host, Path::new("/p"), "c-2").await;
+            map.go_to_agent(&host, Path::new("/p"), "c-1").await;
+        }
+    });
+    let done = json!({ "result": null });
+    let focus = rig.take(methods::UI_FLOW_FOCUS, &done).await;
+    assert_eq!(
+        focus,
+        json!({ "flow": FLOW, "node": map["nodes"][1]["id"] })
+    );
+    go.await.unwrap();
+}

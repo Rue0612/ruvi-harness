@@ -22,6 +22,7 @@ fn chat(ago: u64, talk: Talk) -> Chat {
         memory: 3,
         works_for: WorksFor::default(),
         talk,
+        opened: None,
     }
 }
 

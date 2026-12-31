@@ -154,6 +154,11 @@ impl Activity {
         }
     }
 
+    /// Its task is `task`, whatever its first message says.
+    pub fn name(&self, task: &str) {
+        self.change(|doing| doing.task = Some(one_line(task, TASK_LIMIT)));
+    }
+
     /// A turn starts with `message`. The agent is idle again once the
     /// returned guard is dropped.
     pub fn turn(&self, message: &str) -> Until<'_> {

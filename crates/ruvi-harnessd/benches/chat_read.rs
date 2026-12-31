@@ -138,6 +138,7 @@ fn create_chat(chats: &Chats) -> ChatKey {
         memory: 0,
         works_for: WorksFor::default(),
         talk: Talk::default(),
+        opened: None,
     };
     let hold = chats.hold(&key).expect("hold");
     chats.store(&hold, &chat).expect("store");

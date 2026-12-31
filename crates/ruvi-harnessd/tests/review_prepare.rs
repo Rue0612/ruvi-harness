@@ -252,6 +252,7 @@ fn without_since_the_review_starts_at_the_head_the_chat_kept() {
         memory: 0,
         works_for: WorksFor::default(),
         talk: Talk::default(),
+        opened: None,
     };
     let hold = chats.hold(&key).expect("hold");
     chats.store(&hold, &chat).expect("chat");
