@@ -73,6 +73,14 @@ impl Supervisor {
             ExecutionMode::Build => "build",
         };
         let turn = self.chats.keep_turn(&slot.chat, mode);
+        if req
+            .message
+            .as_ref()
+            .is_some_and(|message| message.woke.is_some())
+        {
+            self.project_chats
+                .woke(&slot.chat, &slot.info.repo_root, turn.key());
+        }
         let ending = Ending(&turn);
         let answer = self.prompt(slot, req, Some(&mut KeptPeer::new(&turn, peer)));
         if matches!(answer, Err((RESTARTING, _))) {

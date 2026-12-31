@@ -341,6 +341,9 @@ impl Plugin {
         let Ok(ChatMapParams { tab, block }) = serde_json::from_value(params) else {
             return;
         };
+        if let Some(line) = block.and_then(|block| self.chats.plan_at(tab.0, block)) {
+            return self.show_plan(line);
+        }
         if let Some((root, id)) = block.and_then(|block| self.chats.agent_at(tab.0, block)) {
             let root = root.canonicalize().unwrap_or(root);
             self.show_map(|map, host| async move { map.go_to_agent(&host, &root, &id).await });
@@ -439,6 +442,8 @@ fn accept_task(client: &DaemonClient, root: &Path, agent: &str) -> Result<(), St
 
 #[path = "plugin_plan.rs"]
 mod plan;
+#[path = "plugin_plan_line.rs"]
+mod plan_line;
 #[path = "plugin_stuck.rs"]
 mod stuck;
 

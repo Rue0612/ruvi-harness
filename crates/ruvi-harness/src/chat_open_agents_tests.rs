@@ -242,5 +242,66 @@ async fn the_review_is_found_once_the_chat_opened_it() {
     assert_eq!(rig.chats.review_of(&target).await, None);
 }
 
+/// The daemon says that a goal planned here is in `state`.
+fn planned(rig: &Rig, state: &str) {
+    let goal = json!([{ "id": "goal-1", "name": "n", "repoRoot": "/p", "state": state,
+        "done": 0, "tasks": [] }]);
+    let goals = serde_json::from_value(goal).unwrap();
+    rig.chats.opened.set(Vec::new());
+    rig.chats.opened.set_plans(goals, Vec::new());
+    rig.chats.show_opened(&rig.host);
+}
+
+#[tokio::test]
+async fn a_plan_has_a_line_until_its_work_ended() {
+    let mut rig = Rig::new();
+    let line = |state: &str, note: &str, open: &str| json!({ "state": state, "name": "plan", "note": note, "open": open });
+    planned(&rig, "draft");
+    let (agent, task) = ("plan:goal-1".to_owned(), TASK.to_owned());
+    rig.feed().show(ChatOut::Opened { agent, task });
+    let waits = line("waiting", "needs you", "read the plan");
+    assert_eq!(rig.next().await, appended(1, "subtask", &waits));
+    assert!(matches!(rig.chats.plan_at(TAB, 1), Some(PlanLine::Of(_))));
+    planned(&rig, "done");
+    let done = line("done", "finished", "show it on the map");
+    assert_eq!(rig.next().await, updated(1, &done));
+    assert_eq!(rig.next().await, appended(2, "task", &done));
+    rig.is_quiet().await;
+    rig.chats.opened.set_plans(Vec::new(), Vec::new());
+    assert!(matches!(rig.chats.plan_at(TAB, 1), Some(PlanLine::Gone)));
+    assert!(rig.chats.plan_at(TAB, 3).is_none(), "no line of a plan");
+}
+
+/// The user wrote nothing, so no turn of this Ruvi shows that answer.
+#[tokio::test]
+async fn an_answer_to_no_message_is_looked_for_in_the_open_chat() {
+    let rig = Rig::new();
+    let looks = |rig: &Rig| rig.chats.lock()[&INPUT].team.looks;
+    rig.chats.show_opened(&rig.host);
+    assert!(!looks(&rig));
+    rig.chats
+        .opened
+        .set_plans(Vec::new(), vec!["/other".into()]);
+    rig.chats.show_opened(&rig.host);
+    assert!(!looks(&rig), "it is of another project");
+    rig.chats.opened.set_plans(Vec::new(), vec!["/p".into()]);
+    let outbox = rig.chats.lock()[&INPUT].outbox.clone();
+    outbox.hold();
+    rig.chats.show_opened(&rig.host);
+    assert!(!looks(&rig), "a turn has the end of the chat");
+    outbox.next(TurnEnd::Finished, &rig.host, INPUT, &rig.feed());
+    rig.chats.show_opened(&rig.host);
+    assert!(looks(&rig));
+}
+
+/// The AI of this chat only reads. It hears the choice in its turn, and opens
+/// that agent itself.
+#[tokio::test]
+async fn one_agent_for_the_plan_is_not_this_one() {
+    let rig = Rig::new();
+    assert!(rig.chats.work_alone(&rig.host, INPUT).is_none());
+    assert_eq!(rig.chats.lock()[&INPUT].mode, Mode::Plan);
+}
+
 #[path = "chat_open_asks_tests.rs"]
 mod asks;

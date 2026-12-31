@@ -109,6 +109,7 @@ impl Supervisor {
                         }
                     }
                 }
+                supervisor.wake_planner(&goal);
                 supervisor.agents.changes().wait(seen, LONGEST_WAIT);
             }
         });

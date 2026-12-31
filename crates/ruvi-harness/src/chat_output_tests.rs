@@ -275,3 +275,12 @@ fn an_opened_agent_shows_also_past_the_limit() {
     assert!(!task.contains(char::is_control), "{task:?}");
     assert_eq!(output.accept(&note(OPENED_OUTPUT, "{}")), []);
 }
+
+#[test]
+fn why_the_chat_answers_alone_is_a_line_of_its_own() {
+    let mut output = TurnOutput::new("a-1", Path::new("/w"));
+    let why = json!({ "id": "a-1", "turn": 1, "kind": WOKE_OUTPUT, "text": "gave\nup" });
+    let line = ChatOut::Block(ChatBlockKind::Notice, "gave up".to_owned());
+    assert_eq!(output.accept(&why), [line]);
+    assert!(!output.wrote_any(), "the answer itself is still to come");
+}
