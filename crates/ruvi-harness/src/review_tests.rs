@@ -119,6 +119,18 @@ fn a_review_without_held_files_has_no_summary() {
     assert_eq!(review.summary("b", &Skipped::default()), None);
 }
 
+/// More of a file shows than the last review left, so the user reads why.
+#[test]
+fn a_review_that_solves_a_pull_request_says_so() {
+    let review = Review {
+        solves: vec!["a.rs".to_owned(), "b.rs".to_owned()],
+        ..Review::default()
+    };
+    let said = review.summary("b", &Skipped::default()).unwrap();
+    assert!(said.starts_with("The pull request of this chat didn't fit"));
+    assert!(said.ends_with("solves it in: a.rs, b.rs"), "{said}");
+}
+
 #[test]
 fn the_review_says_which_file_is_the_test_that_judged_the_work() {
     let mut review = Review::default();

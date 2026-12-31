@@ -12,6 +12,7 @@ fn target() -> Target {
 
 fn code(commit: &str) -> SentCode {
     SentCode {
+        solving: Vec::new(),
         branch: "ruvi/louder".to_owned(),
         commit: commit.to_owned(),
         ticket: "t-1".to_owned(),
@@ -44,11 +45,26 @@ fn what_the_daemon_says_counts() {
         &target(),
         0,
         Some(SentCode {
+            solving: Vec::new(),
             files: Vec::new(),
             ..code("c-1")
         }),
     );
     assert_eq!(sent.of(&target()), None, "all of it is in the files");
+}
+
+/// A file that starts from the user's newest code still goes to the pull
+/// request, also when nothing else is there.
+#[test]
+fn a_pull_request_that_is_being_solved_is_still_the_chats() {
+    let sent = Sent::default();
+    let solving = SentCode {
+        files: Vec::new(),
+        solving: vec!["a.rs".to_owned()],
+        ..code("c-1")
+    };
+    sent.prepared(&target(), 0, Some(solving.clone()));
+    assert_eq!(sent.of(&target()), Some(solving));
 }
 
 /// A review that ended while the daemon prepared the next one is not lost.

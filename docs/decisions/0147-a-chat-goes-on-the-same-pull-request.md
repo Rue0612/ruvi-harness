@@ -7,6 +7,7 @@ Accepted, 2026-12-28. Changes [0041](./0041-accepted-code-reaches-running-agents
 - **The next review of the chat** starts from that text for those files, so it shows only what is new. Its proofs run on your files with that code joined in.
 - **The other agents don't get that code.** They would build on what may never be merged. After the merge and your `git pull` it is in your files, where a new agent starts.
 - **The daemon forgets a file** once your copy on disk has its change, also when you changed more in it.
+- **When your newest code clashes with the pull request,** GitHub can't merge it. After your `git pull`, the chat's next message solves it: the agent gets those files as you have them, is told what its pull request had changed in them, and puts that back on top. Its review shows all that the pull request changes in your newest code, says which files it solves, and goes to the same pull request, where Ruvi joins the newest code in. Only files whose text is the one of your last commit count, and only while you have reviewed all of the agent's work: nothing of yours or of the agent gets lost.
 - **The pull request says** what the agent wrote, then one line for each change and test. Ruvi leaves out the lines about changes you rejected. The agent writes its title and text in the turn where it explains the review, in the language of the project's commits.
 - **In the agent's text,** what could tell someone, close an issue or be a link is shown as code.
 - **The work of a team is never offered as a pull request:** its next task starts from your files.
@@ -19,12 +20,15 @@ Accepted, 2026-12-28. Changes [0041](./0041-accepted-code-reaches-running-agents
 - Give the code to the other agents: then one pull request needs another.
 - Work out what was accepted from the agent's branch: it also has what you rejected.
 
+- Let the agent run `git merge`: it has no way to GitHub or to your repository, and markers of a conflict would go through a review as text.
+
 **Cost:**
 - Two more items for the agent to write in each review, some dozens of tokens, also in a project that isn't on GitHub.
 - A copy of the accepted files on disk, until you have them or the chat is deleted.
 
 **Limits:**
 - A pull request that was closed without a merge still counts for its chat. Start a new chat to begin again from your files.
-- If your own edits don't fit what the pull request changed, nothing is tested, and the map names the file.
+- A clash is solved in a turn that can change files: Plan mode only plans. A file that is no text, or too large, is solved on GitHub.
+- If your own edits, in no commit yet, don't fit what the pull request changed, nothing is tested, and the map names the file.
 - The agent's text is about the whole change, also when you rejected a part. You can edit it on GitHub's page.
 - If Ruvi refuses to go on that pull request, for example because `review_pull_request` is off by now, the review starts from your files.

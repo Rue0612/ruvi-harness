@@ -134,7 +134,7 @@ fn changes_nothing<R: ObjectReader>(
 }
 
 /// The text the user has on disk at `path`, or none without a file.
-fn text_here(root: &Path, path: &str) -> Result<Option<String>, String> {
+pub(crate) fn text_here(root: &Path, path: &str) -> Result<Option<String>, String> {
     // A link could lead out of the project.
     if confined(root, path)? != path {
         return Err(format!("`{path}` is behind a link"));

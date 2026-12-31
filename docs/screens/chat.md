@@ -114,6 +114,10 @@ A turn that changed files ends with a review block, and the review opens in tabs
 
 When it ends, the chat says what you kept. Your reject reasons go ahead of your next message. A rejection never starts a turn by itself.
 
+When the project's newest code changed the same places as the chat's pull request, GitHub can't merge it. Pull that code, then ask the chat to solve it. The new review says so, shows all that the pull request changes in the newest code, and goes to the same pull request:
+
+![A review that solves the pull request](https://raw.githubusercontent.com/Rue0612/ruvi-media/510c67d6d1520aa45e47808bc6605e437d439a20/ruvi-harness/chat-solves-conflict/1-chat.png)
+
 ### 6. What waits for you
 
 A question, a permission, an open review, unsent reasons, notes and a failed turn count in `N pending`. `<C-n>` goes to the next one. `p`, `<leader>hp` or a click on the count lists them from every chat; `<CR>` goes to the message, `<C-t>` shows its card on the map ([Ruvi 0052](https://github.com/Rue0612/ruvi/blob/main/docs/decisions/0052-the-pending-list-leads-to-the-chat.md)).

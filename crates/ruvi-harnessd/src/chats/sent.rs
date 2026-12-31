@@ -27,9 +27,19 @@ pub struct SentCode {
     pub ticket: String,
     /// Each file as the user has it, and as they accepted it.
     pub files: Vec<AcceptedFile>,
+    /// The files of it that didn't fit the user's newest code. The agent has
+    /// those as the user does, and puts its change back into them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub solving: Vec<String>,
 }
 
 impl SentCode {
+    /// Whether nothing of it matters to the chat's next review.
+    #[must_use]
+    pub const fn is_done(&self) -> bool {
+        self.files.is_empty() && self.solving.is_empty()
+    }
+
     /// The file at `path`, when the pull request changed it.
     #[must_use]
     pub fn file(&self, path: &str) -> Option<&AcceptedFile> {
@@ -47,15 +57,14 @@ impl Chats {
         }
     }
 
-    /// Keeps `sent` in the place of what was there. One without files is
-    /// nothing to keep.
+    /// Keeps `sent` in the place of what was there, unless it is done.
     pub fn keep_sent(&self, key: &ChatKey, sent: &SentCode) -> Result<(), ChatError> {
         let chat_lock = self.chat_lock(key);
         let _files = lock(&chat_lock);
         // A chat that is gone must not come back.
         self.load(key)?;
         let dir = self.dir(key);
-        if sent.files.is_empty() {
+        if sent.is_done() {
             return match fs::remove_file(dir.join(SENT_FILE)) {
                 Err(err) if err.kind() != io::ErrorKind::NotFound => Err(err.into()),
                 _ => Ok(()),

@@ -64,7 +64,7 @@ impl Sent {
         let mut all = lock(&self.0);
         let kept = all.entry(agent_of(target)).or_default();
         if !kept.unsaved && kept.added == added {
-            kept.code = told.filter(|told| !told.files.is_empty());
+            kept.code = told.filter(|told| !told.is_done());
         }
     }
 
@@ -97,6 +97,7 @@ impl Sent {
             commit: String::new(),
             ticket: String::new(),
             files: Vec::new(),
+            solving: Vec::new(),
         });
         (sent.branch, sent.commit, sent.ticket) = (pull.branch, pull.commit, pull.ticket);
         for file in params["applied"].as_array().into_iter().flatten() {
@@ -104,7 +105,10 @@ impl Sent {
                 continue;
             }
             match accepted(&target.project_root, opened, file) {
-                Some(file) => add(&mut sent.files, file),
+                Some(file) => {
+                    sent.solving.retain(|path| *path != file.path);
+                    add(&mut sent.files, file);
+                }
                 None => eprintln!(
                     "ruvi-harness: not known in the pull request: {}",
                     file["path"]

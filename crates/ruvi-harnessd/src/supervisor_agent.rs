@@ -117,9 +117,12 @@ impl Supervisor {
         // refuses this message.
         let images = copies_of(slot, &req.images)?;
         let accepted = slot.accepted.before_turn();
+        // In Plan mode the agent could not put its change back.
+        let newest = (mode == ExecutionMode::Build).then(|| self.bring_newest(slot));
         self.make_ready(slot, &mut **backend)?;
         let subject = req.message.as_ref().and_then(|m| m.subject.clone());
-        let news = accepted.into_iter().chain(self.answers(slot));
+        let news = accepted.into_iter().chain(newest.flatten());
+        let news = news.chain(self.answers(slot));
         let news = news.chain(subject);
         // Under the lock, so a queued prompt cannot replace them mid-turn.
         slot.editor_diagnostics.replace(req.diagnostics.as_ref());

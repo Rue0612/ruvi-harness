@@ -306,6 +306,7 @@ pub(crate) async fn assemble_review(
     };
     let root = target.project_root.clone();
     let left_out = work.plan.left_out.clone();
+    let solving = sent.map(|sent| sent.solving.clone()).unwrap_or_default();
     let sent = sent.cloned();
     let (mut review, diverged) = tokio::task::spawn_blocking(move || {
         let mut review = Review::default();
@@ -351,6 +352,10 @@ pub(crate) async fn assemble_review(
         .map_err(|err| err.to_string())?;
     }
     review.left_out(left_out);
+    let solving = solving.into_iter();
+    review.solves = solving
+        .filter(|path| review.proposed_paths.contains(path))
+        .collect();
     Ok(review)
 }
 

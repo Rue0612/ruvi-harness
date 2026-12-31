@@ -21,6 +21,9 @@ pub(crate) const PROPOSE_BUDGET_BYTES: usize = 7 * 1024 * 1024;
 
 /// Told on the map of a file that needs no change.
 const SAME: &str = "your file has this text already";
+/// Said of [`Review::solves`], before their paths.
+const SOLVES: &str = "The pull request of this chat didn't fit your newest code. This review shows \
+    all that it changes there now, and solves it in:";
 const SAME_THERE: &str = "the pull request of this chat has this text already";
 
 /// `review/prepare`'s answer.
@@ -215,6 +218,9 @@ pub(crate) struct Review {
     /// The files that start from the chat's pull request and not from the
     /// user's copy.
     pub from_pull: BTreeSet<String>,
+    /// Those that start from the user's newest code again, because the chat's
+    /// pull request didn't fit it.
+    pub solves: Vec<String>,
     /// Why the daemon could not join the files that need it.
     pub join_failed: Option<String>,
     bytes: usize,
@@ -367,6 +373,10 @@ impl Review {
     /// every change is cleanly proposed.
     pub fn summary(&self, branch: &str, skipped: &Skipped) -> Option<String> {
         let mut sections = Vec::new();
+        if !self.solves.is_empty() {
+            let files = self.solves.join(", ");
+            sections.push(format!("{SOLVES} {files}"));
+        }
         if !self.held.is_empty() || skipped.total() > 0 {
             let mut text = format!(
                 "Not in the review. Copy them by hand from {}:",

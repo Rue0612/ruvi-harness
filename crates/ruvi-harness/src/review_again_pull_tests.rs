@@ -110,6 +110,33 @@ async fn code_in_a_pull_request_counts_only_for_its_chat() {
     fx.quiet().await;
 }
 
+/// A file that didn't fit the user's newest code is in the pull request again
+/// once its review is accepted, and starts from what the user had then.
+#[tokio::test]
+async fn an_accepted_file_is_solved() {
+    let mut fx = Fixture::new();
+    fx.open("a", 1).await;
+    let target = Target {
+        id: "a".to_owned(),
+        project_root: fx.dir.path().to_path_buf(),
+        socket: fx.dir.path().join(DEFAULT_SOCKET_NAME).into(),
+    };
+    let solving = json!({
+        "branch": "ruvi/louder", "commit": "c-0", "ticket": "t-0", "files": [],
+        "solving": ["a.rs", "b.rs"],
+    });
+    let solving = serde_json::from_value(solving).unwrap();
+    fx.reviews.sent.prepared(&target, 0, Some(solving));
+    fx.end_in_pull_request(1, "ruvi/louder", MOVED);
+    let sent = fx.reviews.sent.of(&target).unwrap();
+    let file = json!({ "path": "a.rs", "before": OLD, "after": MOVED });
+    let expected = json!({
+        "branch": "ruvi/louder", "commit": "c-1", "ticket": "t-1", "files": [file],
+        "solving": ["b.rs"],
+    });
+    assert_eq!(serde_json::to_value(sent).unwrap(), expected);
+}
+
 /// The title and the text come when the agent wrote them, and the tests when
 /// they ran. The review's files are not sent again for that.
 #[tokio::test]

@@ -194,6 +194,7 @@ mod supervisor_memory;
 mod supervisor_models;
 #[cfg(unix)]
 mod supervisor_mutants;
+mod supervisor_newest;
 #[cfg(unix)]
 mod supervisor_open_agent;
 #[cfg(unix)]
