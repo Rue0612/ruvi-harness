@@ -30,7 +30,6 @@ use serde_json::{Value, json};
 use crate::chat::Target;
 use crate::review_delete::GOES;
 pub use crate::review_heads::Reviews;
-use crate::review_held::held_walkthrough;
 use crate::review_io;
 use crate::review_proofs::OpenedReview;
 pub(crate) use crate::review_wire::{
@@ -102,8 +101,8 @@ pub async fn after_turn(
     });
     let review = assemble_review(host, &work).await?;
     if review.proposed.is_empty() {
-        let notice = finish_held_only(host, target, reviews, &work, &review, walkthrough).await;
-        return Ok(notice);
+        reviews.reviewed(target, work.head.clone()).await;
+        return Ok(work.summary(&review));
     }
     let shown: Opened = host
         .request(
@@ -152,34 +151,6 @@ pub async fn after_turn(
         }
         Err(err) => Ok(Some(format!("no walkthrough: {}", err.message))),
     }
-}
-
-/// Opens a held-only walkthrough when nothing could be proposed and marks the
-/// turn reviewed.
-async fn finish_held_only(
-    host: &Host,
-    target: &Target,
-    reviews: &Reviews,
-    work: &Work,
-    review: &Review,
-    walkthrough: Option<Value>,
-) -> Option<String> {
-    let summary = work.summary(review);
-    let notice = if !review.held.is_empty() || work.plan.skipped.total() > 0 {
-        let branch = format!("{BRANCH_PREFIX}{}", target.id);
-        let flow = held_walkthrough(walkthrough, &branch, review, &work.plan.skipped);
-        match host.request::<_, Value>(methods::UI_FLOW_OPEN, &flow).await {
-            Ok(_) => summary,
-            Err(err) => Some(match summary {
-                Some(text) => format!("{text}\nno walkthrough: {}", err.message),
-                None => format!("no walkthrough: {}", err.message),
-            }),
-        }
-    } else {
-        summary
-    };
-    reviews.reviewed(target, work.head.clone()).await;
-    notice
 }
 
 /// The agent's commits a review is about, and what they changed.

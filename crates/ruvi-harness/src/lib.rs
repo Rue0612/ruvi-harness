@@ -107,7 +107,6 @@ mod review_accepted;
 mod review_again;
 mod review_delete;
 mod review_heads;
-mod review_held;
 #[cfg(unix)]
 mod review_io;
 mod review_mutants;
