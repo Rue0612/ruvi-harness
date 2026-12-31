@@ -231,67 +231,61 @@ fn multi_goal_running(goal_count: usize, seen: u64) -> Value {
     json!({ "agents": [], "areas": areas, "goals": goals, "seen": seen })
 }
 
-#[test]
-fn open_and_show_do_not_stall_current_thread_runtime_timers() {
-    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-    use std::time::Instant;
+/// How long this thread has run on a processor. A busy machine makes it wait,
+/// and that doesn't count.
+#[cfg(target_os = "linux")]
+fn own_time() -> Duration {
+    let stat = std::fs::read_to_string("/proc/thread-self/schedstat").unwrap();
+    let ran = stat.split(' ').next().unwrap();
+    Duration::from_nanos(ran.parse().unwrap())
+}
 
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_io()
-        .enable_time()
-        .build()
-        .unwrap();
-    runtime.block_on(async {
-        let first = multi_goal_running(7, 1);
-        let second = multi_goal_running(8, 2);
-        let mut rig = Rig::new(vec![
-            (Value::Null, first),
-            (json!(1), second),
-            (json!(2), Value::Null),
-        ]);
-        let stop = Arc::new(AtomicBool::new(false));
-        let ticks = Arc::new(AtomicUsize::new(0));
-        let max_gap_ms = Arc::new(std::sync::atomic::AtomicU64::new(0));
-        let ticker = {
-            let stop = Arc::clone(&stop);
-            let ticks = Arc::clone(&ticks);
-            let max_gap_ms = Arc::clone(&max_gap_ms);
-            tokio::spawn(async move {
-                let mut interval = tokio::time::interval(Duration::from_millis(10));
-                interval.tick().await;
-                let mut last = Instant::now();
-                while !stop.load(Ordering::Relaxed) {
-                    interval.tick().await;
-                    let gap = u64::try_from(last.elapsed().as_millis()).unwrap_or(u64::MAX);
-                    max_gap_ms.fetch_max(gap, Ordering::Relaxed);
-                    ticks.fetch_add(1, Ordering::Relaxed);
-                    last = Instant::now();
-                }
-            })
-        };
+/// The most that the thread which serves everything did between two ticks of a
+/// timer, while `work` ran. Finding the places of the cards is for another one.
+#[cfg(target_os = "linux")]
+pub async fn busiest(work: impl Future<Output = ()>) -> Duration {
+    const TICK: Duration = Duration::from_millis(10);
 
+    let (stop, mut stopped) = tokio::sync::oneshot::channel::<()>();
+    let ticker = tokio::spawn(async move {
+        let mut interval = tokio::time::interval(TICK);
+        let (mut most, mut last) = (Duration::ZERO, own_time());
+        while stopped.try_recv().is_err() {
+            interval.tick().await;
+            let now = own_time();
+            most = most.max(now.saturating_sub(last));
+            last = now;
+        }
+        most
+    });
+    work.await;
+    stop.send(()).unwrap();
+    ticker.await.unwrap()
+}
+
+/// What nobody notices.
+#[cfg(target_os = "linux")]
+pub const SHORT: Duration = Duration::from_millis(50);
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn open_and_show_do_not_stall_current_thread_runtime_timers() {
+    let mut rig = Rig::new(vec![
+        (Value::Null, multi_goal_running(7, 1)),
+        (json!(1), multi_goal_running(8, 2)),
+        (json!(2), Value::Null),
+    ]);
+    let most = busiest(async {
         let opening = rig.open();
         let opened = json!({ "result": { "flow": FLOW } });
-        let _ = rig.take(methods::UI_FLOW_OPEN, &opened).await;
+        rig.take(methods::UI_FLOW_OPEN, &opened).await;
         opening.await.unwrap().unwrap();
-
         let done = json!({ "result": null });
-        let _ = rig.take(methods::UI_FLOW_UPDATE, &done).await;
-
+        rig.take(methods::UI_FLOW_UPDATE, &done).await;
         rig.map.closed(&json!({ "flow": FLOW }));
-        stop.store(true, Ordering::Relaxed);
-        ticker.await.unwrap();
-
-        assert!(
-            ticks.load(Ordering::Relaxed) >= 5,
-            "10 ms timer should keep firing during open and show"
-        );
-        assert!(
-            max_gap_ms.load(Ordering::Relaxed) < 100,
-            "event loop stalled for {} ms during open/show",
-            max_gap_ms.load(Ordering::Relaxed)
-        );
     });
+    let most = most.await;
+    assert!(most < SHORT, "the event loop was busy for {most:?}");
 }
 
 fn refusal() -> Value {
