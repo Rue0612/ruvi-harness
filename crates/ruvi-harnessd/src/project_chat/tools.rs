@@ -1,6 +1,7 @@
-//! The tools of the project's chat: those that only read, and three of its
-//! own, one of which opens an agent (decision `0117`). What is not on the list doesn't exist for its agent, also when the
-//! service behind it has it.
+//! The tools of the project's chat: those that only read, the one that
+//! proposes a plan (decision `0139`), and three of its own, one of which opens
+//! an agent (decision `0117`). What is not on the list doesn't exist for its
+//! agent, also when the service behind it has it.
 
 use std::fmt::Write as _;
 use std::path::PathBuf;
@@ -19,6 +20,7 @@ use crate::agent_memory_search::TOOL_MEMORY_SEARCH;
 use crate::agent_output_read::{TOOL_OUTPUT_READ, tool_error, tool_text};
 use crate::agent_surgical::{TOOL_READ_SLICE, TOOL_READ_SYMBOL};
 use crate::agent_surgical_map::TOOL_REPO_MAP;
+use crate::agent_team::TOOL_PROPOSE_TEAM;
 use crate::chats::ChatKey;
 use crate::chats::handover_line;
 use crate::chats::messages::Block;
@@ -32,8 +34,8 @@ pub(crate) const TOOL_CHAT_SEARCH: &str = "chat_search";
 pub(crate) const TOOL_PROJECT_STATUS: &str = "project_status";
 /// Tool name: opens an agent for a part of the user's message.
 pub(crate) const TOOL_OPEN_AGENT: &str = "open_agent";
-/// The tools of every agent that the project's chat has too. None of them
-/// changes anything or runs a command that the model writes.
+/// The tools of every agent that one that only reads has too. None of them
+/// changes a file or runs a command that the model writes.
 const READING_TOOLS: &[&str] = &[
     TOOL_OUTPUT_READ,
     TOOL_LSP_DIAGNOSTICS,
@@ -44,13 +46,15 @@ const READING_TOOLS: &[&str] = &[
     TOOL_LIST_FILES,
     TOOL_SEARCH_TEXT,
     TOOL_RUVI_HELP,
-    TOOL_MEMORY_SEARCH,
 ];
+/// Those that only the project's chat has too: the project's notes, and a
+/// plan, which waits for the user.
+const PROJECT_TOOLS: &[&str] = &[TOOL_MEMORY_SEARCH, TOOL_PROPOSE_TEAM];
 /// Most bytes of messages in one answer.
 const FOUND_BYTES: usize = 12 * 1024;
 
 /// `inner`'s tools, narrowed to [`READING_TOOLS`]. In the project's chat
-/// they come with the chat's own.
+/// [`PROJECT_TOOLS`] stay too, and the chat's own come with them.
 pub(crate) struct ReadingTools {
     inner: Arc<dyn AgentToolService>,
     project: Option<ProjectOfChat>,
@@ -116,6 +120,13 @@ fn parse<T: for<'de> Deserialize<'de>>(arguments: Value) -> Result<T, String> {
     serde_json::from_value(arguments).map_err(|err| err.to_string())
 }
 
+impl ReadingTools {
+    /// Whether the agent has this tool of every agent.
+    fn keeps(&self, name: &str) -> bool {
+        READING_TOOLS.contains(&name) || (self.project.is_some() && PROJECT_TOOLS.contains(&name))
+    }
+}
+
 impl AgentToolService for ReadingTools {
     fn handle(&self, caller: &McpCaller, message: &Value) -> Option<Value> {
         let id = message.get("id")?;
@@ -123,7 +134,7 @@ impl AgentToolService for ReadingTools {
             Some(TOOLS_LIST) => {
                 let mut response = self.inner.handle(caller, message)?;
                 let tools = response.pointer_mut("/result/tools")?.as_array_mut()?;
-                tools.retain(|tool| tool["name"].as_str().is_some_and(is_reading));
+                tools.retain(|tool| tool["name"].as_str().is_some_and(|name| self.keeps(name)));
                 if self.project.is_some() {
                     tools.extend([search_definition(), status_definition(), open_definition()]);
                 }
@@ -133,7 +144,7 @@ impl AgentToolService for ReadingTools {
                 let Some(name) = message.pointer("/params/name").and_then(Value::as_str) else {
                     return Some(refused(id, INVALID_PARAMS, "no tool named"));
                 };
-                if is_reading(name) {
+                if self.keeps(name) {
                     return self.inner.handle(caller, message);
                 }
                 let arguments = message.pointer("/params/arguments").cloned();
@@ -148,10 +159,6 @@ impl AgentToolService for ReadingTools {
             _ => self.inner.handle(caller, message),
         }
     }
-}
-
-fn is_reading(name: &str) -> bool {
-    READING_TOOLS.contains(&name)
 }
 
 fn refused(id: &Value, code: i64, message: &str) -> Value {

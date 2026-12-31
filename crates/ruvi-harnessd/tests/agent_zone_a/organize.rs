@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use ruvi_harnessd::agent_memory_search::TOOL_MEMORY_SEARCH;
+use ruvi_harnessd::agent_team::TOOL_PROPOSE_TEAM;
 use ruvi_harnessd::code_organize::QUESTION_START;
 use serde_json::{Value, json};
 
@@ -46,7 +47,7 @@ pub fn answer(prompt: &str) -> Option<String> {
     if can_write || !Path::new("src/disk.rs").exists() {
         return Some("it must read the files and change none".to_owned());
     }
-    for tool in [TOOL_MEMORY_SEARCH, TOOL_OPEN_AGENT] {
+    for tool in [TOOL_MEMORY_SEARCH, TOOL_OPEN_AGENT, TOOL_PROPOSE_TEAM] {
         let answer = tool_answer(tool, &json!({ "query": "disk" }));
         assert!(answer.contains(NO_SUCH_TOOL), "it has {tool}: {answer}");
     }

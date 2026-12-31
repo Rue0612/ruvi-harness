@@ -139,6 +139,17 @@ impl Supervisor {
     /// and ends.
     pub(crate) fn answer_in_project_chat(
         &self,
+        req: AgentPromptParams,
+        peer: Option<&mut dyn PeerAsk>,
+    ) -> RpcResult {
+        let message = Message::new(&req);
+        self.answer_message(message, req, peer)
+    }
+
+    /// Answers `message`, which `req` sends to the agent.
+    pub(crate) fn answer_message(
+        &self,
+        message: Message,
         mut req: AgentPromptParams,
         peer: Option<&mut dyn PeerAsk>,
     ) -> RpcResult {
@@ -150,7 +161,7 @@ impl Supervisor {
         let _one = turn.lock().unwrap_or_else(PoisonError::into_inner);
         let subject = req.goal.as_deref();
         let subject = subject.map(|goal| self.subject(store.repo_root(), goal));
-        let message = Arc::new(Message::new(&req).about(subject.transpose()?));
+        let message = Arc::new(message.about(subject.transpose()?));
         let answer = self.project_chats.answer(&key, Some(Arc::clone(&message)));
         req.message = Some(message);
         // It only reads, whatever the client asks for.
@@ -243,7 +254,12 @@ impl Supervisor {
         }
         let told = (!chat.has_session()).then(|| {
             let state = self.project_lines(store.repo_root());
-            told::tell(&state, &self.project_blocks(&key), prompt)
+            told::tell(
+                &state,
+                &self.project_blocks(&key),
+                prompt,
+                self.config.teams,
+            )
         });
         self.start_reading(
             (store, worktree, &config),

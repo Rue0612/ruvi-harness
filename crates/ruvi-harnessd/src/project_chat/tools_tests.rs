@@ -40,7 +40,7 @@ fn ask(tools: &ReadingTools, method: &str, params: &Value) -> Value {
 }
 
 #[test]
-fn it_reads_and_only_opens_agents() {
+fn it_reads_opens_agents_and_proposes_plans() {
     let fx = fixture();
     let chat = ChatKey::new(&fx.repo, PROJECT_CHAT).unwrap();
     let project = ProjectOfChat {
@@ -64,6 +64,7 @@ fn it_reads_and_only_opens_agents() {
             "repo_map",
             "list_files",
             "search_text",
+            "propose_team",
             "ruvi_help",
             "memory_search",
             own[0],
@@ -101,7 +102,13 @@ fn outside_the_projects_chat_it_only_reads_files() {
     let list = ask(&tools, TOOLS_LIST, &Value::Null);
     let listed = list["result"]["tools"].as_array().unwrap();
     assert_eq!(listed.len(), READING_TOOLS.len());
-    for name in [TOOL_CHAT_SEARCH, TOOL_PROJECT_STATUS, "send_form"] {
+    let own = [
+        TOOL_CHAT_SEARCH,
+        TOOL_PROJECT_STATUS,
+        TOOL_OPEN_AGENT,
+        "send_form",
+    ];
+    for name in own.iter().chain(PROJECT_TOOLS) {
         let called = ask(&tools, TOOLS_CALL, &json!({ "name": name }));
         assert_eq!(called["error"]["code"], METHOD_NOT_FOUND, "{name}");
     }

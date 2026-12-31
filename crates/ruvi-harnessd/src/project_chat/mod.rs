@@ -7,6 +7,7 @@
 //! old one is big (`renew`), and hears then what it has to know (`told`).
 
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -41,6 +42,9 @@ pub(crate) struct ProjectChats {
     /// One answer at a time in each chat.
     turns: Arc<Mutex<HashMap<ChatKey, Arc<Mutex<()>>>>>,
     answering: Arc<Mutex<HashMap<ChatKey, Answering>>>,
+    /// The last turn of each chat that no message of the user started, with
+    /// the chat's project (decision `0139`).
+    woken: Arc<Mutex<HashMap<ChatKey, (PathBuf, String)>>>,
 }
 
 /// The answer that runs in a chat.
@@ -96,6 +100,21 @@ impl ProjectChats {
             key: key.clone(),
             cancelled,
         }
+    }
+
+    /// The kept turn `turn` of the project at `root` runs without a message of
+    /// the user.
+    pub(crate) fn woke(&self, key: &ChatKey, root: &Path, turn: &str) {
+        lock(&self.woken).insert(key.clone(), (root.to_owned(), turn.to_owned()));
+    }
+
+    /// Those turns, with their projects.
+    pub(crate) fn woken(&self) -> Vec<(ChatKey, PathBuf, String)> {
+        let woken = lock(&self.woken);
+        let woken = woken.iter();
+        woken
+            .map(|(key, (root, turn))| (key.clone(), root.clone(), turn.clone()))
+            .collect()
     }
 
     fn find(&self, key: &ChatKey) -> Option<Answering> {

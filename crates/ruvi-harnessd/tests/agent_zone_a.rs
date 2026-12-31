@@ -202,6 +202,7 @@ fn main() {
     team_queue::two_tasks_of_a_plan_change_one_file_in_turn();
     team_clash::works_that_fail_together_are_told_and_can_be_fixed();
     draft::a_proposed_plan_waits_for_the_user();
+    draft::the_projects_chat_hears_that_its_plan_failed();
     #[cfg(target_os = "linux")]
     {
         leave::a_retire_waits_for_the_turn_and_loses_no_message();
@@ -209,7 +210,7 @@ fn main() {
         leave::a_restart_now_cuts_what_hangs();
         leave::a_team_goes_on_by_itself_only_after_a_retire();
     }
-    println!("agent_zone_a: all 56 checks passed");
+    println!("agent_zone_a: all 57 checks passed");
 }
 
 struct Fixture {
