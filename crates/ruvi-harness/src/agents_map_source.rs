@@ -21,6 +21,7 @@ use crate::roadmap_import;
 use crate::team_asks::ASKS_ACCESS;
 use crate::team_map::Born;
 use crate::team_places::Places;
+use crate::waits_on_map::waits_on;
 
 /// Why there is no map with a daemon that doesn't say what agents do.
 pub const OLD_DAEMON: &str =
@@ -71,6 +72,7 @@ impl Source {
             &self.keys,
             &mut places,
         );
+        waits_on(&mut map, own.as_deref(), &running.teams, &self.keys);
         if let Some(problem) = &known.problem {
             map.summary
                 .push(span(&format!("{SEPARATOR}{problem}"), WARN));

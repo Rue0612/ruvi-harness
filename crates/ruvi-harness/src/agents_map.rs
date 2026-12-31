@@ -33,6 +33,8 @@ use crate::team_map::Born;
 use crate::team_map_cards::ALL_TEAMS;
 use crate::team_places::Places;
 use crate::team_tidy::Tidy;
+use crate::waits_list::Scope;
+use crate::waits_on_map::{ALL_WAITS, Scopes};
 
 /// The tab's title.
 const TITLE: &str = "Project";
@@ -53,6 +55,8 @@ struct Open {
     elsewhere: HashMap<PathBuf, String>,
     /// The goal or the task of each card of a team.
     teams: HashMap<String, OnTeam>,
+    /// What the window of a card with the key for what waits is about.
+    scopes: Scopes,
     /// The project's map, to tidy it, and the daemon that keeps its places.
     tidy: Option<Tidy>,
     /// All the text of the task of each card.
@@ -75,6 +79,8 @@ pub enum Chosen {
     Import,
     /// Show all this text of a task.
     Read(String),
+    /// Show everything that waits in this project or team, called so.
+    Waits(Scope, String),
     /// Open this one's chat.
     Agent(OnMap),
     /// Say in which Ruvi this is.
@@ -261,6 +267,7 @@ impl AgentsMap {
             teams: map.teams,
             tidy: map.tidy,
             tasks: map.tasks,
+            scopes: map.scopes,
             socket: source.place.socket.clone(),
         });
         tokio::spawn(self.clone().follow(source, flow, running, shown));
@@ -325,6 +332,7 @@ impl AgentsMap {
             };
             (open.agents, open.teams, open.tidy) = (map.agents, map.teams, map.tidy);
             (open.elsewhere, open.tasks) = (map.elsewhere, map.tasks);
+            open.scopes = map.scopes;
         }
         shown.send(&source.host, update).await;
         true
@@ -355,6 +363,10 @@ impl AgentsMap {
             match (action, open.agents.get(node), open.teams.get(node)) {
                 (NEW, ..) => Chosen::New,
                 (ALL_TEAMS, ..) => Chosen::Teams,
+                (ALL_WAITS, ..) => {
+                    let its = open.scopes.get(node).cloned();
+                    its.map_or(Chosen::Nothing, |(scope, name)| Chosen::Waits(scope, name))
+                }
                 (TIDY, ..) => Chosen::Tidy,
                 (UNTIDY, ..) => Chosen::Untidy,
                 (IMPORT, ..) => Chosen::Import,

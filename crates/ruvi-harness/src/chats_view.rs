@@ -291,7 +291,9 @@ impl ChatsView {
     /// Takes a `ui/key`: prompts to delete the chat, or closes the window and
     /// returns the chat to go on with.
     pub fn key(&self, host: &Host, params: &Value) -> Option<String> {
-        let UiKeyParams { view, action, line } = serde_json::from_value(params.clone()).ok()?;
+        let UiKeyParams {
+            view, action, line, ..
+        } = serde_json::from_value(params.clone()).ok()?;
         let mut open = self.lock();
         let shown = open.as_mut().filter(|o| o.view == view && !o.busy)?;
         let chat = shown.chats.get(line?)?.clone();

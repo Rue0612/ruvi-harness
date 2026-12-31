@@ -33,7 +33,7 @@ pub struct InChat {
 
 impl InChat {
     /// Names it in the list.
-    fn id(&self) -> String {
+    pub fn id(&self) -> String {
         let (root, agent) = &self.agent;
         one_line(&format!("{agent}/{} {}", self.about, root.display()))
     }

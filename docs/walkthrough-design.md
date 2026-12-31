@@ -84,6 +84,8 @@ Inside a group, a symbol comes before the ones that use it. The index doesn't kn
 
 A review target has the first and last line of the symbol (Ruvi decision 0028), and Ruvi finds the changes itself. A node about a whole file has only the file. A Ruvi older than decision 0061 ignores the lines.
 
+The id of a node has the path and the name of its symbol. When Ruvi would not take that (80 characters, no control characters), it has a hash of each instead, so ids stay unique and the same.
+
 **Rejected:** computing Ruvi's diff here. It breaks silently when Ruvi changes its own.
 
 ## 5. Explanations

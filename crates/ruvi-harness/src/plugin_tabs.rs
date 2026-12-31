@@ -25,6 +25,7 @@ use crate::models_view::{Asked, For, ModelsView, Who, ask};
 use crate::notes_view::{NOTES, NotesView};
 use crate::notices_view::{NOTICES, NoticesView};
 use crate::team_waits::TeamWaits;
+use crate::waits_view::WaitsView;
 
 /// The windows that change what the harness remembers.
 #[derive(Default)]
@@ -33,6 +34,8 @@ pub(super) struct Windows {
     limits: LimitsView,
     notices: NoticesView,
     pub(super) commands: CommandsView,
+    /// Everything that waits in a project or a team.
+    pub(super) waits: WaitsView,
     /// The notes that the project keeps.
     pub(super) notes: NotesView,
 }
@@ -89,6 +92,7 @@ impl Plugin {
         self.windows.models.closed(params);
         self.windows.limits.closed(params);
         self.windows.notices.closed(params);
+        self.windows.waits.closed(params);
         self.commands_closed(params);
         self.teams.view_closed(params);
         self.worktrees.closed(params);
@@ -99,6 +103,7 @@ impl Plugin {
         self.windows.models.resized(&self.host, params);
         self.windows.limits.resized(&self.host, params);
         self.windows.notices.resized(&self.host, params);
+        self.windows.waits.resized(&self.host, params);
         self.windows.commands.resized(&self.host, params);
         self.windows.notes.resized(&self.host, params);
         self.saved.resized(&self.host, params);
@@ -126,6 +131,9 @@ impl Plugin {
     pub(super) fn view_key(&self, params: Value) {
         if self.teams.key(&self.host, &params) || self.chats.access.key(&self.host, &params) {
             return;
+        }
+        if let Some(pressed) = self.windows.waits.key(&self.host, &params) {
+            return self.waits_pressed(pressed);
         }
         let commands = &self.windows.commands;
         if self.windows.notes.key(&self.host, &params) {

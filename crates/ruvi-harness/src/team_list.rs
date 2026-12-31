@@ -224,7 +224,7 @@ pub struct Task {
 }
 
 /// A call that an agent makes only with the user's yes.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 pub struct Ask {
     pub tool: String,
     #[serde(default)]
@@ -232,6 +232,10 @@ pub struct Ask {
     /// All that the call has.
     #[serde(default)]
     pub input: String,
+    /// What the agent wrote right before it (decision `0131`). Empty when it
+    /// wrote nothing. It is only the agent's word.
+    #[serde(default)]
+    pub reason: String,
     /// The user's answer names it.
     #[serde(default)]
     pub hash: String,

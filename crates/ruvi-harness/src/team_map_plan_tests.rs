@@ -219,3 +219,14 @@ fn a_long_number_stays_within_what_ruvi_takes() {
     let label = titled(&map, &format!("Do {long}"))["card"]["label"].clone();
     assert_eq!(label.as_str().unwrap().chars().count(), MAX_LABEL);
 }
+
+/// A plan written by hand may have such an id, or none.
+#[test]
+fn a_task_without_an_id_never_has_the_card_of_another() {
+    let plan = plan(&[
+        task("T1", "free", json!({ "id": "1" })),
+        task("T2", "free", json!({ "id": null })),
+    ]);
+    let map = draw(&plan, &teams(&[]), &[]);
+    assert_ne!(titled(&map, "Do T1")["id"], titled(&map, "Do T2")["id"]);
+}

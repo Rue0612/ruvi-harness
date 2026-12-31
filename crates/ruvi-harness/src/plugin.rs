@@ -79,6 +79,9 @@ mod tabs;
 #[cfg(unix)]
 #[path = "plugin_team.rs"]
 mod team;
+#[cfg(unix)]
+#[path = "plugin_waits.rs"]
+mod waits;
 
 /// Runs the plugin until Ruvi sends `exit` or closes stdin.
 pub async fn run() -> io::Result<()> {
