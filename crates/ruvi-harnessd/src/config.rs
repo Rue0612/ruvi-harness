@@ -61,6 +61,17 @@ fn tries<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<usize>, D::Er
     Ok(tries)
 }
 
+/// Reads how many places there are. With none, a review would wait for one
+/// for ever.
+fn places<'de, D: Deserializer<'de>>(deserializer: D) -> Result<usize, D::Error> {
+    match usize::deserialize(deserializer)? {
+        0 => Err(D::Error::custom(
+            "max_global_commands and max_global_small_commands must be at least 1",
+        )),
+        places => Ok(places),
+    }
+}
+
 /// Post-turn write application policy configured in trusted user config
 /// (`docs/decisions/0001-opt-in-write-policy.md`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -132,8 +143,10 @@ pub struct HarnessConfig {
     pub max_global_agents: usize,
     /// Global maximum concurrent builds and tests across all projects. More
     /// wait for their turn.
+    #[serde(deserialize_with = "places")]
     pub max_global_commands: usize,
     /// Global maximum concurrent small commands across all projects.
+    #[serde(deserialize_with = "places")]
     pub max_global_small_commands: usize,
     /// Aggregate disk budget across worktrees and caches, in bytes.
     pub max_disk_bytes: u64,
@@ -331,6 +344,8 @@ mod tests {
             json!({ "write_policy": "unsafe_everything" }),
             json!({ "notify_after_tries": [] }),
             json!({ "notify_after_tries": [0] }),
+            json!({ "max_global_commands": 0 }),
+            json!({ "max_global_small_commands": 0 }),
         ] {
             let (config, problem) = HarnessConfig::from_value(&bad);
             assert_eq!(config, HarnessConfig::default());

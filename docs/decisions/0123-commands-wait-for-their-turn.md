@@ -12,7 +12,7 @@ Accepted by Rue, 2026-12-30. Changes a detail of [0114](./0114-tools-you-add-spe
 - **Who is stopped leaves the line:** the agent, the turn that called the command, or the review.
 - **You see it.** The map says `in line: cargo test`, and the chat that it waits for its turn.
 - **The agent hears it.** Its answer says how long the command waited. After 10 minutes in the line it hears so, and calls again to go on waiting. Its turn in the line is kept for 10 more.
-- **The time in the line counts in no time limit,** neither the command's nor the turn's. So a review no longer says that a check hit its time limit when it only found no place.
+- **The time in the line counts in no time limit,** neither the command's nor the turn's. While another command of the same agent runs, the turn's time goes on, so an agent can't stop its own time limit with commands that wait for each other. So a review no longer says that a check hit its time limit when it only found no place.
 
 **Why:** the fifth command at once was refused. The agent then spent a turn to try again, and a review took the refusal for a check that ran out of time. With many agents that happens all the time.
 
@@ -26,4 +26,5 @@ Accepted by Rue, 2026-12-30. Changes a detail of [0114](./0114-tools-you-add-spe
 
 **Limits:**
 - While one command of an agent waits, the time limit of its turn stands still, also when it does something else meanwhile.
+- A command whose caller is gone stays in the line and runs, until the agent or its turn ends. That happens when an agent's own time limit for a tool call ends first.
 - The order goes by the computer's clock. When that is set back, whoever comes then goes before those who wait.

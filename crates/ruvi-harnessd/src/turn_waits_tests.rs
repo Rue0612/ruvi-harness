@@ -25,6 +25,25 @@ fn a_wait_is_what_the_agent_does_now() {
     assert_eq!(activity.doing().now.as_deref(), Some("writing a reply"));
 }
 
+/// Regression: an agent whose own commands had all the places could stop the
+/// time limit of its turn with one more command.
+#[test]
+fn time_goes_on_while_a_command_of_the_agent_runs() {
+    let waits = Arc::new(TurnWaits::default());
+    let runs = waits.runs();
+    let _one = waits.enter("cargo test");
+    thread::sleep(MOMENT);
+    assert_eq!(waits.total(), Duration::ZERO);
+    drop(runs);
+    thread::sleep(MOMENT);
+    let total = waits.total();
+    assert!(total >= MOMENT);
+    let _runs = waits.runs();
+    let total = waits.total();
+    thread::sleep(MOMENT);
+    assert_eq!(waits.total(), total, "the next one runs");
+}
+
 /// Two waits at the same time count once.
 #[test]
 fn the_time_in_the_line_is_counted_once() {

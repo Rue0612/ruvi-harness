@@ -28,6 +28,7 @@ struct Agent {
     _tmp: tempfile::TempDir,
     leases: Supervisor,
     mode: Arc<TurnMode>,
+    waits: Arc<TurnWaits>,
     activity: Activity,
     zone: ZoneCCommand,
 }
@@ -40,7 +41,7 @@ fn agent() -> Agent {
         ..GlobalQuotas::default()
     };
     let leases = Supervisor::new(tmp.path().join("data"), quotas);
-    let (mode, waits) = (Arc::new(TurnMode::default()), Arc::default());
+    let (mode, waits) = (Arc::new(TurnMode::default()), Arc::<TurnWaits>::default());
     let zone = ZoneCCommand {
         sandboxes: Sandboxes::new(PathBuf::from("/nonexistent")),
         leases: Arc::new(leases.clone()),
@@ -58,7 +59,8 @@ fn agent() -> Agent {
         _tmp: tmp,
         leases,
         mode,
-        activity: Activity::new(Arc::default(), None, waits),
+        activity: Activity::new(Arc::default(), None, Arc::clone(&waits)),
+        waits,
         zone,
     }
 }
@@ -94,6 +96,17 @@ fn a_build_waits_until_its_agent_or_turn_ends() {
     assert!(why.contains("it was stopped while it waited"), "{why}");
     assert_eq!(agent.activity.doing().now, None);
     CommandLeases::release(&agent.leases, held);
+}
+
+/// Regression: with its own build in the only place, an agent stopped the time
+/// limit of its turn with a second build that waited for the first.
+#[test]
+fn a_wait_for_its_own_build_takes_time_of_the_turn() {
+    let agent = agent();
+    let own = agent.zone.wait_for_place(&BUILD, &[], &RunStop::default());
+    ended_while_it_waits(&agent, || agent.zone.stop.stop());
+    assert_eq!(agent.waits.total(), Duration::ZERO);
+    drop(own);
 }
 
 /// Between two turns there is no turn to end with, so accepted code can still

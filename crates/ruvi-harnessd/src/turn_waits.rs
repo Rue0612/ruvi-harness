@@ -1,6 +1,8 @@
 //! The commands of one agent that wait for their turn (decision `0123`): what
 //! the map and the chat say about them, and how long the agent's turn stood
-//! still for them, which its time limit does not count.
+//! still for them, which its time limit does not count. While a command of the
+//! agent runs its time goes on, or it could stop its own limit: with commands
+//! that wait for each other's places.
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -14,10 +16,25 @@ struct Waiting {
     last: u64,
     /// The commands that wait now, the first one first.
     commands: Vec<(u64, String)>,
-    /// Since when at least one waits.
+    /// How many of its commands run now.
+    running: usize,
+    /// Since when at least one waits and none runs.
     since: Option<Instant>,
-    /// How long one waited before that.
+    /// How long that was so before.
     before: Duration,
+}
+
+impl Waiting {
+    /// Starts or stops the count after a change.
+    fn count(&mut self) {
+        if self.commands.is_empty() || self.running > 0 {
+            if let Some(since) = self.since.take() {
+                self.before += since.elapsed();
+            }
+        } else {
+            self.since.get_or_insert_with(Instant::now);
+        }
+    }
 }
 
 /// What of one agent waits for its turn.
@@ -42,13 +59,22 @@ impl Drop for Waits<'_> {
         waiting
             .commands
             .retain(|(number, _)| *number != self.number);
-        if waiting.commands.is_empty()
-            && let Some(since) = waiting.since.take()
-        {
-            waiting.before += since.elapsed();
-        }
+        waiting.count();
         drop(waiting);
         self.waits.changes.tell();
+    }
+}
+
+/// One command that runs, until it drops.
+#[derive(Debug)]
+#[must_use]
+pub struct Runs(Arc<TurnWaits>);
+
+impl Drop for Runs {
+    fn drop(&mut self) {
+        let mut waiting = self.0.lock();
+        waiting.running -= 1;
+        waiting.count();
     }
 }
 
@@ -76,13 +102,22 @@ impl TurnWaits {
         waiting.last += 1;
         let number = waiting.last;
         waiting.commands.push((number, command));
-        waiting.since.get_or_insert_with(Instant::now);
+        waiting.count();
         drop(waiting);
         self.changes.tell();
         Waits {
             waits: self,
             number,
         }
+    }
+
+    /// A command has its place, and runs until the returned guard drops.
+    pub fn runs(self: &Arc<Self>) -> Runs {
+        let mut waiting = self.lock();
+        waiting.running += 1;
+        waiting.count();
+        drop(waiting);
+        Runs(Arc::clone(self))
     }
 
     /// What waits now, in one line.
@@ -93,7 +128,7 @@ impl TurnWaits {
         Some(format!("in line: {command}"))
     }
 
-    /// How long something waited so far.
+    /// How long something waited so far while nothing ran.
     #[must_use]
     pub fn total(&self) -> Duration {
         let waiting = self.lock();

@@ -12,7 +12,7 @@ use super::{CommandSetup, NOT_STARTED, ZoneCCommand};
 use crate::agent_shell_cargo::TurnMode;
 use crate::line::Waiter;
 use crate::quotas::LeaseKind;
-use crate::turn_waits::{TurnWaits, Waits};
+use crate::turn_waits::{Runs, TurnWaits, Waits};
 
 /// Takes and returns the places for commands of all agents.
 pub trait CommandLeases: Send + Sync + Debug {
@@ -69,6 +69,8 @@ impl Waiter for Waiting<'_> {
 pub(super) struct LeaseGuard {
     leases: Arc<dyn CommandLeases>,
     lease_id: u64,
+    /// The time of the agent's turn goes on.
+    runs: Option<Runs>,
 }
 
 impl Drop for LeaseGuard {
@@ -102,7 +104,11 @@ impl ZoneCCommand {
         let review = matches!(self.caller, Caller::Review);
         let task = (&*self.task_id, review);
         let lease = self.leases.wait(setup.place, task, &who);
-        Ok((self.guard(setup.program, lease)?, started.elapsed()))
+        let mut guard = self.guard(setup.program, lease)?;
+        if let Caller::Agent(_, waits) = &self.caller {
+            guard.runs = Some(waits.runs());
+        }
+        Ok((guard, started.elapsed()))
     }
 
     /// The place of an added tool, which stays open while its agent runs other
@@ -119,6 +125,7 @@ impl ZoneCCommand {
         Ok(LeaseGuard {
             lease_id: lease.map_err(|err| format!("{program}{NOT_STARTED}{err}"))?,
             leases: Arc::clone(&self.leases),
+            runs: None,
         })
     }
 }
