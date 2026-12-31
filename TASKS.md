@@ -140,3 +140,4 @@ No version yet.
 - [ ] Reviews follow the path of the code: what starts it, what it calls, where it ends, then tests and help. Comes after Ruvi's `T8.25`
 - [ ] A researcher agent that reads the web for the others, and a session without internet that stays open between commands, for tests that need a server
 - [ ] A cache for builds and tests, much later. An agent must not be able to change what a review reads from it
+- [ ] A review's tests stop when the last Ruvi of the project closes. Today they go on, and their result, kept only in memory, is lost. [Decision 0121](./docs/decisions/0121-a-review-is-tested-only-for-someone.md) says that a run stops when nobody waits for it, but only `review/proofs_stop` stops one. The daemon should do it when it sees the last Ruvi leave

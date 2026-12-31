@@ -40,6 +40,7 @@ impl WorktreeStore {
         let git = self.worktree_git(&worktree)?;
         let tracked = diff_paths(&git, &worktree.path, base)?;
         let untracked = untracked_paths(&git, &worktree.path)?;
+        let untracked = self.private()?.split(untracked)?.work;
         let tree = if untracked.is_empty() {
             let head_tree = git.run(&["rev-parse", "--verify", "HEAD^{tree}"])?;
             let clean = if head_tree == base {
@@ -79,7 +80,7 @@ fn diff_paths(git: &Git, root: &Path, target: &str) -> Result<Vec<String>, Workt
 
 /// Untracked, non-ignored paths in the worktree at `root`, excluding sandbox
 /// mount placeholders.
-fn untracked_paths(git: &Git, root: &Path) -> Result<Vec<String>, WorktreeError> {
+pub(super) fn untracked_paths(git: &Git, root: &Path) -> Result<Vec<String>, WorktreeError> {
     let args = ["ls-files", "--others", "--exclude-standard", "-z"];
     let listed = run_reading_all(git, root, &args)?;
     Ok(split_nul(&listed)
@@ -92,7 +93,7 @@ fn untracked_paths(git: &Git, root: &Path) -> Result<Vec<String>, WorktreeError>
 }
 
 /// Splits NUL-delimited Git path output into owned strings.
-fn split_nul(listed: &[u8]) -> Vec<String> {
+pub(super) fn split_nul(listed: &[u8]) -> Vec<String> {
     listed
         .split(|&byte| byte == 0)
         .filter(|name| !name.is_empty())

@@ -46,6 +46,7 @@ pub mod locks;
 pub mod own;
 pub mod photo;
 mod porcelain;
+mod private;
 mod records;
 mod remake;
 mod removal;
@@ -327,12 +328,14 @@ impl WorktreeStore {
     /// The files agent `id` has new or changed.
     pub(crate) fn changed_paths(&self, id: &str) -> Result<Vec<String>, WorktreeError> {
         let worktree = self.get(id)?;
-        changes::paths(&self.worktree_git(&worktree)?, &worktree.path)
+        let git = self.worktree_git(&worktree)?;
+        changes::paths(&git, &worktree.path, &self.private()?)
     }
 
     /// Whether `worktree` has files that a checkpoint would commit.
     pub(crate) fn has_uncommitted(&self, worktree: &AgentWorktree) -> Result<bool, WorktreeError> {
-        changes::is_dirty(&self.worktree_git(worktree)?, &worktree.path)
+        let git = self.worktree_git(worktree)?;
+        changes::is_dirty(&git, &worktree.path, &self.private()?)
     }
 
     /// Git run against the files of `worktree`.
