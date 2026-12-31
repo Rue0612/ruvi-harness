@@ -10,13 +10,13 @@ use serde_json::{Value, json};
 use super::{ROADMAPS_DIR, TASKS_FILE};
 use crate::supervisor::{GlobalQuotas, INTERNAL_ERROR, INVALID_PARAMS, Supervisor};
 
-struct Fixture {
-    tmp: tempfile::TempDir,
+pub(super) struct Fixture {
+    pub(super) tmp: tempfile::TempDir,
     sup: Supervisor,
 }
 
 impl Fixture {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let tmp = tempfile::tempdir().unwrap();
         for repo in ["one", "two"] {
             let made = Command::new("git")
@@ -30,7 +30,12 @@ impl Fixture {
         Self { tmp, sup }
     }
 
-    fn ask(&self, repo: &str, method: &str, mut params: Value) -> Result<Value, (i64, String)> {
+    pub(super) fn ask(
+        &self,
+        repo: &str,
+        method: &str,
+        mut params: Value,
+    ) -> Result<Value, (i64, String)> {
         params["repoPath"] = json!(self.tmp.path().join(repo));
         let ask = json!({ "id": 1, "method": method, "params": params });
         let mut said = self.sup.handle_request(&ask).unwrap();
