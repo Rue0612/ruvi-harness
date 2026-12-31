@@ -55,6 +55,8 @@ pub(crate) struct Checked {
     /// Its keys and its filters, as it opened.
     actions: Vec<Value>,
     filters: Vec<Value>,
+    /// What else the map offers now.
+    other: Option<Value>,
     running: Vec<Running>,
     /// What the last mutation run answered.
     pub mutants: Option<Value>,
@@ -90,7 +92,11 @@ impl Checked {
             action["hint"] = json!(hint);
             action
         };
-        self.actions.iter().map(key).collect()
+        self.actions
+            .iter()
+            .map(key)
+            .chain(self.other.clone())
+            .collect()
     }
 }
 
@@ -121,6 +127,7 @@ impl Checks {
             nodes: list("nodes").iter().filter_map(by_id).collect(),
             actions,
             filters: list("filters"),
+            other: None,
             running: Vec::new(),
             mutants: None,
             problems: Problems::default(),
@@ -142,6 +149,22 @@ impl Checks {
             found.remove(id).unwrap_or(node)
         };
         nodes.into_iter().map(with_found).collect()
+    }
+
+    /// Everything the map `flow` offers once it also offers `other`, or
+    /// nothing else: an update replaces all the actions of a map.
+    pub(crate) fn offering(&self, flow: &Value, mut other: Option<Value>) -> Value {
+        if let Some(other) = &mut other {
+            let label = other["label"].as_str().unwrap_or_default();
+            other["hint"] = json!(label.to_lowercase());
+        }
+        match lock(&self.0).get_mut(&flow.to_string()) {
+            Some(open) => {
+                open.other = other;
+                json!(open.keys())
+            }
+            None => json!(other.into_iter().collect::<Vec<_>>()),
+        }
     }
 
     /// `ui/flow/closed`: the tests of a check have nowhere to show what they

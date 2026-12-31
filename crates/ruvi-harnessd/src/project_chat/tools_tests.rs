@@ -33,17 +33,22 @@ fn block(kind: &str, text: &str) -> Block {
     }
 }
 
-fn ask(tools: &ProjectChatTools, method: &str, params: &Value) -> Value {
+fn ask(tools: &ReadingTools, method: &str, params: &Value) -> Value {
     let message = json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params });
     let answer = tools.handle(&McpCaller::new(PROJECT_CHAT), &message);
     answer.unwrap()
 }
 
 #[test]
-fn it_reads_and_only_opens_agents() {
+fn it_reads_opens_agents_and_proposes_plans() {
     let fx = fixture();
     let chat = ChatKey::new(&fx.repo, PROJECT_CHAT).unwrap();
-    let tools = ProjectChatTools::new(Arc::new(Everything), fx.sup.clone(), fx.repo.clone(), chat);
+    let project = ProjectOfChat {
+        supervisor: fx.sup.clone(),
+        root: fx.repo.clone(),
+        chat,
+    };
+    let tools = ReadingTools::new(Arc::new(Everything), Some(project));
     let list = ask(&tools, TOOLS_LIST, &Value::Null);
     let listed = list["result"]["tools"].as_array().unwrap().iter();
     let listed: Vec<&str> = listed.map(|tool| tool["name"].as_str().unwrap()).collect();
@@ -59,6 +64,7 @@ fn it_reads_and_only_opens_agents() {
             "repo_map",
             "list_files",
             "search_text",
+            "propose_team",
             "ruvi_help",
             "memory_search",
             own[0],
@@ -87,6 +93,25 @@ fn it_reads_and_only_opens_agents() {
             .unwrap()
             .contains(ID)
     );
+}
+
+/// The agent that organizes the code map has no business with the others.
+#[test]
+fn outside_the_projects_chat_it_only_reads_files() {
+    let tools = ReadingTools::new(Arc::new(Everything), None);
+    let list = ask(&tools, TOOLS_LIST, &Value::Null);
+    let listed = list["result"]["tools"].as_array().unwrap();
+    assert_eq!(listed.len(), READING_TOOLS.len());
+    let own = [
+        TOOL_CHAT_SEARCH,
+        TOOL_PROJECT_STATUS,
+        TOOL_OPEN_AGENT,
+        "send_form",
+    ];
+    for name in own.iter().chain(PROJECT_TOOLS) {
+        let called = ask(&tools, TOOLS_CALL, &json!({ "name": name }));
+        assert_eq!(called["error"]["code"], METHOD_NOT_FOUND, "{name}");
+    }
 }
 
 #[test]

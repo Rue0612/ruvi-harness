@@ -31,6 +31,7 @@ impl Chats {
     pub fn flow_action(&self, host: &Host, params: &Value) {
         if let Some(reviews) = &self.reviews {
             reviews.checks.action(host, params);
+            reviews.tests.action(host, params);
         }
     }
 

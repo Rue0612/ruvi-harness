@@ -3,7 +3,7 @@
 
 use std::fmt::Write as _;
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::{Doing, NOTHING, question};
 use crate::agents_map_cards::{OPEN, count};
@@ -14,6 +14,9 @@ use crate::team_map_drafts::EDIT;
 
 /// What the question sends to go on without the task.
 const LEAVE_OUT: &str = "leave_out";
+/// What it sends about the text that the planner proposes for the task.
+const READ_FIX: &str = "read_fix";
+const USE_FIX: &str = "use_fix";
 /// Why the daemon says that an agent closed, when its test kept failing.
 const SAME_FAILURE: &str = "same_failure";
 
@@ -51,14 +54,29 @@ impl Doing {
         let title = format!("{}: its agents gave up", task.id);
         let last = task.closed().last().map(|closed| closed.agent.clone());
         let mut choices = vec![(NOTHING, "Nothing now")];
+        let mut story = story(&task);
+        if let Some(fix) = &task.fix {
+            story += "\n\nAnother text for it waits for your yes.";
+            if !self.map.plans.is_read(fix) {
+                story += " You did not read it.";
+            }
+            choices.push((READ_FIX, "Read the new text"));
+            choices.push((USE_FIX, "Use the new text, with a new agent"));
+        }
         if last.is_some() {
             choices.push((OPEN, "Read what the last one did"));
         }
         choices.push((EDIT, "Change the task in the plan"));
         choices.push((RETRY, "Try with a new agent"));
         choices.push((LEAVE_OUT, "Leave this task out"));
-        let question = question(&title, &story(&task), &choices);
+        let question = question(&title, &story, &choices);
         match self.ask(question).await.as_deref() {
+            Some(READ_FIX) => self.read_fix(&task.id).await,
+            Some(USE_FIX) => {
+                let named = json!({ "goal": self.about.goal, "task": task.id, "hash": task.fix });
+                let called = self.call("team/use_fix", named).await;
+                self.tell(called).await;
+            }
             Some(OPEN) => self.open(last).await,
             Some(EDIT) => self.edit_task(task).await,
             Some(RETRY) => {
@@ -67,6 +85,20 @@ impl Doing {
             }
             Some(LEAVE_OUT) => self.leave_out(task, on_task).await,
             _ => {}
+        }
+    }
+
+    /// Opens the pages of the plan as it would be, on that of `task`.
+    async fn read_fix(self, task: &str) {
+        let named = json!({ "goal": self.about.goal, "fix": task });
+        let plan = self.call("team/plan", named).await;
+        let plan = plan.and_then(|plan| serde_json::from_value(plan).map_err(|e| e.to_string()));
+        match plan {
+            Ok(plan) => {
+                let about = (self.about.name.clone(), Some(task));
+                self.show_pages(plan, about).await;
+            }
+            Err(problem) => self.warn(problem).await,
         }
     }
 

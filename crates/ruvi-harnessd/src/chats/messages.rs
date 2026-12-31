@@ -15,7 +15,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use collective::private_fs::private_options;
+use collective::private_fs::{private_options, write_atomic_private_with};
 use serde::{Deserialize, Serialize};
 
 use super::{ChatError, ChatKey, Chats, lock};
@@ -23,8 +23,6 @@ use crate::private_store::write_whole;
 
 /// The file, inside the chat's directory.
 const MESSAGES_FILE: &str = "messages.jsonl";
-/// Temporary file used during atomic compaction of [`MESSAGES_FILE`].
-const NEW_MESSAGES_FILE: &str = "messages.jsonl.new";
 /// Clean compaction metadata sidecar recording `(ino, len, lines)`.
 const COMPACT_META_FILE: &str = "messages.compact";
 /// Most blocks read back, the newest: as many as Ruvi keeps in a chat.
@@ -265,8 +263,6 @@ impl Chats {
     fn try_compact_locked(&self, key: &ChatKey) {
         if let Err(err) = self.compact_locked(key, |_| true) {
             eprintln!("ruvi-harnessd: chat `{}` is not compacted: {err}", key.id());
-            // What a full disk left half written.
-            let _ = fs::remove_file(self.dir(key).join(NEW_MESSAGES_FILE));
             if let Some(state) = lock(&self.logs.states).get_mut(key) {
                 (state.total_lines, state.uncompacted_lines) = (0, 0);
             }
@@ -285,22 +281,14 @@ impl Chats {
         let path = dir.join(MESSAGES_FILE);
         let mut active = blocks(&path, &self.logs.read_bytes)?;
         active.retain(|_, block| kept(block));
-        let new = dir.join(NEW_MESSAGES_FILE);
-        let mut out = BufWriter::new(
-            private_options()
-                .create(true)
-                .write(true)
-                .truncate(true)
-                .open(&new)?,
-        );
-        for block in active.values() {
-            serde_json::to_writer(&mut out, block)?;
-            out.write_all(b"\n")?;
-        }
-        let file = out.into_inner().map_err(io::IntoInnerError::into_error)?;
-        file.sync_all()?;
-        drop(file);
-        fs::rename(&new, &path)?;
+        write_atomic_private_with(&path, |file| {
+            let mut out = BufWriter::new(file);
+            for block in active.values() {
+                serde_json::to_writer(&mut out, block)?;
+                out.write_all(b"\n")?;
+            }
+            out.flush()
+        })?;
 
         let meta = fs::metadata(&path)?;
         let disk = CompactMeta {

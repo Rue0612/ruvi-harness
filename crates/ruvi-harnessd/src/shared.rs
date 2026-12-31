@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use collective::private_fs::private_options;
+use collective::private_fs::{private_options, write_atomic_private};
 use ruvi_harness_sandbox::plain_file::{LastLink, open_plain_with, read_small_with};
 use ruvi_harness_sandbox::private_fs::ensure_private_dir;
 use serde::Serialize;
@@ -30,8 +30,6 @@ const LOCK_FILE: &str = "lock";
 const LONGEST_WAIT: Duration = Duration::from_secs(5);
 /// How often a lock is taken again whose file was replaced meanwhile.
 const LOCK_TRIES: usize = 8;
-/// What a new file adds to its name, before it takes the place of the old one.
-const NEW_SUFFIX: &str = ".new";
 /// Longest file read here, in bytes.
 const MAX_BYTES: u64 = 1024 * 1024;
 
@@ -125,18 +123,7 @@ impl SharedDir {
     /// # Errors
     /// When it can't be written.
     pub fn write(&self, _changing: &Changing, name: &str, bytes: &[u8]) -> io::Result<()> {
-        let path = self.0.join(name);
-        path.parent().map_or(Ok(()), ensure_private_dir)?;
-        let new = self.0.join(format!("{name}{NEW_SUFFIX}"));
-        // What a crash left. A link there is removed, never written through.
-        match fs::remove_file(&new) {
-            Err(err) if err.kind() != io::ErrorKind::NotFound => return Err(err),
-            _ => {}
-        }
-        let mut file = private_options().create_new(true).write(true).open(&new)?;
-        file.write_all(bytes)?;
-        file.sync_all()?;
-        fs::rename(new, path)
+        write_atomic_private(&self.0.join(name), bytes)
     }
 }
 

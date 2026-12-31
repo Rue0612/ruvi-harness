@@ -5,6 +5,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
+use std::time::Duration;
 
 use ruvi_harness_sandbox::{MCP_SOCKET_NAME, ZONE_A_MCP_DIR};
 use ruvi_harnessd::agent_chat_read::TOOL_CHAT_READ;
@@ -20,17 +21,18 @@ use super::accepted::{is_accepted_prompt, read_code};
 use super::access;
 use super::chat::CHAT_PROMPT;
 use super::contracts::{is_shared_prompt, work_on_shared};
-use super::draft::{PROPOSE_PROMPT, propose};
+use super::draft::{self, PROPOSE_PROMPT, propose};
 use super::explain::EXPLAIN_ANSWER;
 use super::fixed_files::{TAMPER_PROMPT, tamper};
-use super::forms::{is_form_prompt, talk};
+use super::forms::{self, is_form_prompt, talk};
 use super::git::{GIT_PROMPT, look};
 use super::help::HELP_PROMPT;
 use super::models::BARE_ENV;
 use super::models::{REFUSED, capabilities};
 use super::opened::{is_open_prompt, open_or_work};
+use super::organize;
 use super::plan::{self, PLAN_PROMPT};
-use super::project_chat::{CHANGE_PROMPT, change};
+use super::project_chat::{CHANGE_PROMPT, HEARD_PROMPT, change};
 use super::rules::{TOLD_PROMPT, told};
 use super::saved_chats::{REMEMBER_PROMPT, remember};
 use super::search::{SEARCH_PROMPT_START, answer as search_answer};
@@ -46,6 +48,9 @@ use super::{
     FLOOD_DELTAS, FLOOD_PROMPT, GIT_HELPERS_ENV, INPUT_TOKENS, LOGIN_TARGET, LOGIN_TEXT,
     OUTPUT_TOKENS, PRIVATE_ENV, SILENT_PROMPT, STREAM_PROMPT, WAIT_PROMPT,
 };
+
+/// How long the fake agent takes from its words to its call.
+const TO_WRITE_A_CALL: Duration = Duration::from_millis(500);
 
 /// The fake driver: speaks driver protocol v1 and reports what it sees.
 pub fn run_fake_driver() {
@@ -78,6 +83,7 @@ pub fn run_fake_driver() {
             "driver/prompt" if msg["params"]["prompt"] == PROBE_PROMPT => {
                 (waiting, probe_turn, probing) = (id, true, true);
             }
+            "driver/prompt" if organize::never_ends(&msg) => waiting = id,
             "driver/prompt" if explanation(&msg).is_some() => {
                 emit(&mut out, &usage());
                 say(&mut out, &id.unwrap(), &explanation(&msg).unwrap());
@@ -127,6 +133,7 @@ pub fn run_fake_driver() {
                 reply(&mut out, &id.unwrap(), json!({ "stopReason": "end_turn" }));
             }
             "driver/prompt" => {
+                give_reason(&mut out, &msg["params"]["prompt"]);
                 emit(
                     &mut out,
                     &json!({ "type": "text_delta", "text": answer(&msg, &opened) }),
@@ -170,9 +177,18 @@ fn needs_a_command(prompt: &Value) -> bool {
 /// Asks the daemon to let a command run, as a driver does, and answers with
 /// the decision and its message.
 fn ask_permission(out: &mut std::io::Stdout, lines: &mut impl Iterator<Item = String>) -> String {
+    let summary = "Run a command";
+    emit(
+        out,
+        &json!({ "type": "text_delta", "text": team_asks::REASON }),
+    );
+    emit(
+        out,
+        &json!({ "type": "tool_call", "tool": team_asks::TOOL, "summary": summary }),
+    );
     let ask = json!({ "jsonrpc": "2.0", "id": "driver-2",
         "method": "driver/request_permission", "params": {
-            "sessionId": "s-1", "tool": team_asks::TOOL, "summary": "Run a command",
+            "sessionId": "s-1", "tool": team_asks::TOOL, "summary": summary,
             "input": { "command": team_asks::COMMAND }, "toolUseId": "t-2" } });
     writeln!(out, "{ask}").unwrap();
     out.flush().unwrap();
@@ -181,16 +197,27 @@ fn ask_permission(out: &mut std::io::Stdout, lines: &mut impl Iterator<Item = St
     format!("{} {}", text("decision"), text("message"))
 }
 
+/// Writes why the agent sends the form that it sends for `prompt`.
+fn give_reason(out: &mut std::io::Stdout, prompt: &Value) {
+    if let Some(reason) = prompt.as_str().and_then(forms::reason) {
+        emit(out, &json!({ "type": "text_delta", "text": reason }));
+        // A model takes longer than this to write the call after it.
+        std::thread::sleep(TO_WRITE_A_CALL);
+    }
+}
+
 /// The answer to a prompt that needs no steps of its own, in the session
 /// `opened` with.
 fn answer(msg: &Value, opened: &Value) -> String {
     match msg["params"]["prompt"].as_str() {
         Some(GIT_PROMPT) => look(),
         Some(TAMPER_PROMPT) => tamper(),
-        Some(PROPOSE_PROMPT) => propose(),
+        Some(PROPOSE_PROMPT | draft::TEAM_PLAN_PROMPT) => propose(),
+        Some(prompt) if prompt.contains(draft::WOKEN_PROMPT_START) => draft::mend(),
         Some(CHANGE_PROMPT) => change(tool_answer),
         Some(REMEMBER_PROMPT) => remember(opened),
         Some(TOLD_PROMPT) => told(opened),
+        Some(prompt) if prompt.ends_with(HEARD_PROMPT) => prompt.to_owned(),
         Some(prompt) if is_open_prompt(prompt) => open_or_work(prompt),
         Some(prompt) if is_form_prompt(prompt) => talk(prompt),
         Some(prompt) if is_shared_prompt(prompt) => work_on_shared(prompt),
@@ -294,9 +321,10 @@ fn explanation(msg: &Value) -> Option<String> {
     if prompt.starts_with(SEARCH_PROMPT_START) {
         return Some(search_answer(prompt, mode));
     }
-    prompt
-        .starts_with(EXPLAIN_PROMPT_START)
-        .then(|| format!("mode={mode} {EXPLAIN_ANSWER}"))
+    if prompt.starts_with(EXPLAIN_PROMPT_START) {
+        return Some(format!("mode={mode} {EXPLAIN_ANSWER}"));
+    }
+    organize::answer(prompt)
 }
 
 fn usage() -> Value {

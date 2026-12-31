@@ -95,6 +95,15 @@ pub enum QuotaError {
         /// Configured cap.
         limit: usize,
     },
+    /// One more agent of this project would take the sandboxes its commands
+    /// need.
+    #[error(
+        "this project already has {active} agents open. One more would leave no room for their commands, since Ruvi runs only so many sandboxes at once. Close an agent first, or lower `max_global_small_commands` or `max_global_commands`"
+    )]
+    NoRoomForCommands {
+        /// The agents of this project.
+        active: usize,
+    },
     /// Global concurrent console command cap reached.
     #[error("global console command quota exhausted ({active}/{limit} active, in all projects)")]
     CommandsExhausted {
@@ -208,6 +217,8 @@ pub struct QuotaEnforcer {
     places: Places,
     line: Line,
     disk: DiskUse,
+    /// Locked while an agent gets its place.
+    starting: Mutex<()>,
     /// Never locked while something waits for the other services.
     own: Mutex<Own>,
 }
@@ -240,6 +251,7 @@ impl QuotaEnforcer {
             places: Places::new(shared),
             line: Line::default(),
             disk,
+            starting: Mutex::default(),
             own: Mutex::default(),
         }
     }
@@ -277,19 +289,6 @@ impl QuotaEnforcer {
                 cost_micros_used: spent.cost_micros,
             },
         }
-    }
-
-    /// Acquires one global agent execution lease for `task_id`, failing closed
-    /// when token, cost, or agent concurrency caps are exhausted.
-    pub fn acquire_agent(&self, task_id: impl Into<String>) -> Result<u64, QuotaError> {
-        self.check_session_budgets()?;
-        let limit = self.config.max_global_agents;
-        let place = self.places.take(LeaseKind::Agent, limit);
-        let place = place.map_err(|err| match err {
-            NoPlace::Full(active) => QuotaError::AgentsExhausted { active, limit },
-            NoPlace::Io(err) => QuotaError::unknown(&err),
-        })?;
-        Ok(self.allocate_lease(LeaseKind::Agent, task_id.into(), place))
     }
 
     /// Releases a previously acquired lease, freeing its concurrency slot.
@@ -393,18 +392,6 @@ impl QuotaEnforcer {
         own.leases.values().filter(|(k, _, _)| *k == kind).count()
     }
 
-    /// Whether one more agent may run here, now or once another project gives
-    /// a place back. Never waits: this goes by what was seen last.
-    ///
-    /// A service that has places itself doesn't count on those of others. Two
-    /// that did would wait for each other forever.
-    #[must_use]
-    pub fn may_get_a_place(&self) -> bool {
-        let own = self.own_places(LeaseKind::Agent);
-        let limit = self.config.max_global_agents;
-        own < limit && (own == 0 || self.places.last_taken().0 < limit)
-    }
-
     /// Whether something was spent that the others can't see yet.
     #[must_use]
     pub fn owes(&self) -> bool {
@@ -463,6 +450,8 @@ fn elsewhere(bytes: u64) -> String {
 
 #[path = "quotas_commands.rs"]
 mod commands;
+#[path = "quotas_room.rs"]
+mod room;
 
 #[cfg(test)]
 #[path = "quotas_tests.rs"]
