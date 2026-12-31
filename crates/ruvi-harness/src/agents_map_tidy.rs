@@ -12,8 +12,9 @@ use ruvi_plugin_sdk::tokio::host::Host;
 use serde_json::json;
 use tokio::sync::oneshot;
 
-use super::{AgentsMap, told};
+use super::AgentsMap;
 use crate::agents_map_cards::Cards;
+use crate::home_facts::told;
 use crate::plugin::show;
 use crate::team_map::Born;
 use crate::team_map_cards::action;

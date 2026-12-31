@@ -27,8 +27,8 @@ use crate::chat::Chats;
 #[cfg(unix)]
 use crate::chats_view::ChatsView;
 use crate::commands::{
-    self, CHAT_COMMAND_NAME, COMMAND_NAME, ConfirmAsk, MAP_COMMAND_NAME, NEW_COMMAND_NAME, Outcome,
-    Subcommand, WORKTREES_COMMAND_NAME,
+    self, CHAT_COMMAND_NAME, COMMAND_NAME, ConfirmAsk, NEW_COMMAND_NAME, Outcome,
+    PROJECT_COMMAND_NAME, Subcommand, WORKTREES_COMMAND_NAME,
 };
 use crate::complete;
 pub(crate) use crate::confirm::ask_user;
@@ -38,8 +38,6 @@ use crate::home::{About, Home};
 #[cfg(unix)]
 use crate::plan_text::{PlanTexts, WRITTEN};
 use crate::prompt_context::PromptContext;
-#[cfg(unix)]
-use crate::roadmap_view::RoadmapView;
 #[cfg(unix)]
 use crate::team_waits::TeamWaits;
 #[cfg(unix)]
@@ -75,9 +73,6 @@ mod project;
 #[cfg(unix)]
 #[path = "plugin_restart.rs"]
 mod restart;
-#[cfg(unix)]
-#[path = "plugin_roadmap.rs"]
-mod roadmap;
 #[cfg(unix)]
 #[path = "plugin_tabs.rs"]
 mod tabs;
@@ -147,8 +142,6 @@ struct Plugin {
     #[cfg(unix)]
     map: AgentsMap,
     #[cfg(unix)]
-    roadmap: RoadmapView,
-    #[cfg(unix)]
     waits: TeamWaits,
     #[cfg(unix)]
     teams: AreasScreen,
@@ -182,8 +175,6 @@ impl Plugin {
             home,
             #[cfg(unix)]
             map: AgentsMap::default(),
-            #[cfg(unix)]
-            roadmap: RoadmapView::default(),
             #[cfg(unix)]
             waits: TeamWaits::default(),
             #[cfg(unix)]
@@ -309,7 +300,7 @@ impl Plugin {
         match run.name.as_str() {
             WORKTREES_COMMAND_NAME => return self.list_worktrees(),
             NEW_COMMAND_NAME => return self.open_home(About::Agent, false),
-            MAP_COMMAND_NAME => return self.open_map(),
+            PROJECT_COMMAND_NAME => return self.open_project_map(),
             CHAT_COMMAND_NAME => return self.list_chats(),
             _ => {}
         }
@@ -329,8 +320,7 @@ impl Plugin {
         #[cfg(unix)]
         match sub {
             Subcommand::Home => return self.open_project(),
-            Subcommand::Map => return self.open_map(),
-            Subcommand::Plan => return self.open_plan(),
+            Subcommand::Project => return self.open_project_map(),
             Subcommand::Teams => return self.open_teams(false),
             Subcommand::Chat => return self.list_chats(),
             Subcommand::SignIn(agent) => return self.show_sign_ins(agent),

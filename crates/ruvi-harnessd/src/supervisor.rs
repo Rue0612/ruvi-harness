@@ -3,6 +3,7 @@
 //! dispatcher for `ruvi-harnessd` (Ruvi ADR 0015).
 
 use std::path::PathBuf;
+use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use collective::store::CollectiveStore;
@@ -134,6 +135,8 @@ pub struct Supervisor {
     pub(crate) help: HelpStore,
     /// What keeps the daemon alive.
     pub(crate) life: Lifetime,
+    /// How many times the plan of the project changed since the start.
+    pub(crate) plan_changes: Arc<AtomicU64>,
     /// What the services of all projects share.
     pub(crate) shared: SharedDir,
     /// The file `config` comes from.
@@ -184,6 +187,7 @@ impl Supervisor {
         Self {
             life: Lifetime::new(Arc::clone(agents.changes())),
             config_file: None,
+            plan_changes: Arc::default(),
             goals: Goals::new(Arc::clone(agents.changes()), team_files, areas),
             allowed: AllowedCommands::new(collective.data_dir()),
             requests: AccessRequests::default(),

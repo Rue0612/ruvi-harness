@@ -291,7 +291,7 @@ impl Plugin {
         if map {
             match self.waits.about(&agent) {
                 Some(about) => self.show_card(about),
-                None => self.open_map(),
+                None => self.open_project_map(),
             }
             return;
         }
@@ -315,7 +315,7 @@ impl Plugin {
     /// or shows the `map`.
     fn open_review(&self, id: String, map: bool) {
         if map {
-            return self.open_map();
+            return self.open_project_map();
         }
         let Some((project_root, session)) = self.project() else {
             return;
@@ -348,7 +348,7 @@ impl Plugin {
         let agent = self.chats.in_tab(tab.0);
         match agent.and_then(|agent| self.waits.about(&agent)) {
             Some(about) => self.show_card(about),
-            None => self.open_map(),
+            None => self.open_project_map(),
         }
     }
 

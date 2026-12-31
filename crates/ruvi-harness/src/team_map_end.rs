@@ -7,7 +7,9 @@ use std::path::Path;
 use serde_json::Value;
 
 use super::{Drawing, goal_id};
-use crate::agents_map_cards::{Cards, DEFAULT, INFO, MUTED, SEPARATOR, WARN, card_id, count, span};
+use crate::agents_map_cards::{
+    Cards, DEFAULT, MUTED, SEPARATOR, WARN, card_id, project_name, span,
+};
 use crate::team_list::{Area, in_area};
 
 /// Most lines over all the maps: Ruvi refuses more (`:help plugin-api`).
@@ -15,16 +17,10 @@ const MAX_EDGES: usize = 1024;
 
 impl Drawing<'_, '_> {
     /// The map, with its first line and the card to start on. Ruvi adds to
-    /// that line how many cards wait for the user.
+    /// that line how many cards wait for the user, and the names of the views.
     pub(super) fn finish(mut self, own: &Path) -> Cards {
-        let teams = self.scene.teams;
-        let goals = teams.goals.len();
-        let mut parts = vec![span(&count(goals, "goal"), DEFAULT)];
-        let areas = self.areas_of(own).len();
-        if areas > 0 {
-            parts.push(span(&count(areas, "team"), DEFAULT));
-        }
-        parts.push(span(&count(self.scene.agents.len(), "agent"), INFO));
+        self.set_views();
+        let mut parts = vec![span(&project_name(own), DEFAULT)];
         if self.left_out > 0 {
             parts.push(span(&format!("{} not shown", self.left_out), WARN));
         }
@@ -69,8 +65,11 @@ impl Drawing<'_, '_> {
     /// user.
     fn first(&self, own: &Path) -> Option<String> {
         let goals = self.goals_of(own);
-        let waits = |area: &&&Area| in_area(&goals, &area.id).iter().any(|g| g.needs() > 0);
-        let alone = self.alone_in(own);
+        let waits = |area: &&&Area| {
+            let of_goals = in_area(&goals, &area.id).iter().any(|g| g.needs() > 0);
+            of_goals || self.loose(area).counts().needs > 0
+        };
+        let alone = self.no_team(own);
         let agent = alone.iter().find(|agent| agent.waits());
         let agent = agent.map(|agent| agent.card_id());
         let mut here = goals.iter().filter(|goal| goal.areas.len() != 1);

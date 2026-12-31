@@ -11,6 +11,7 @@ use ruvi_harnessd::config::KeysConfig;
 use serde_json::{Value, json};
 
 use crate::agents_map_cards::{DEFAULT, INFO, MAX_TEXT, MUTED, OK, SEPARATOR, WARN, count, span};
+use crate::roadmap_cards::{Plan, Status};
 use crate::team_list::{Area, Goal, GoalState, Task, TaskState};
 use crate::team_map_clashes::clash_line;
 use crate::team_map_drafts::{PLAN, draft_actions, draft_goal_lines};
@@ -85,16 +86,27 @@ pub fn labelled(label: &str, text: &str, style: &str) -> Vec<Value> {
 }
 
 /// The project in the middle of its map, or beside this Ruvi's own.
-pub fn project_card(name: &str, goals: &[&Goal], agents: usize, needs: usize) -> Card {
+pub fn project_card(
+    name: &str,
+    goals: &[&Goal],
+    plan: Option<&Plan>,
+    agents: usize,
+    needs: usize,
+) -> Card {
     let (done, all) = goals.iter().fold((0, 0), |(done, all), goal| {
         (done + goal.done, all + goal.total())
     });
-    let running = count(agents, "agent");
-    let mut lines = vec![vec![span(
-        &format!("{}{SEPARATOR}{running}", count(goals.len(), "goal")),
-        MUTED,
-    )]];
-    if all > 0 {
+    let mut running = match agents {
+        0 => "no agents yet".to_owned(),
+        agents => count(agents, "agent"),
+    };
+    if !goals.is_empty() {
+        running = format!("{}{SEPARATOR}{running}", count(goals.len(), "goal"));
+    }
+    let mut lines = vec![vec![span(&running, MUTED)]];
+    if let Some(plan) = plan {
+        lines.push(tasks_bar(plan.count(Status::Done), plan.rows().len()));
+    } else if all > 0 {
         lines.push(vec![span(&format!("{done} of {all} tasks done"), MUTED)]);
     }
     if needs > 0 {
@@ -110,6 +122,24 @@ pub fn project_card(name: &str, goals: &[&Goal], agents: usize, needs: usize) ->
         lines,
         actions: Vec::new(),
     }
+}
+
+/// How many of `all` tasks are `done`, as a bar.
+pub fn tasks_bar(done: usize, all: usize) -> Vec<Value> {
+    let mut bar = span(&format!(" {done} of {all}"), MUTED);
+    bar["progress"] = json!({ "done": done, "total": all });
+    vec![bar]
+}
+
+/// What a team has besides its goals: agents and tasks of the plan.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Besides {
+    /// Its agents that work on no goal.
+    pub agents: usize,
+    /// The tasks of the plan that are left, those of its agents too.
+    pub tasks: usize,
+    /// How many of them wait for the user.
+    pub needs: usize,
 }
 
 /// How many agents work on `goal` in the team `area`, or in all of them.
@@ -130,11 +160,21 @@ pub enum On {
     Narrow,
 }
 
-/// A team with a goal: a folder.
-pub fn team_card(area: &Area, goals: &[&Goal], on: On) -> Card {
+/// A team with something to do: a folder.
+pub fn team_card(area: &Area, goals: &[&Goal], besides: &Besides, on: On) -> Card {
     let agents: usize = goals.iter().map(|g| working_in(g, Some(&area.id))).sum();
+    let agents = agents + besides.agents;
     let needs: usize = goals.iter().map(|goal| goal.needs()).sum();
-    let number = count(goals.len(), "goal");
+    let needs = needs + besides.needs;
+    let number = match (goals.len(), besides.tasks) {
+        (goals, 0) => count(goals, "goal"),
+        (0, tasks) => count(tasks, "task"),
+        (goals, tasks) => format!(
+            "{}{SEPARATOR}{}",
+            count(goals, "goal"),
+            count(tasks, "task")
+        ),
+    };
     let mut lines = Vec::new();
     let mut status = None;
     if on == On::Own {

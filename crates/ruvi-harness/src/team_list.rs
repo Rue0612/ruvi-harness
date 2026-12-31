@@ -123,6 +123,9 @@ pub struct Goal {
     pub max_tokens: Option<u64>,
     #[serde(default)]
     pub areas: Vec<InArea>,
+    /// The id of the task of the project's plan that it does.
+    #[serde(default)]
+    pub plan_task: Option<String>,
     /// Its number on the project's map, when that shows it.
     #[serde(default)]
     pub place: Option<u32>,

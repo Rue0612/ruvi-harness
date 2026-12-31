@@ -37,6 +37,7 @@ fn draw_with(agents: &[OnMap], teams: &Teams, places: &mut Places) -> Cards {
     let scene = Scene {
         agents,
         teams,
+        plan: &Plan::default(),
         elsewhere: &BTreeSet::new(),
         needs: &HashMap::new(),
         own: Some(Path::new("/p/ruvi")),
@@ -287,7 +288,7 @@ fn two_agents_in_one_worktree_share_a_card() {
     let card = agents[0].card_id();
     let shown: Vec<_> = map.nodes.iter().filter(|n| n["id"] == *card).collect();
     assert_eq!(shown.len(), 1);
-    assert_eq!(shown[0]["title"], "c-1");
+    assert_eq!(shown[0]["card"]["lines"][0][0]["text"], "c-1");
     assert_eq!(map.agents[&card].id, "c-1", "its menu is about that one");
     assert_eq!(map.edges.iter().filter(|e| e["to"] == *card).count(), 1);
     assert_eq!(map.summary.last().unwrap()["text"], "1 not shown");

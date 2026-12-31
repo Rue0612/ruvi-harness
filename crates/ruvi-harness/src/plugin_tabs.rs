@@ -51,7 +51,7 @@ impl Plugin {
     pub(super) fn home_action(&self, params: Value) {
         match self.home.action(params).as_deref() {
             Some(home::NEW_AGENT) => self.open_home(About::Agent, false),
-            Some(home::MAP) => self.open_map(),
+            Some(home::MAP) => self.open_project_map(),
             Some(home::WORKTREES) => self.list_worktrees(),
             Some(home::CHATS) => self.list_chats(),
             Some(home::MODELS) => self.show_models(None),
