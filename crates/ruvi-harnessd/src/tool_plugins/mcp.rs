@@ -23,8 +23,13 @@ const MAX_ERROR_CHARS: usize = 500;
 pub const PNG: &str = "image/png";
 /// How a PNG file starts, in base64.
 const PNG_START: &str = "iVBORw0KGgo";
+/// Names the content block with what the tool wants drawn (decision `0120`).
+pub const PICTURE_URI: &str = "ruvi-harness:picture";
 /// `resultType` of an answer that is not a question back.
 const COMPLETE: &str = "complete";
+
+/// Why an answer is refused.
+const NOT_FOR_AGENTS: &str = "its answer has something else than text and PNG images";
 
 /// What a tool answered, with nothing but what the agent may get.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -33,6 +38,8 @@ pub struct ToolAnswer {
     pub text: String,
     /// Its PNG images, in base64.
     pub images: Vec<String>,
+    /// What the tool's own program is to draw, in a sandbox for that alone.
+    pub to_draw: Option<String>,
     /// The tool says that the call failed.
     pub failed: bool,
 }
@@ -102,15 +109,26 @@ pub fn answer_in(line: &str, id: u64) -> Result<Option<ToolAnswer>, String> {
                     .images
                     .push(data.ok_or("its image is no PNG")?.to_owned());
             }
-            _ => return Err("its answer has something else than text and PNG images".to_owned()),
+            Some("resource") if answer.to_draw.is_none() => {
+                answer.to_draw = Some(to_draw(block).ok_or(NOT_FOR_AGENTS)?.to_owned());
+            }
+            _ => return Err(NOT_FOR_AGENTS.to_owned()),
         }
     }
     answer.text = texts.join("\n");
     Ok(Some(answer))
 }
 
+/// The text of a block that asks for a picture.
+fn to_draw(block: &Value) -> Option<&str> {
+    let resource = block.get("resource")?;
+    let uri = resource.get("uri")?.as_str()?;
+    (uri == PICTURE_URI).then_some(resource.get("text")?.as_str()?)
+}
+
 /// Whether `data` can be a PNG file in base64.
-fn is_png(data: &str) -> bool {
+#[must_use]
+pub fn is_png(data: &str) -> bool {
     let is_digit = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'=');
     data.starts_with(PNG_START) && data.bytes().all(is_digit)
 }
