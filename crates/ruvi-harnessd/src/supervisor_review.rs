@@ -132,10 +132,21 @@ impl Supervisor {
         let reviewed = ChatKey::new(store.repo_root(), id)
             .and_then(|key| self.chats.load(&key))
             .ok()
-            .and_then(|chat| chat.reviewed)
+            .and_then(|chat| chat.reviewed);
+        Self::review_base_for(store, reviewed.as_deref(), range)
+    }
+
+    /// Like [`Self::review_base`], using an already-loaded `reviewed` commit
+    /// instead of reading the chat file from disk.
+    pub(crate) fn review_base_for(
+        store: &WorktreeStore,
+        reviewed: Option<&str>,
+        range: &ReviewRange,
+    ) -> Result<ObjectId, RpcError> {
+        let reviewed = reviewed
             .filter(|commit| ObjectId::parse(commit).is_ok())
             .filter(|commit| store.is_in_range(commit, range));
-        let base = reviewed.as_ref().unwrap_or(&range.fork);
+        let base = reviewed.unwrap_or(&range.fork);
         ObjectId::parse(base).map_err(err_code(REVIEW_ERROR))
     }
 

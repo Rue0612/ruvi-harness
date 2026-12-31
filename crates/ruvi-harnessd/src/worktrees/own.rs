@@ -58,7 +58,7 @@ const KEEP_SUFFIX: &str = ".keep";
 /// The start copied last. The next one brings only what it does not have.
 const LATEST_REF: &str = "refs/ruvi/latest";
 /// Start of the refs that say where each agent started.
-const START_REFS: &str = "refs/ruvi/start/";
+pub(super) const START_REFS: &str = "refs/ruvi/start/";
 /// Start of the refs that say up to where each agent's work is here whole.
 const KEPT_REFS: &str = "refs/ruvi/kept/";
 
