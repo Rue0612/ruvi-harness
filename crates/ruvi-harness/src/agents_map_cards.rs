@@ -103,6 +103,11 @@ pub struct OnMap {
 }
 
 impl OnMap {
+    /// Whether it runs a turn, also one that waits for the user.
+    pub fn is_in_turn(&self) -> bool {
+        self.state != State::Idle
+    }
+
     /// An agent that another Ruvi has in its `project`.
     pub fn elsewhere(project: &Path, agent: other_ruvis_said::Agent) -> Self {
         Self {

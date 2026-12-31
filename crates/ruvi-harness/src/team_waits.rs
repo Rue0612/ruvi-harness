@@ -480,6 +480,7 @@ fn of_task(
         TaskState::Stuck => {
             let text = match task.closed().len() {
                 _ if task.fix.is_some() => format!("{}: a new text to read", task.id),
+                _ if task.is_stopped() => format!("{}: you stopped its agent", task.id),
                 0 | 1 => format!("{}: its agent gave up", task.id),
                 many => format!("{}: {many} agents gave up", task.id),
             };

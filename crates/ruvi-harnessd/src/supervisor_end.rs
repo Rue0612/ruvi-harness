@@ -33,7 +33,7 @@ const LEAVES: &str = "the harness's service restarts: send it again in a moment"
 
 /// The methods with which the user asks agents for work. The first of a day
 /// starts a new count of what they spend.
-const ASKS_FOR_WORK: [&str; 12] = [
+const ASKS_FOR_WORK: [&str; 15] = [
     "agent/prompt",
     "code/organize",
     "plan/answer",
@@ -43,6 +43,9 @@ const ASKS_FOR_WORK: [&str; 12] = [
     "team/approve",
     "team/go_on",
     "team/retry",
+    "team/go_on_agent",
+    "team/replace_agent",
+    "team/write",
     "team/answer",
     "team/allow",
     "team/accept",

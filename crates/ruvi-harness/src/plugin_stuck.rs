@@ -51,7 +51,11 @@ fn story(task: &Task) -> String {
 impl Doing {
     /// Asks what to do with a task that its agents gave up on.
     pub(super) async fn decide(self, task: Task, on_task: Value) {
-        let title = format!("{}: its agents gave up", task.id);
+        let title = if task.is_stopped() {
+            format!("{}: you stopped its agent", task.id)
+        } else {
+            format!("{}: its agents gave up", task.id)
+        };
         let last = task.closed().last().map(|closed| closed.agent.clone());
         let mut choices = vec![(NOTHING, "Nothing now")];
         let mut story = story(&task);
@@ -146,4 +150,4 @@ impl Doing {
 
 #[cfg(test)]
 #[path = "plugin_stuck_tests.rs"]
-mod tests;
+pub(super) mod tests;

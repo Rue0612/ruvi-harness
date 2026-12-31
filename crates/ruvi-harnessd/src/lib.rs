@@ -235,6 +235,8 @@ mod supervisor_team_decide;
 mod supervisor_team_review;
 mod supervisor_team_run;
 #[cfg(unix)]
+mod supervisor_team_steer;
+#[cfg(unix)]
 mod supervisor_team_suggest;
 #[cfg(unix)]
 mod supervisor_team_talk;
