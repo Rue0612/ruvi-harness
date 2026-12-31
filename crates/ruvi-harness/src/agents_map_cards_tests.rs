@@ -17,8 +17,7 @@ fn plain(
     new_key: &str,
 ) -> Cards {
     let plan = Plan::default();
-    let places = &mut Places::default();
-    cards(running, &plan, needs, own, &keys(new_key), places)
+    cards(running, &plan, needs, own, &keys(new_key))
 }
 
 fn agent(project: &str, id: &str, state: &str, task: Option<&str>, now: Option<&str>) -> Value {
@@ -65,7 +64,6 @@ fn three() -> Running {
 fn each_card_says_what_its_agent_does() {
     let map = plain(&three(), &HashMap::new(), Some(Path::new("/p/words")), "n");
     let shown: Vec<_> = map.nodes.iter().map(lines).collect();
-    assert_eq!(shown[0], ["3 agents", "1 needs you"]);
     assert_eq!(shown[1], ["c-1", "Turn ended"]);
     assert_eq!(shown[2], ["c-2", "Now: Read src/a.rs"]);
     assert_eq!(shown[3], ["c-3", "Needs you: Bash: cargo test"]);
@@ -98,7 +96,6 @@ fn what_this_ruvi_waits_for_counts_too_and_a_question_goes_first() {
     let map = plain(&three(), &needs, None, "n");
     assert_eq!(lines(&map.nodes[1])[1], "Needs you: review 1");
     assert_eq!(lines(&map.nodes[3])[1], "Needs you: Bash: cargo test");
-    assert_eq!(lines(&map.nodes[0])[1], "2 need you");
     assert_eq!(map.first, Some(card_id("a", Path::new("/wt/c-1"))));
 }
 
@@ -114,10 +111,10 @@ fn projects_come_with_their_agents_and_this_one_first() {
         .iter()
         .map(|n| n["title"].as_str().unwrap())
         .collect();
-    assert_eq!(titles, ["b", "d-1", "a", "a", "c-1"]);
-    let (beside, own_map) = (&map.nodes[2]["card"], &map.nodes[4]["card"]["map"]);
+    assert_eq!(titles, ["b", "a", "b", "d-1", "a", "c-1"]);
+    let (beside, own_map) = (&map.nodes[1]["card"], &map.nodes[5]["card"]["map"]);
     assert_eq!(beside["opens"], *own_map, "another project opens its own");
-    assert_eq!(lines(&map.nodes[1])[0], "No message yet");
+    assert_eq!(lines(&map.nodes[3])[0], "No message yet");
     let key = &map.nodes[0]["actions"][0]["key"];
     assert_eq!(*key, Value::Null, "Ruvi takes only a letter or digit");
 }
@@ -131,7 +128,8 @@ fn without_agents_the_project_offers_a_new_one() {
         "n",
     );
     assert_eq!(map.nodes.len(), 1);
-    assert_eq!(lines(&map.nodes[0]), ["no agents yet"]);
+    assert_eq!(map.nodes[0]["actions"][0]["id"], NEW);
+    assert_eq!(map.first.as_deref(), map.nodes[0]["id"].as_str());
     assert_eq!(words(&json!(map.summary)), "words");
 }
 

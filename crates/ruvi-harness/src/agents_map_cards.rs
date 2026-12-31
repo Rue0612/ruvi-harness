@@ -20,10 +20,8 @@ use crate::outcome::Agent;
 use crate::roadmap_cards::Plan;
 use crate::roadmap_keep::Keeps;
 use crate::team_list::{OnTeam, Teams};
-use crate::team_map::{self, Born, Scene};
+use crate::team_map::{self, Scene};
 use crate::team_map_cards;
-use crate::team_places::Places;
-use crate::team_tidy::Tidy;
 use crate::waits_on_map::Scopes;
 
 /// What the cards send for `<CR>` on an agent, and for a new one.
@@ -209,18 +207,16 @@ pub struct Cards {
     pub teams: HashMap<String, OnTeam>,
     /// All the text of each task of the plan, by its card.
     pub tasks: HashMap<String, String>,
+    /// What each task of a goal does, by the goal's card.
+    pub steps: HashMap<String, String>,
     /// What the cards with work can be in the plan.
     pub keeps: Keeps,
     /// The cards that are folders of the timeline, in order.
     pub folders: Vec<String>,
     /// The file of the decision of each card that is one.
     pub decisions: HashMap<String, PathBuf>,
-    /// Places picked for new cards, for the daemon to keep.
-    pub born: Vec<Born>,
     /// What waits is shown for these cards.
     pub scopes: Scopes,
-    /// The project's map, to tidy it.
-    pub tidy: Option<Tidy>,
 }
 
 pub fn span(text: &str, style: &str) -> Value {
@@ -251,14 +247,13 @@ pub fn card_key(key: &str) -> Option<char> {
 /// The cards of `running` and of the tasks in the `plan` of `own`, this Ruvi's
 /// project, which shows even without agents. `needs` says what agents need from
 /// the user in this Ruvi. A key of `keys` works when Ruvi can take it as a
-/// card's key. The cards stay in their `places`.
+/// card's key.
 pub fn cards(
     running: &Running,
     plan: &Plan,
     needs: &HashMap<Agent, String>,
     own: Option<&Path>,
     keys: &KeysConfig,
-    places: &mut Places,
 ) -> Cards {
     let mut agents = running.agents.clone();
     for agent in &mut agents {
@@ -280,7 +275,7 @@ pub fn cards(
         keys,
         new: &new,
     };
-    team_map::cards(&scene, places)
+    team_map::cards(&scene)
 }
 
 /// The name of the directory of a project.

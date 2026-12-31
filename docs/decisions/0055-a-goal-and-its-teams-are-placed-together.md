@@ -1,6 +1,6 @@
 # 0055. A goal and its new teams are placed together
 
-Accepted, 2026-12-26. Changes how [0050](./0050-a-new-card-picks-its-place.md) picks a place; the places are still kept the same way, and no card moves.
+Accepted, 2026-12-26. Replaced by [0136](./0136-the-project-and-its-teams-are-open-folders.md). Changes how [0050](./0050-a-new-card-picks-its-place.md) picks a place; the places are still kept the same way, and no card moves.
 
 **Decision:** when a goal shows on the project's map, the plugin tries free places for it together with those of the teams it brings, and takes the set with which the whole map reads best. It judges a map with a small line model of its own: a card is one point of a grid and a gap another, and a line costs its length, its corners and the lines it crosses. A team that comes with no goal of the map is judged the same way.
 

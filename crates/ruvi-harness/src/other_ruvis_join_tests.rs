@@ -9,7 +9,6 @@ use super::*;
 use crate::agents_map_cards::{Cards, OPEN, cards};
 use crate::other_ruvis_said::Agent;
 use crate::roadmap_cards::Plan;
-use crate::team_places::Places;
 
 fn there(agents: &[(&str, State)], pending: &[Waits]) -> There {
     let agents = agents.iter().map(|(id, state)| Agent {
@@ -51,14 +50,7 @@ fn running(goals: &Value) -> Running {
 fn map(running: &Running) -> Cards {
     let (keys, needs) = (KeysConfig::default(), HashMap::new());
     let own = Some(Path::new("/p/own"));
-    cards(
-        running,
-        &Plan::default(),
-        &needs,
-        own,
-        &keys,
-        &mut Places::default(),
-    )
+    cards(running, &Plan::default(), &needs, own, &keys)
 }
 
 fn card<'a>(map: &'a Cards, title: &str) -> &'a Value {

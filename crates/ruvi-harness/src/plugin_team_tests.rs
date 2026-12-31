@@ -288,7 +288,7 @@ async fn a_thing_of_the_list_and_its_chat_go_to_the_card() {
     let focus = until(&mut rig, "ui/flow/focus").await;
     let nodes = map["nodes"].as_array().unwrap();
     let card = nodes.iter().find(|node| node["id"] == focus["node"]);
-    assert_eq!(card.unwrap()["title"], "n");
+    assert_eq!(card.unwrap()["title"], "c-5");
 
     rig.plugin.pending_open(json!({ "id": id }));
     until(&mut rig, "tab/focus").await;
