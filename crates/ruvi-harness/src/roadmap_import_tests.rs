@@ -28,6 +28,23 @@ fn many_long_stages_still_fit_in_the_question() {
     assert!(asked.message.ends_with("\n490 in other stages"));
 }
 
+/// Against a real daemon.
+#[tokio::test]
+async fn the_decisions_of_the_project_are_listed() {
+    let daemon = Daemon::new();
+    let source = Source {
+        root: daemon.root(),
+        socket: daemon.socket().into(),
+    };
+    assert_eq!(source.decisions().await.unwrap().all(), 0);
+    let dir = daemon.root().join("docs/decisions");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("0107-a-plan.md"), "# 0107. The plan\n").unwrap();
+    let read = source.decisions().await.unwrap();
+    assert_eq!(read.decisions[0].number, "0107");
+    assert_eq!(read.decisions[0].path, "docs/decisions/0107-a-plan.md");
+}
+
 /// Against a real daemon: the copy adds nothing without the user's yes.
 #[tokio::test]
 async fn the_tasks_are_added_only_with_a_yes() {

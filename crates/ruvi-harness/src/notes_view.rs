@@ -3,7 +3,7 @@
 //! one the cursor is on.
 
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use ruvi_harnessd::agent_confirm::DIALOG_MESSAGE_LIMIT;
 use ruvi_harnessd::agent_memory_kept::KeptNote;
@@ -12,8 +12,7 @@ use ruvi_harnessd::config::KeysConfig;
 use ruvi_harnessd::hidden_chars::show_hidden;
 use ruvi_plugin_sdk::protocol::{
     ConfirmChoice, ConfirmKind, Level, Style, UiConfirmParams, UiConfirmResult,
-    UiFieldSubmitParams, UiKeyParams, UiOpenResult, UiResizedParams, UiUpdateParams, View,
-    ViewField, ViewId, ViewKind, ViewRef, methods,
+    UiFieldSubmitParams, UiKeyParams, UiUpdateParams, View, ViewField, ViewId, ViewKind, methods,
 };
 use ruvi_plugin_sdk::tokio::host::Host;
 use serde::Deserialize;
@@ -26,6 +25,7 @@ use crate::models_view::ask;
 use crate::notes_edit::{Changed, Edits};
 use crate::notes_review::NoteFiles;
 use crate::notes_view_rows::{details, has, titles};
+use crate::singleton_float::{self, FloatState};
 
 /// What the menu sends for its line.
 pub const NOTES: &str = "notes";
@@ -163,6 +163,28 @@ impl Open {
     }
 }
 
+impl FloatState for Open {
+    fn view_id(&self) -> ViewId {
+        ViewId(self.view)
+    }
+
+    fn set_view_id(&mut self, id: ViewId) {
+        self.view = id.0;
+    }
+
+    fn cols(&self) -> Option<u16> {
+        self.cols
+    }
+
+    fn set_cols(&mut self, cols: Option<u16>) {
+        self.cols = cols;
+    }
+
+    fn render(&mut self) -> View {
+        self.view()
+    }
+}
+
 /// The question before `note` is deleted. No key says yes at once, and
 /// closing it keeps the note.
 fn question(note: &KeptNote) -> UiConfirmParams {
@@ -201,8 +223,7 @@ pub struct NotesView {
 
 impl NotesView {
     fn lock(&self) -> MutexGuard<'_, Option<Open>> {
-        // A panic while holding the lock leaves the state usable.
-        self.open.lock().unwrap_or_else(PoisonError::into_inner)
+        singleton_float::lock(&self.open)
     }
 
     /// Does `work` on the window `view`, while it is open.
@@ -217,7 +238,7 @@ impl NotesView {
             Ok(notes) => notes,
             Err(problem) => return tell(host, Level::Error, problem).await,
         };
-        let mut open = Open {
+        let open = Open {
             view: 0,
             cols: None,
             of,
@@ -227,39 +248,14 @@ impl NotesView {
             goes_to: note,
             busy: false,
         };
-        let shown = open.view();
-        let opened = host.request::<_, UiOpenResult>(methods::UI_OPEN, &shown);
-        match opened.await {
-            Ok(UiOpenResult { view, cols, .. }) => {
-                open.view = view.0;
-                *self.lock() = Some(open);
-                if let Some(cols) = cols {
-                    self.lay_out(host, view.0, cols);
-                }
-            }
-            Err(err) => tell(host, Level::Error, err.message).await,
+        if let Some((view, cols)) = singleton_float::show(&self.open, host, open).await {
+            singleton_float::lay_out(&self.open, host, view, cols);
         }
     }
 
     /// Takes a `ui/resized`.
     pub fn resized(&self, host: &Host, params: &Value) {
-        if let Ok(params) = UiResizedParams::deserialize(params) {
-            self.lay_out(host, params.view.0, params.cols);
-        }
-    }
-
-    /// Draws the window again for `cols` columns, when `view` is its own and
-    /// that changes a line.
-    fn lay_out(&self, host: &Host, view: u64, cols: u16) {
-        let changes = self.on(view, |open| {
-            let before = open.view().lines;
-            open.cols = Some(cols);
-            open.view().lines != before
-        });
-        if changes == Some(true) {
-            let (this, host) = (self.clone(), host.clone());
-            tokio::spawn(async move { this.draw(&host, view).await });
-        }
+        singleton_float::resized(&self.open, host, params);
     }
 
     /// Takes a `ui/key`. `false` when it isn't of this window.
@@ -344,8 +340,7 @@ impl NotesView {
             return self.draw(host, view).await;
         }
         self.lock().take_if(|open| open.view == view);
-        let view = ViewRef { view: ViewId(view) };
-        let _ = host.request::<_, Value>(methods::UI_CLOSE, &view).await;
+        singleton_float::close(host, ViewId(view)).await;
     }
 
     /// Takes a `review/resolved`. Returns whether it was about a note that
@@ -356,13 +351,12 @@ impl NotesView {
         };
         let (this, host) = (self.clone(), host.clone());
         tokio::spawn(async move {
-            let Some(Changed { of, id, told }) = finished.send().await else {
-                return;
-            };
+            let Changed { of, id, told } = finished.send().await;
             this.show(&host, of, Some(id)).await;
             match told {
-                Ok(told) => tell(&host, Level::Info, told).await,
-                Err(why) => tell(&host, Level::Warn, why).await,
+                Some(Ok(told)) => tell(&host, Level::Info, told).await,
+                Some(Err(why)) => tell(&host, Level::Warn, why).await,
+                None => {}
             }
         });
         true
@@ -415,9 +409,7 @@ impl NotesView {
 
     /// Takes a `ui/closed`. Whether it was this window.
     pub fn closed(&self, params: &Value) -> bool {
-        let closed = ViewRef::deserialize(params);
-        closed
-            .is_ok_and(|ViewRef { view }| self.lock().take_if(|open| open.view == view.0).is_some())
+        singleton_float::closed(&self.open, params).is_some()
     }
 }
 

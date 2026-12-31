@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
+use ruvi_harnessd::proofs::GATES_NODE_ID;
 use ruvi_plugin_sdk::tokio::host::Host;
 use serde_json::{Value, json};
 use tokio::sync::Mutex as Turn;
@@ -16,13 +17,10 @@ use crate::review::Work;
 use crate::review_heads::{Agent, lock};
 #[cfg(test)]
 use crate::review_proofs::AGAIN_TITLE;
-use crate::review_proofs::{
-    OpenedReview, PROOF_LOG_ACTION_ID, PROOF_RETRY_ACTION_ID, ProofResult, again_node,
-    open_log_view, proof_change, prove,
-};
+use crate::review_proofs::{OpenedReview, PROOF_RETRY_ACTION_ID, again_node, proof_change, prove};
 use crate::review_rejoin::{
     REJOIN_ACTION_ID, RejoinOutcome, StaleReason, apply_opened_change, clear_stale_ui, flow_update,
-    nodes_patch, rejoin, replace_opened, resolve, show_stale, update_shown,
+    nodes_patch, rejoin, replace_opened, show_stale,
 };
 use crate::review_stop::{new_run, stop, stop_if_outdated};
 use crate::review_words::{WRITING, ask};
@@ -44,8 +42,6 @@ struct Waiting {
     running: Option<(String, u64)>,
     /// The nodes its last tests put on the map.
     shown: BTreeSet<String>,
-    /// Unclipped proof error lines from the most recent proof run.
-    proof_errors: Vec<String>,
 }
 
 impl Waiting {
@@ -56,9 +52,11 @@ impl Waiting {
         }
     }
 
-    /// Returns the open map while tests may run; otherwise ends testing.
+    /// Returns the open map while tests may run; otherwise ends testing. A
+    /// join has the review tested when it ends, with the files it found.
     fn active_flow(&mut self) -> Option<Value> {
         if !self.stale
+            && !self.joining
             && let Some(flow) = self.flow.clone()
         {
             return Some(flow);
@@ -95,7 +93,6 @@ impl Tests {
             stale: false,
             running: None,
             shown: BTreeSet::new(),
-            proof_errors: Vec::new(),
             opened: Arc::new(opened),
         };
         let review = waiting.opened.review;
@@ -170,14 +167,15 @@ impl Tests {
     /// The files of `work` that an open review of its project changes too.
     pub(crate) fn also_changed(&self, work: &Work) -> BTreeSet<String> {
         let (root, _) = resolve((work.target.project_root.clone(), String::new()));
-        let own: BTreeSet<&str> = work.plan.changes.iter().map(|c| c.path.as_str()).collect();
-        lock(&self.0)
-            .open
-            .values()
-            .filter(|other| other.agent.0 == root)
-            .flat_map(|other| other.opened.work.plan.changes.iter().map(|c| &c.path))
-            .filter(|path| own.contains(path.as_str()))
-            .cloned()
+        let paths = |work: &Work| -> BTreeSet<String> {
+            let changes = work.plan.changes.iter();
+            changes.map(|change| change.path.clone()).collect()
+        };
+        let own = paths(work);
+        let state = lock(&self.0);
+        let open = state.open.values().filter(|other| other.agent.0 == root);
+        open.flat_map(|other| paths(&other.opened.work))
+            .filter(|path| own.contains(path))
             .collect()
     }
 
@@ -223,22 +221,15 @@ impl Tests {
         }
     }
 
-    /// Takes a `ui/flow/action` of an open review's walkthrough: Rejoin,
-    /// View proof log, or Retry proofs.
+    /// Takes a `ui/flow/action` of an open review's walkthrough: Rejoin
+    /// or Retry proofs.
     pub(crate) fn action(&self, host: &Host, params: &Value) {
         let flow = &params["flow"];
         match params["action"].as_str() {
             Some(REJOIN_ACTION_ID) => {
-                if let Some((review, _)) = self.flow_state(flow) {
+                if let Some(review) = self.review_of(flow) {
                     self.again(host, &[review]);
                 }
-            }
-            Some(PROOF_LOG_ACTION_ID) => {
-                let Some((review, errors)) = self.flow_state(flow) else {
-                    return;
-                };
-                let host = host.clone();
-                tokio::spawn(async move { open_log_view(&host, review, &errors).await });
             }
             Some(PROOF_RETRY_ACTION_ID) => {
                 let review = lock(&self.0)
@@ -257,13 +248,12 @@ impl Tests {
         }
     }
 
-    fn flow_state(&self, flow: &Value) -> Option<(u64, Vec<String>)> {
+    /// The review whose map is `flow`.
+    fn review_of(&self, flow: &Value) -> Option<u64> {
         let state = lock(&self.0);
-        state
-            .open
-            .iter()
-            .find(|(_, w)| w.flow.as_ref() == Some(flow))
-            .map(|(&id, w)| (id, w.proof_errors.clone()))
+        let mut open = state.open.iter();
+        open.find(|(_, w)| w.flow.as_ref() == Some(flow))
+            .map(|(&id, _)| id)
     }
 
     /// Joins `review` until it is up to date, and has it tested unless rejoin
@@ -410,17 +400,13 @@ impl Tests {
             let Some((opened, flow, run, wanted)) = self.begin(review) else {
                 return;
             };
-            let ProofResult {
-                nodes,
-                groups,
-                errors,
-            } = prove(host, &opened, &run).await;
+            let (nodes, groups) = prove(host, &opened, &run).await;
             // Read again: the agent may have explained the nodes since.
             if let Some(opened) = self.finished(review, wanted) {
-                let Some(gone) = self.show(review, &nodes, errors) else {
+                let Some(gone) = self.show(review, &nodes) else {
                     return;
                 };
-                let change = proof_change(&opened, nodes, &groups, gone);
+                let change = proof_change(&opened, &flow, nodes, &groups, gone);
                 flow_update(host, &flow, &change).await;
             }
             if self.tested(review, wanted) {
@@ -430,7 +416,8 @@ impl Tests {
     }
 
     /// The map of `review`, its agent's turn, and whether the map has
-    /// results. Without a map or when stale, its tests end.
+    /// results. Without a map, when stale or while it is joined, its
+    /// tests end.
     fn next(&self, review: u64) -> Option<(Value, Arc<Turn<()>>, bool)> {
         let mut state = lock(&self.0);
         let waiting = state.open.get_mut(&review)?;
@@ -442,7 +429,7 @@ impl Tests {
 
     /// Notes that the tests of `review` start: the review as it is now, its
     /// map, the name of the run and which state of the files it is of.
-    /// Without a map or when stale its tests end.
+    /// Without a map, when stale or while it is joined, its tests end.
     fn begin(&self, review: u64) -> Option<(Arc<OpenedReview>, Value, String, u64)> {
         let mut state = lock(&self.0);
         let waiting = state.open.get_mut(&review)?;
@@ -476,13 +463,21 @@ impl Tests {
         Some((Arc::clone(&waiting.opened), waiting.wanted))
     }
 
-    /// Notes that `nodes` are on the map now, stores full `errors`, and returns
-    /// the ids of the nodes the run before put there and this one did not.
-    fn show(&self, review: u64, nodes: &[Value], errors: Vec<String>) -> Option<BTreeSet<String>> {
+    /// Notes that `nodes` are on the map now, and returns the ids of the ones
+    /// the run before put there and this one did not.
+    fn show(&self, review: u64, nodes: &[Value]) -> Option<BTreeSet<String>> {
         let mut state = lock(&self.0);
         let waiting = state.open.get_mut(&review)?;
-        waiting.proof_errors = errors;
-        Some(update_shown(&mut waiting.shown, nodes))
+        let now: BTreeSet<String> = nodes
+            .iter()
+            .filter_map(|node| node["id"].as_str().map(str::to_owned))
+            .collect();
+        // The box that said "testing again" takes the place of the checks.
+        let mut before = std::mem::replace(&mut waiting.shown, now.clone());
+        if !before.is_empty() {
+            before.insert(GATES_NODE_ID.to_owned());
+        }
+        Some(before.difference(&now).cloned().collect())
     }
 
     /// Whether nothing changed since `wanted` (or the review became stale);
@@ -493,6 +488,11 @@ impl Tests {
             !waiting.testing
         })
     }
+}
+
+/// `agent` with its project's folder without symbolic links.
+fn resolve((root, id): Agent) -> Agent {
+    (root.canonicalize().unwrap_or(root), id)
 }
 
 #[cfg(test)]

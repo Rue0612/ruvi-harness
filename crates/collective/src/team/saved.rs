@@ -17,6 +17,8 @@ pub(super) struct SavedTeam {
     paused: Option<String>,
     #[serde(default)]
     agreements: BTreeMap<String, Agreement>,
+    #[serde(default)]
+    said: Vec<String>,
 }
 
 /// Why a saved team can't go on.
@@ -43,6 +45,7 @@ impl TryFrom<SavedTeam> for Team {
             work: saved.work,
             paused: saved.paused,
             agreements: saved.agreements,
+            said: saved.said,
             ..new
         })
     }

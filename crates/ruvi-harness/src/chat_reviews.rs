@@ -30,7 +30,7 @@ impl Chats {
     /// Takes a `ui/flow/action` of a review's walkthrough.
     pub fn flow_action(&self, host: &Host, params: &Value) {
         if let Some(reviews) = &self.reviews {
-            reviews.mutations.action(host, params);
+            reviews.checks.action(host, params);
             reviews.tests.action(host, params);
         }
     }
@@ -38,7 +38,7 @@ impl Chats {
     /// Takes a `ui/flow/closed`.
     pub fn flow_closed(&self, params: &Value) {
         if let Some(reviews) = &self.reviews {
-            reviews.mutations.closed(params);
+            reviews.checks.closed(params);
             reviews.tests.closed(params);
         }
     }

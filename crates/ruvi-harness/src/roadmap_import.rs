@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use crate::agents_map_cards::{MAX_TEXT, count};
 use crate::daemon::Daemon;
 use crate::models_view::ask;
-use crate::roadmap_cards::Row;
+use crate::roadmap_cards::{Decisions, Row};
 
 const TASKS_FILE: &str = "TASKS.md";
 const ADD: &str = "add";
@@ -61,6 +61,11 @@ impl Source {
     pub async fn read(&self) -> Result<Vec<Row>, String> {
         let read: Read = self.call("roadmap/read", json!({})).await?;
         Ok(read.tasks)
+    }
+
+    /// The project's decisions (decision `0129`).
+    pub async fn decisions(&self) -> Result<Decisions, String> {
+        self.call("roadmap/decisions", json!({})).await
     }
 
     /// Shows the tasks of the project's list that the plan doesn't have, and

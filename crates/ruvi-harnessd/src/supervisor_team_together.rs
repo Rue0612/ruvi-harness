@@ -109,7 +109,7 @@ impl Supervisor {
         let task = plan.task(&together.task).ok_or("no such task")?;
         let store = open(self, &tests.root)?;
         let started = together.works.last().ok_or("no work to test")?;
-        let mut reader = self.object_reader(&store).map_err(|(_, err)| err)?;
+        let mut reader = self.shared_store_reader(&store);
         let listing = files_of(&mut reader, &started.head)?;
         let known = || {
             let planned = plan.tasks.iter().flat_map(planned_paths);
@@ -150,7 +150,7 @@ impl Supervisor {
         onto: &str,
         works: &[Code],
     ) -> Result<Result<String, Vec<Held>>, String> {
-        let reader = self.object_reader(store).map_err(|(_, err)| err)?;
+        let reader = self.shared_store_reader(store);
         let mut joiner = self.joiner(reader).map_err(|(_, err)| err)?;
         let mut current = onto.to_owned();
         for work in works {

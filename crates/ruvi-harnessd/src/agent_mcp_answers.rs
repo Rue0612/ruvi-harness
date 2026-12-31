@@ -54,6 +54,7 @@ impl AgentCapsuleTools {
             text,
             images,
             failed,
+            to_draw: _,
         } = match result {
             Ok(answer) => answer,
             Err(line) => return tool_error(&line),

@@ -16,7 +16,9 @@ use agent_client_protocol_schema::v1::{
 };
 use ruvi_harness_sandbox::ExecutionMode;
 use ruvi_harnessd::backend::acp::AcpBackend;
-use ruvi_harnessd::backend::driver::{DRIVER_PROTOCOL_VERSION, DriverBackend, methods};
+use ruvi_harnessd::backend::driver::{
+    CONVERSATION_LOST, DRIVER_PROTOCOL_VERSION, DriverBackend, methods,
+};
 use ruvi_harnessd::backend::stdio::{JSONRPC_VERSION, MAX_JSONRPC_LINE_BYTES};
 use ruvi_harnessd::backend::{
     AgentBackend, AgentEvent, BackendError, BackendKind, PromptRequest, QuotaExhaustedEvent,
@@ -34,10 +36,11 @@ fn main() {
     test_acp_happy_path_and_fail_closed_permission();
     test_acp_maps_429_error_to_quota_exhausted();
     test_driver_protocol_fork_and_quota_exhausted();
+    test_driver_tells_a_lost_conversation_apart();
     test_stdio_rejects_oversized_frame();
     test_stdio_times_out_on_hung_backend();
     test_stdio_rejects_batch_array();
-    println!("backend_protocols: all 6 integration checks passed");
+    println!("backend_protocols: all 7 integration checks passed");
 }
 
 /// This test binary, playing `role`.
@@ -208,6 +211,41 @@ fn test_stdio_rejects_batch_array() {
     );
 }
 
+/// Prompt of a turn that already said something when it failed.
+const MIDWAY: &str = "midway";
+
+/// It answers every prompt with the error of a lost conversation.
+fn probe_lost(reader: &mut BufReader<std::io::StdinLock<'_>>, writer: &mut impl Write) {
+    while let Some(msg) = read_rpc(reader) {
+        if msg["params"]["prompt"] == MIDWAY {
+            let event = json!({ "type": "text_delta", "text": "one" });
+            let note = json!({ "jsonrpc": "2.0", "method": methods::EVENT, "params": event });
+            writeln!(writer, "{note}").unwrap();
+        }
+        let error = json!({ "code": CONVERSATION_LOST, "message": "gone" });
+        let answer = json!({ "jsonrpc": "2.0", "id": msg["id"], "error": error });
+        writeln!(writer, "{answer}").unwrap();
+        let _ = writer.flush();
+    }
+}
+
+/// Only a turn that did nothing may go out again.
+fn test_driver_tells_a_lost_conversation_apart() {
+    let mut backend = DriverBackend::new("any", in_role("driver_lost"));
+    let mut fails = |prompt: &str| {
+        let request = PromptRequest {
+            extra_usage: false,
+            images: Vec::new(),
+            session_id: "s-1".to_owned(),
+            prompt: prompt.to_owned(),
+            mode: ExecutionMode::Build,
+        };
+        backend.send_prompt(&request).unwrap_err()
+    };
+    assert!(matches!(fails("go"), BackendError::ConversationLost(why) if why == "gone"));
+    assert!(matches!(fails(MIDWAY), BackendError::RpcError { .. }));
+}
+
 fn run_probe_role(role: &str) {
     let stdin = std::io::stdin();
     let stdout = std::io::stdout();
@@ -217,6 +255,7 @@ fn run_probe_role(role: &str) {
     match role {
         "acp_ok" => probe_acp(&mut reader, &mut writer, false),
         "acp_quota" => probe_acp(&mut reader, &mut writer, true),
+        "driver_lost" => probe_lost(&mut reader, &mut writer),
         "driver_ok" => probe_driver(&mut reader, &mut writer),
         "oversized" => {
             let line = "a".repeat(MAX_JSONRPC_LINE_BYTES + 128);

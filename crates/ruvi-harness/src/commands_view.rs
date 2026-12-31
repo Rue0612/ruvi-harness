@@ -3,13 +3,15 @@
 //! only this window and the answer to an agent's request change it.
 
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard};
 
+use ruvi_harnessd::agent_confirm::DIALOG_MESSAGE_LIMIT;
+use ruvi_harnessd::backend::permission::cut_chars;
 use ruvi_harnessd::config::KeysConfig;
 use ruvi_harnessd::hidden_chars::show_hidden;
 use ruvi_plugin_sdk::protocol::{
-    Level, Span, Style, UiFieldSubmitParams, UiKeyParams, UiOpenResult, UiResizedParams,
-    UiUpdateParams, View, ViewField, ViewId, ViewKind, ViewRef, methods,
+    ConfirmChoice, ConfirmKind, Level, Span, Style, UiConfirmParams, UiConfirmResult,
+    UiFieldSubmitParams, UiKeyParams, UiUpdateParams, View, ViewField, ViewId, ViewKind, methods,
 };
 use ruvi_plugin_sdk::tokio::host::Host;
 use serde::Deserialize;
@@ -20,6 +22,7 @@ use crate::daemon::Daemon;
 use crate::fit;
 use crate::mode::{choices, span, view_key};
 use crate::models_view::ask;
+use crate::singleton_float::{self, FloatState};
 
 /// What the menu sends for its line.
 pub const COMMANDS: &str = "commands";
@@ -36,6 +39,7 @@ const HOW: &str = "One program and its arguments. No shell reads it.";
 /// page of the field, where the only line goes back.
 const ADD: &str = "add";
 const REMOVE: &str = "remove";
+const KEEP: &str = "keep";
 const BACK: &str = "back";
 const CHOOSE_KEY: &str = "<CR>";
 /// Between a command and since when it is allowed.
@@ -145,10 +149,13 @@ impl Open {
         let (lines, field) = self.lines();
         let (lines, rows): (Vec<_>, Vec<_>) = lines.into_iter().unzip();
         let keys = match self.page {
-            Page::List => vec![
-                view_key(&self.keys.add_command, ADD, "add"),
-                view_key(&self.keys.remove_command, REMOVE, "remove"),
-            ],
+            Page::List => {
+                let mut shown = vec![view_key(&self.keys.add_command, ADD, "add")];
+                if !self.commands.is_empty() {
+                    shown.push(view_key(&self.keys.remove_command, REMOVE, "remove"));
+                }
+                shown
+            }
             Page::Add { .. } => vec![view_key(CHOOSE_KEY, BACK, "back")],
         };
         View {
@@ -186,6 +193,55 @@ impl Open {
     }
 }
 
+impl FloatState for Open {
+    fn view_id(&self) -> ViewId {
+        ViewId(self.view)
+    }
+
+    fn set_view_id(&mut self, id: ViewId) {
+        self.view = id.0;
+    }
+
+    fn cols(&self) -> Option<u16> {
+        self.cols
+    }
+
+    fn set_cols(&mut self, cols: Option<u16>) {
+        self.cols = cols;
+    }
+
+    fn render(&mut self) -> View {
+        self.view()
+    }
+}
+
+/// The question before `command` is removed. No key says yes at once, and
+/// closing it keeps the command.
+fn question(command: &str) -> UiConfirmParams {
+    let command = show_hidden(command);
+    let choice = |id: &str, label: &str, shortcut| ConfirmChoice {
+        id: id.to_owned(),
+        label: label.to_owned(),
+        shortcut,
+    };
+    UiConfirmParams {
+        title: "Remove this command?".to_owned(),
+        message: cut_chars(
+            &format!("{command}\n\nAgents will have to ask again before running it."),
+            DIALOG_MESSAGE_LIMIT,
+        ),
+        choices: vec![
+            choice(KEEP, "Keep it", Some('k')),
+            choice(REMOVE, "Remove", None),
+        ],
+        kind: ConfirmKind::Caution,
+        cancel_id: Some(KEEP.to_owned()),
+        default_id: Some(KEEP.to_owned()),
+        approve_id: None,
+        chat: None,
+    }
+}
+
 /// The window, when it is open.
 #[derive(Clone, Default)]
 pub struct CommandsView(Arc<Mutex<Option<Open>>>);
@@ -204,8 +260,7 @@ async fn call(
 
 impl CommandsView {
     fn lock(&self) -> MutexGuard<'_, Option<Open>> {
-        // A panic while holding the lock leaves the state usable.
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        singleton_float::lock(&self.0)
     }
 
     /// Opens the window for the project at `root`.
@@ -214,7 +269,7 @@ impl CommandsView {
             Ok(commands) => commands,
             Err(problem) => return tell(host, Level::Error, problem).await,
         };
-        let mut open = Open {
+        let open = Open {
             view: 0,
             cols: None,
             socket,
@@ -224,47 +279,14 @@ impl CommandsView {
             page: Page::List,
             busy: false,
         };
-        let view = open.view();
-        match host
-            .request::<_, UiOpenResult>(methods::UI_OPEN, &view)
-            .await
-        {
-            Ok(UiOpenResult {
-                view: ViewId(view),
-                cols,
-                ..
-            }) => {
-                open.view = view;
-                *self.lock() = Some(open);
-                if let Some(cols) = cols {
-                    self.lay_out(host, view, cols);
-                }
-            }
-            Err(err) => tell(host, Level::Error, err.message).await,
+        if let Some((view, cols)) = singleton_float::show(&self.0, host, open).await {
+            singleton_float::lay_out(&self.0, host, view, cols);
         }
     }
 
     /// Takes a `ui/resized`.
     pub fn resized(&self, host: &Host, params: &Value) {
-        if let Ok(params) = serde_json::from_value::<UiResizedParams>(params.clone()) {
-            self.lay_out(host, params.view.0, params.cols);
-        }
-    }
-
-    /// Draws the window again for `cols` columns, when `view` is its own and
-    /// that changes a line.
-    fn lay_out(&self, host: &Host, view: u64, cols: u16) {
-        let mut open = self.lock();
-        let Some(shown) = open.as_mut().filter(|open| open.view == view) else {
-            return;
-        };
-        let before = shown.view().lines;
-        shown.cols = Some(cols);
-        if shown.view().lines == before {
-            return;
-        }
-        let (this, host) = (self.clone(), host.clone());
-        tokio::spawn(async move { this.draw(&host, view).await });
+        singleton_float::resized(&self.0, host, params);
     }
 
     /// Takes a `ui/key`. `false` when it isn't of this window.
@@ -302,11 +324,24 @@ impl CommandsView {
         let (this, host) = (self.clone(), host.clone());
         tokio::spawn(async move {
             match removed {
-                Some(command) => this.change(&host, view, "access/remove", command).await,
+                Some(command) => this.remove(&host, view, command).await,
                 None => this.draw(&host, view).await,
             }
         });
         true
+    }
+
+    /// Removes `command` when the user says yes.
+    async fn remove(&self, host: &Host, view: u64, command: String) {
+        let answer = host
+            .request::<_, UiConfirmResult>(methods::UI_CONFIRM, &question(&command))
+            .await;
+        let yes = matches!(answer, Ok(result) if result.choice.as_deref() == Some(REMOVE));
+        if yes {
+            self.change(host, view, "access/remove", command).await;
+        } else {
+            self.draw(host, view).await;
+        }
     }
 
     /// Takes the text of the field. `false` when it isn't of this window.
@@ -380,10 +415,7 @@ impl CommandsView {
 
     /// Takes a `ui/closed`. Whether it was this window.
     pub fn closed(&self, params: &Value) -> bool {
-        let closed = serde_json::from_value(params.clone());
-        closed.is_ok_and(|ViewRef { view: ViewId(view) }| {
-            self.lock().take_if(|open| open.view == view).is_some()
-        })
+        singleton_float::closed(&self.0, params).is_some()
     }
 }
 

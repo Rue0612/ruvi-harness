@@ -270,7 +270,10 @@ impl Team {
             let Stage::Back { agent, prompt, .. } = &self.work.get(&task.id)?.stage else {
                 return None;
             };
-            if self.waits_for_user(&task.id) || self.waits_for_answers(&task.id) {
+            if self.is_held(&task.id)
+                || self.waits_for_user(&task.id)
+                || self.waits_for_answers(&task.id)
+            {
                 return None;
             }
             Some(GoesBack {

@@ -27,7 +27,10 @@ use crate::confirm::choose;
 use crate::outcome::Agent;
 use crate::plan_text::{PLANS_DIR, PlanTexts};
 use crate::team_list::{OnTeam, Task, TaskState, Teams};
-use crate::team_map_cards::{ACCEPT, DECIDE, GO_ON, PAUSE, READ, READ_ALL, RETRY, STOP};
+use crate::team_map_cards::{
+    ACCEPT, DECIDE, GO_ON, GO_ON_AGENT, PAUSE, PAUSE_AGENT, READ, READ_ALL, REPLACE, RETRY, STOP,
+    STOP_AGENT, WRITE,
+};
 use crate::team_map_drafts::{ASK, EDIT, PLAN, REFUSE, START, UNDO};
 use crate::team_waits::TeamWaits;
 
@@ -133,6 +136,11 @@ impl Doing {
                     _ => self.open(task.agent).await,
                 };
             }
+            PAUSE_AGENT | GO_ON_AGENT | STOP_AGENT | REPLACE => match task {
+                Some(task) => return self.steer(&action, task).await,
+                None => return,
+            },
+            WRITE => return self.write_all(&text).await,
             DECIDE => match task {
                 Some(task) => return Box::pin(self.decide(task, on_task)).await,
                 None => return,
@@ -336,21 +344,24 @@ impl Plugin {
     }
 
     /// Takes a `chat/map`: shows the map, on the card of the chat's agent
-    /// when it has one, or of the agent whose line is selected.
+    /// when it has one, or of the agent whose line is selected (decision `0133`).
     pub(super) fn chat_map(&self, params: Value) {
         let Ok(ChatMapParams { tab, block }) = serde_json::from_value(params) else {
             return;
         };
-        if let Some((root, id)) = block.and_then(|block| self.chats.agent_at(tab.0, block)) {
-            let root = root.canonicalize().unwrap_or(root);
-            self.show_map(|map, host| async move { map.go_to_agent(&host, &root, &id).await });
-            return;
+        if let Some(line) = block.and_then(|block| self.chats.plan_at(tab.0, block)) {
+            return self.show_plan(line);
         }
-        let agent = self.chats.in_tab(tab.0);
-        match agent.and_then(|agent| self.waits.about(&agent)) {
-            Some(about) => self.show_card(about),
-            None => self.open_project_map(),
+        let line = block.and_then(|block| self.chats.agent_at(tab.0, block));
+        let its = self.chats.in_tab(tab.0).filter(|_| line.is_none());
+        if let Some(about) = its.as_ref().and_then(|agent| self.waits.about(agent)) {
+            return self.show_card(about);
         }
+        let Some((root, id)) = line.or(its) else {
+            return self.open_project_map();
+        };
+        let root = root.canonicalize().unwrap_or(root);
+        self.show_map(|map, host| async move { map.go_to_agent(&host, &root, &id).await });
     }
 
     fn show_card(&self, about: OnTeam) {
@@ -439,6 +450,10 @@ fn accept_task(client: &DaemonClient, root: &Path, agent: &str) -> Result<(), St
 
 #[path = "plugin_plan.rs"]
 mod plan;
+#[path = "plugin_plan_line.rs"]
+mod plan_line;
+#[path = "plugin_steer.rs"]
+mod steer;
 #[path = "plugin_stuck.rs"]
 mod stuck;
 

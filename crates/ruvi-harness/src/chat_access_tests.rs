@@ -57,12 +57,7 @@ async fn the_user_writes_the_command_in_a_window() {
         rig.ruvi.answer(&page, &Value::Null);
     }
     let once = json!({ "view": VIEW, "action": "once", "line": 0 });
-    while answers(&rig).is_empty() {
-        rig.chats.access.key(&rig.ruvi.host, &once);
-        let page = rig.until(methods::UI_UPDATE).await;
-        rig.ruvi.answer(&page, &Value::Null);
-        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-    }
+    assert!(rig.chats.access.key(&rig.ruvi.host, &once));
     let update = rig.until(methods::CHAT_UPDATE).await;
     let said = "c-5 asks for access\n“icons”\nYou allowed once: ./gen.sh";
     assert_eq!(update["params"]["text"], format!("{said}\n{NEXT}"));

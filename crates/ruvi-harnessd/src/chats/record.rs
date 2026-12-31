@@ -36,6 +36,9 @@ pub struct Chat {
     /// Another agent took over and was not told the conversation yet.
     #[serde(default)]
     pub unread: bool,
+    /// Why it was not told, when it is `unread`.
+    #[serde(default)]
+    pub why_unread: WhyUnread,
     /// Which of its memories the agent has: one that takes over starts with
     /// a new one.
     #[serde(default)]
@@ -78,6 +81,17 @@ pub struct Talk {
     /// About how many tokens the model read last to go on with it, or 0 when
     /// its agent doesn't say.
     pub tokens: u64,
+}
+
+/// Why the agent of a chat has to be told its conversation.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WhyUnread {
+    /// It takes over from another one.
+    #[default]
+    TookOver,
+    /// Its provider lost the conversation (decision `0138`).
+    Lost,
 }
 
 /// A team's agent runs only while it is used.

@@ -285,3 +285,24 @@ async fn closing_goes_back_to_the_map_only_when_it_came_from_there() {
         assert_eq!(rig.screen.flow_closed(&flow), from_map);
     }
 }
+
+#[tokio::test]
+async fn a_second_team_closes_the_window_of_the_first() {
+    let mut rig = Rig::new();
+    let _asked = fake(rig.dir.path(), &answers());
+    rig.open().await;
+    let first = json!({ "view": VIEW });
+    rig.press("team-1", OPEN, "");
+    rig.ruvi.take(methods::UI_OPEN, &first).await;
+    drop(rig.screen.turn.lock().await);
+
+    rig.press("team-2", OPEN, "");
+    let second = json!({ "view": VIEW + 1 });
+    let window = rig.ruvi.take(methods::UI_OPEN, &second).await;
+    assert_eq!(window["title"], "Team Host");
+    let closed = tokio::select! {
+        _ = rig.screen.turn.lock() => panic!("the first window stays open"),
+        closed = rig.ruvi.take(methods::UI_CLOSE, &Value::Null) => closed,
+    };
+    assert_eq!(closed, first);
+}

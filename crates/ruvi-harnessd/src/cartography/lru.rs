@@ -5,6 +5,7 @@ use std::hash::Hash;
 use std::mem::size_of;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
+use collective::cartography::refs::{FileRefs, Import, SymbolRef};
 use collective::cartography::symbol::SymbolRecord;
 
 /// Bytes counted for every cached entry on top of its payload (key, map slots,
@@ -16,9 +17,32 @@ pub(super) fn symbol_record_cost(record: &SymbolRecord) -> usize {
     size_of::<SymbolRecord>() + record.qualname.len() + record.hash.as_str().len()
 }
 
+/// Estimated bytes of one [`FileRefs`] including its references, imports, and
+/// path segments.
+pub(super) fn file_refs_cost(refs: &FileRefs) -> usize {
+    let references: usize = refs
+        .refs
+        .iter()
+        .map(|r| size_of::<SymbolRef>() + path_cost(&r.path))
+        .sum();
+    let imports: usize = refs
+        .imports
+        .iter()
+        .map(|i| size_of::<Import>() + i.scope.len() + i.alias.len() + path_cost(&i.path))
+        .sum();
+    references + imports
+}
+
+/// Estimated bytes of one path: its segment headers and text.
+fn path_cost(path: &[String]) -> usize {
+    path.iter()
+        .map(|segment| size_of::<String>() + segment.len())
+        .sum()
+}
+
 /// Acquires `mutex`, recovering the inner value if a thread panicked while
 /// holding it.
-pub(super) fn lock_or_recover<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(crate) fn lock_or_recover<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 

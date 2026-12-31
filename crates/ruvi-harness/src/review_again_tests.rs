@@ -3,7 +3,6 @@
 
 use std::time::Duration;
 
-use ruvi_harnessd::proofs::GATES_NODE_ID;
 use ruvi_harnessd::review::text_sha256;
 use ruvi_harnessd::socket::DEFAULT_SOCKET_NAME;
 use ruvi_plugin_sdk::protocol::methods;
@@ -99,7 +98,8 @@ impl Fixture {
             head: format!("head-{review}"),
             plan: plan.unwrap(),
         });
-        let files = assemble_review(&self.host, &work).await.unwrap();
+        let mut files = assemble_review(&self.host, &work).await.unwrap();
+        files.waits = files.proposed.is_empty();
         self.reviews.tests.opened(OpenedReview {
             work: Arc::clone(&work),
             review,
@@ -108,7 +108,7 @@ impl Fixture {
             nodes: Vec::new(),
             accepted: Accepted::default(),
             outcomes: self.reviews.outcomes.clone(),
-            mutations: self.reviews.mutations.clone(),
+            checks: self.reviews.checks.clone(),
         });
         self.reviews
             .proposed(&target, review, &work.base, work.head.clone())

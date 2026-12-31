@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use ruvi_harnessd::proofs::GATES_NODE_ID;
+use ruvi_harnessd::hidden_chars::show_hidden;
 use ruvi_harnessd::walkthrough::{MAX_NODE_BODY_CHARS, clip};
 use ruvi_harnessd::worktrees::BRANCH_PREFIX;
 use ruvi_plugin_sdk::tokio::host::Host;
@@ -12,9 +12,9 @@ use serde_json::{Value, json};
 
 use ruvi_plugin_sdk::protocol::{Level, STALE_VERSION, methods};
 
-use crate::review::{Work, assemble_review, nodes_of, point_into};
-use crate::review_heads::Agent;
+use crate::review::{Review, Work, assemble_review, nodes_of, point_into};
 use crate::review_proofs::OpenedReview;
+use crate::review_wire::worktree;
 
 /// How often a join starts over because the user was typing in the file.
 const MAX_TRIES: usize = 3;
@@ -62,24 +62,24 @@ pub(crate) async fn rejoin(host: &Host, opened: &OpenedReview) -> RejoinOutcome 
             // Without the join the agent's changes would vanish from the tab.
             return RejoinOutcome::Failed(err);
         }
-        let all_held = files.proposed.is_empty();
-        if !all_held && files.proposed == opened.files.proposed {
+        if is_as_before(&opened.files, &files) {
             return RejoinOutcome::Unchanged;
         }
-        if all_held && opened.files.waits && files.held.is_empty() {
-            return RejoinOutcome::Unchanged;
-        }
+        // What the user has already is not held.
+        let all_held = files.proposed.is_empty() && !files.held.is_empty();
         if all_held && opened.files.proposed.is_empty() {
             return RejoinOutcome::AllHeld(Box::new(OpenedReview {
                 files,
                 ..opened.clone()
             }));
         }
-        let changes = if all_held {
+        let changes = if !files.proposed.is_empty() {
+            files.proposed.clone()
+        } else if opened.files.proposed.is_empty() {
+            nothing_in(&opened.work, files.gone.iter().map(|(path, _)| path))
+        } else {
             // Ruvi can't show a review of no file, nor close one.
             nothing_in(&opened.work, opened.files.proposed_paths.iter())
-        } else {
-            files.proposed.clone()
         };
         let update = json!({
             "review": opened.review,
@@ -106,6 +106,13 @@ pub(crate) async fn rejoin(host: &Host, opened: &OpenedReview) -> RejoinOutcome 
             Err(err) => return RejoinOutcome::Failed(err.message),
         }
     }
+}
+
+/// Whether a review that was `before` needs no update to be `now`. One with
+/// nothing to accept can still have become stale, or current again.
+fn is_as_before(before: &Review, now: &Review) -> bool {
+    let same_held = before.held == now.held && (before.waits || now.held.is_empty());
+    before.proposed == now.proposed && (!now.proposed.is_empty() || same_held)
 }
 
 /// Changes that propose nothing for each of `paths` in the review of `work`:
@@ -135,29 +142,32 @@ pub(crate) fn stale_node(opened: &OpenedReview, reason: &StaleReason) -> Value {
                 .iter()
                 .map(|(path, why)| format!("{path} ({why})"))
                 .collect();
-            let detail = if held.is_empty() {
-                format!("All proposed files are now held on {branch} for git merge.")
-            } else {
-                format!(
-                    "All proposed files are now held on {branch} for git merge: {}.",
-                    held.join(", ")
-                )
-            };
+            let place = worktree(&branch);
             (
                 "Review stale: all files held",
-                format!("{detail} Proofs are paused. Press {REJOIN_KEY} to rejoin."),
+                format!(
+                    "All proposed files now stay in {place}: {}. \
+                     Proofs are paused. Press {REJOIN_KEY} to rejoin.",
+                    held.join(", ")
+                ),
             )
         }
     };
     json!({
         "id": REJOIN_STALE_NODE_ID,
         "title": title,
-        "body": clip(&body, MAX_NODE_BODY_CHARS),
+        "body": clip(&show_hidden(&body), MAX_NODE_BODY_CHARS),
         "kind": "risk",
         "target": { "kind": "none" },
         "tags": [RISK_TAG],
-        "actions": [{ "id": REJOIN_ACTION_ID, "label": "Rejoin", "key": REJOIN_KEY }],
+        "actions": [rejoin_action()],
     })
+}
+
+/// What joins the review again. Ruvi offers a node's own actions beside the
+/// code only, so the whole map offers it too.
+fn rejoin_action() -> Value {
+    json!({ "id": REJOIN_ACTION_ID, "label": "Rejoin", "key": REJOIN_KEY })
 }
 
 /// Updated chat review block text when rejoining `opened` fails or holds all files.
@@ -212,7 +222,10 @@ pub(crate) async fn clear_stale_ui(host: &Host, opened: &OpenedReview, flow: Opt
         flow_update(
             host,
             flow,
-            &json!({ "removeNodes": [REJOIN_STALE_NODE_ID] }),
+            &json!({
+                "removeNodes": [REJOIN_STALE_NODE_ID],
+                "actions": opened.checks.offering(flow, None),
+            }),
         )
         .await;
     }
@@ -245,10 +258,11 @@ pub(crate) fn nodes_patch(
     }
     let mut patch = json!({});
     if !nodes.is_empty() {
-        patch["upsertNodes"] = json!(opened.mutations.changed(flow, nodes));
+        patch["upsertNodes"] = json!(opened.checks.changed(flow, nodes));
     }
     if was_stale {
         patch["removeNodes"] = json!([REJOIN_STALE_NODE_ID]);
+        patch["actions"] = opened.checks.offering(flow, None);
     }
     Some(patch)
 }
@@ -265,9 +279,11 @@ pub(crate) async fn show_stale(
         .outcomes
         .updated(opened.review, stale_chat_note(opened, reason));
     if let Some(flow) = flow {
-        nodes = opened.mutations.changed(flow, nodes);
+        nodes = opened.checks.changed(flow, nodes);
         nodes.push(stale_node(opened, reason));
-        flow_update(host, flow, &json!({ "upsertNodes": nodes })).await;
+        let actions = opened.checks.offering(flow, Some(rejoin_action()));
+        let change = json!({ "upsertNodes": nodes, "actions": actions });
+        flow_update(host, flow, &change).await;
     } else {
         let msg = stale_warning(opened, reason);
         crate::plugin::show(host, true, Level::Warn, msg).await;
@@ -295,24 +311,4 @@ pub(crate) fn changed_nodes(
     let changed = changed.cloned().collect();
     (joined.raw_nodes, joined.nodes) = (raw_nodes, nodes);
     changed
-}
-
-/// Updates `shown` with the ids of `nodes` and returns the ids of nodes that
-/// were shown before and are no longer present.
-pub(crate) fn update_shown(shown: &mut BTreeSet<String>, nodes: &[Value]) -> BTreeSet<String> {
-    let now: BTreeSet<String> = nodes
-        .iter()
-        .filter_map(|node| node["id"].as_str().map(str::to_owned))
-        .collect();
-    // The box that said "testing again" takes the place of the checks.
-    let mut before = std::mem::replace(shown, now.clone());
-    if !before.is_empty() {
-        before.insert(GATES_NODE_ID.to_owned());
-    }
-    before.difference(&now).cloned().collect()
-}
-
-/// `agent` with its project's folder without symbolic links.
-pub(crate) fn resolve((root, id): Agent) -> Agent {
-    (root.canonicalize().unwrap_or(root), id)
 }
