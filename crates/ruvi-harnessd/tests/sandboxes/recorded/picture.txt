@@ -1,0 +1,45 @@
+--mount-writable $ROOT/picture/console/cmd-0 /tmp
+--mount $ROOT/picture/program/tool $ROOT/picture/program/tool
+--chdir /
+--setenv HOME $ROOT/picture/home
+--setenv PATH /usr/local/bin:/usr/bin:/bin
+--setenv TMPDIR /tmp
+--read /usr
+--read /lib
+--read /lib32
+--read /lib64
+--read /bin
+--read /sbin
+--read /etc
+--read /opt
+--read /nix/store
+--read /dev/urandom
+--read /dev/random
+--read /dev/zero
+--read /proc/self
+--read $ROOT/picture/home/.config/alacritty
+--read $ROOT/picture/home/.local/share/fonts
+--read $ROOT/picture/program/tool
+--write /dev/null
+--write /tmp
+--execute /lib
+--execute /lib32
+--execute /lib64
+--execute /usr/lib
+--execute /usr/lib32
+--execute /usr/lib64
+--execute /nix/store
+--execute /usr
+--execute /bin
+--execute /sbin
+--execute /opt
+--execute /nix/store
+--execute $ROOT/picture/program/tool
+--listen-local /tmp
+--loopback
+--terminals
+--rlimit-cpu 300
+--rlimit-fsize 268435456
+--rlimit-nofile 1024
+-- $ROOT/picture/program/tool
+--picture

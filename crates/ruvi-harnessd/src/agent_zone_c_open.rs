@@ -1,13 +1,18 @@
-//! A program that stays open in an agent's Zone C, for a tool plugin
-//! (decision `0114`).
+//! What a tool plugin runs: a program that stays open in an agent's Zone C
+//! (decision `0114`), and one that draws a picture (decision `0120`).
 
-use std::path::PathBuf;
-use std::time::Instant;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
-use ruvi_harness_sandbox::{LongRun, RunStop, ZoneTool};
+use ruvi_harness_sandbox::{LongRun, PictureSpec, RunOutcome, RunStop, ZoneTool};
 
-use super::{AGENT_STOPPED, CommandSetup, NOT_STARTED, ZoneCCommand, lease::LeaseGuard};
+use super::{
+    AGENT_STOPPED, COMMAND_DIR_PREFIX, CommandSetup, NOT_STARTED, ZoneCCommand, lease::LeaseGuard,
+};
 use crate::worktrees::closed::delete;
+
+/// Longest wait for a picture.
+const PICTURE_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// A program's temporary directory, deleted when dropped.
 struct Scratch(PathBuf);
@@ -56,5 +61,30 @@ impl ZoneCCommand {
                 .open_zone_c(spec, tool, (ends_at, &stops), holds)
         })
         .map_err(|err| format!("{name}{NOT_STARTED}{err}"))
+    }
+
+    /// Lets the tool's `program` draw `input`, with the look of the terminal of
+    /// the user whose home is `home`. It takes no console lease: it is short,
+    /// and the tool that asks for it holds one.
+    ///
+    /// # Errors
+    /// Why it could not start.
+    pub fn draw(
+        &self,
+        program: &Path,
+        home: Option<&Path>,
+        input: &str,
+        stop: &RunStop,
+    ) -> Result<RunOutcome, String> {
+        let tmp_dir = self.new_dir(COMMAND_DIR_PREFIX);
+        let scratch = Scratch(tmp_dir.map_err(|err| err.to_string())?);
+        let spec = PictureSpec {
+            program,
+            tmp_dir: &scratch.0,
+            home,
+            timeout: PICTURE_TIMEOUT,
+        };
+        let drawn = self.sandboxes.draw(&spec, input, stop);
+        drawn.map_err(|err| err.to_string())
     }
 }
