@@ -8,13 +8,15 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use ruvi_harnessd::proofs::{GATES_NODE_ID, PROOFS_TAG};
+use ruvi_harnessd::proofs::GATES_NODE_ID;
 use ruvi_plugin_sdk::tokio::host::Host;
 use serde_json::{Value, json};
 use tokio::sync::Mutex as Turn;
 
 use ruvi_plugin_sdk::protocol::methods;
 
+use crate::review::Work;
+use crate::review_again_map::{again_node, change, update};
 use crate::review_heads::{Agent, lock};
 use crate::review_proofs::{OpenedReview, prove};
 use crate::review_pull_text::Pull;
@@ -22,11 +24,6 @@ use crate::review_rejoin::{changed_nodes, rejoin};
 use crate::review_sent::went_to_pull_request;
 use crate::review_stop::{new_run, stop, stop_if_outdated};
 use crate::review_words::{WRITING, ask};
-
-/// The checks' box while the tests run again.
-const AGAIN_TITLE: &str = "Testing again";
-const AGAIN_BODY: &str =
-    "The code this review joins changed. The test results on this map are from before that.";
 
 /// One open review.
 struct Waiting {
@@ -181,6 +178,21 @@ impl Tests {
     pub(crate) fn waiting(&self, review: u64) -> Option<Arc<OpenedReview>> {
         let state = lock(&self.0);
         state.open.get(&review).map(|w| Arc::clone(&w.opened))
+    }
+
+    /// The files of `work` that an open review of its project changes too.
+    pub(crate) fn also_changed(&self, work: &Work) -> BTreeSet<String> {
+        let (root, _) = resolve((work.target.project_root.clone(), String::new()));
+        let paths = |work: &Work| -> BTreeSet<String> {
+            let changes = work.plan.changes.iter();
+            changes.map(|change| change.path.clone()).collect()
+        };
+        let own = paths(work);
+        let state = lock(&self.0);
+        let open = state.open.values().filter(|other| other.agent.0 == root);
+        open.flat_map(|other| paths(&other.opened.work))
+            .filter(|path| own.contains(path))
+            .collect()
     }
 
     /// The open reviews that count on the code accepted in `review`: all of
@@ -432,53 +444,6 @@ impl Tests {
 /// `agent` with its project's folder without symbolic links.
 fn resolve((root, id): Agent) -> Agent {
     (root.canonicalize().unwrap_or(root), id)
-}
-
-/// The `ui/flow/update` that shows `nodes` and takes `gone` off the map. A
-/// test that the walkthrough had before any proof goes back to how it was.
-fn change(
-    opened: &OpenedReview,
-    mut nodes: Vec<Value>,
-    groups: &[Value],
-    gone: BTreeSet<String>,
-) -> Value {
-    let mut remove = Vec::new();
-    let again = !gone.is_empty();
-    for id in gone {
-        match opened.nodes.iter().find(|node| node["id"] == *id) {
-            Some(node) => nodes.push(node.clone()),
-            None => remove.push(id),
-        }
-    }
-    let mut change = json!({ "upsertNodes": nodes });
-    if !remove.is_empty() {
-        change["removeNodes"] = json!(remove);
-    }
-    if again || !groups.is_empty() {
-        // Ruvi counts and colors the tests group from its nodes.
-        change["groups"] = json!(groups);
-    }
-    change
-}
-
-fn again_node() -> Value {
-    json!({
-        "id": GATES_NODE_ID,
-        "title": AGAIN_TITLE,
-        "body": AGAIN_BODY,
-        "kind": "explain",
-        "target": { "kind": "none" },
-        "tags": [PROOFS_TAG],
-    })
-}
-
-async fn update(host: &Host, flow: &Value, change: &Value) {
-    let mut params = change.clone();
-    params["flow"] = flow.clone();
-    // The walkthrough may be closed by now; nothing else to tell.
-    let _ = host
-        .request::<_, Value>(methods::UI_FLOW_UPDATE, &params)
-        .await;
 }
 
 #[cfg(test)]

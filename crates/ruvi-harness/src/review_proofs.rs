@@ -14,9 +14,10 @@ use ruvi_plugin_sdk::tokio::host::Host;
 use serde_json::{Value, json};
 
 use crate::outcome::Outcomes;
-use crate::review::{Review, Work, point_into};
+use crate::review::{Review, Work};
 use crate::review_accepted::Accepted;
 use crate::review_mutants::Mutations;
+use crate::review_points::point_into;
 use crate::review_pull_text::Pull;
 
 /// Daemon method that runs the proofs.

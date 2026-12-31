@@ -8,6 +8,7 @@ use ruvi_harnessd::socket::{DEFAULT_SOCKET_NAME, DaemonSocket};
 use tokio::sync::mpsc;
 
 use super::*;
+use crate::review_delete::GOES;
 
 const ROOT: &str = "/p";
 const OLD: &str = "fn a() {}\n";

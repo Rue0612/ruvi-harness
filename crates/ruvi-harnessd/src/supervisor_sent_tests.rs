@@ -73,6 +73,24 @@ fn a_path_out_of_the_project_is_not_read() {
     assert_eq!(waiting(&fx), sent(&files));
 }
 
+/// What is in the file's place can't make the service wait or fill its memory.
+#[cfg(unix)]
+#[test]
+fn only_a_plain_file_of_a_reviews_size_is_read() {
+    use rustix::fs::{CWD, FileType, Mode, mknodat};
+    let fx = with_worktree();
+    let pipe = fx.repo.join("pipe.rs");
+    mknodat(CWD, &pipe, FileType::Fifo, Mode::RUSR | Mode::WUSR, 0).unwrap();
+    let large = std::fs::File::create(fx.repo.join("large.rs")).unwrap();
+    large.set_len(MAX_REVIEW_BYTES as u64 + 1).unwrap();
+    let files = json!([
+        { "path": "large.rs", "before": OLD, "after": SENT },
+        { "path": "pipe.rs", "before": OLD, "after": SENT },
+    ]);
+    keep(&fx, &sent(&files));
+    assert_eq!(waiting(&fx), sent(&files));
+}
+
 /// It goes with the chat.
 #[test]
 fn deleting_the_chat_deletes_it() {

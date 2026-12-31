@@ -2,15 +2,17 @@
 //! chat (decision 0147): it is not in the user's files, so the review and its
 //! proofs count it on top of them until it is.
 
-use std::fs;
 use std::io;
 use std::path::Path;
+
+use ruvi_harness_sandbox::plain_file::read_small_text;
 
 use crate::agent_accepted::AcceptedFile;
 use crate::agent_surgical::confined;
 use crate::chats::ChatKey;
 use crate::chats::sent::SentCode;
 use crate::join::JoinOutcome;
+use crate::review::MAX_REVIEW_BYTES;
 use crate::supervisor::{REVIEW_ERROR, RpcError, Supervisor, WORKTREE_ERROR, err_code};
 use crate::supervisor_accepted::{JoinWork, Miss, settle};
 use crate::supervisor_join::Joiner;
@@ -132,10 +134,8 @@ fn text_here(root: &Path, path: &str) -> Result<Option<String>, String> {
     if confined(root, path)? != path {
         return Err(format!("`{path}` is behind a link"));
     }
-    match fs::read(root.join(path)) {
-        Ok(bytes) => String::from_utf8(bytes)
-            .map(Some)
-            .map_err(|err| err.to_string()),
+    match read_small_text(&root.join(path), MAX_REVIEW_BYTES) {
+        Ok(text) => Ok(Some(text)),
         Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(err) => Err(err.to_string()),
     }
