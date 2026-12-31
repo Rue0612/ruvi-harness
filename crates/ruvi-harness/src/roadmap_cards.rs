@@ -57,8 +57,8 @@ impl Status {
     const fn column(self) -> &'static str {
         match self {
             Self::Waits => "Waits",
-            Self::Free => "Free",
-            Self::Doing => "Doing",
+            Self::Free => "Can start",
+            Self::Doing => "Working",
             Self::Review => "Needs you",
             Self::Done => "Done",
         }
@@ -118,10 +118,8 @@ pub fn cards(project: &str, rows: &[Row]) -> Value {
         drawing.stage(place, stage);
     }
     drawing.tasks();
-    let columns = Status::ALL.map(|status| {
-        let needs_you = status == Status::Review;
-        json!({ "label": status.column(), "style": if needs_you { WARN } else { DEFAULT } })
-    });
+    let columns =
+        Status::ALL.map(|status| json!({ "label": status.column(), "style": status.style() }));
     json!({
         "nodes": drawing.nodes,
         "edges": drawing.edges,
@@ -179,6 +177,8 @@ struct Card<'a> {
     opens: Option<&'a str>,
     slot: Option<Slot>,
     status: Option<Value>,
+    /// Whether the user has to do something here.
+    waits: bool,
     lines: Vec<Vec<Value>>,
     actions: Vec<Value>,
 }
@@ -256,6 +256,7 @@ impl<'a> Drawing<'a> {
                 "border": card.border,
                 "style": card.style,
                 "status": card.status,
+                "waits": card.waits,
                 "lines": card.lines,
                 "map": map,
                 "opens": card.opens,
@@ -297,7 +298,7 @@ impl<'a> Drawing<'a> {
         let (done, free) = (counts.at(Status::Done), counts.at(Status::Free));
         let mut said = count(counts.all, "task");
         if free > 0 {
-            said = format!("{said}{SEPARATOR}{free} free");
+            said = format!("{said}{SEPARATOR}{free} can start");
         }
         let mut lines = vec![vec![span(&said, MUTED)]];
         lines.extend(needs_you(&counts));
@@ -406,6 +407,7 @@ impl<'a> Drawing<'a> {
             column: Some(status.column()),
             actions: vec![action(READ, "read it whole", "")],
             status: Some(span(&status.column().to_lowercase(), style)),
+            waits: status == Status::Review,
             lines,
             ..Card::default()
         }
@@ -424,11 +426,11 @@ impl<'a> Drawing<'a> {
         place.map_or(need, |place| self.rows[place].task.called())
     }
 
-    /// The first line: how many tasks are where.
+    /// The first line: how many tasks are where. Ruvi adds how many wait for
+    /// the user.
     fn summary(&self) -> Vec<Value> {
         let counts = Counts::of(self.rows.iter());
         let open = counts.all - counts.at(Status::Done);
-        let review = counts.at(Status::Review);
         let mut parts = vec![span(&format!("{open} open"), DEFAULT)];
         let mut say = |number: usize, said: String, style: &str| {
             if number > 0 {
@@ -437,9 +439,8 @@ impl<'a> Drawing<'a> {
             }
         };
         let (free, doing) = (counts.at(Status::Free), counts.at(Status::Doing));
-        say(free, format!("{free} free"), ACCENT);
-        say(doing, format!("{doing} in progress"), INFO);
-        say(review, need_you(review), WARN);
+        say(free, format!("{free} can start"), ACCENT);
+        say(doing, format!("{doing} working"), INFO);
         let left_out = self.left_out;
         say(left_out, format!("{left_out} not shown"), WARN);
         parts

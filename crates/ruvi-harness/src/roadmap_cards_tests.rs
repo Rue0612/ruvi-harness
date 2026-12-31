@@ -51,7 +51,18 @@ fn each_task_is_in_its_stage_and_its_column() {
     );
     let columns: Vec<_> = flow["columns"].as_array().unwrap().iter().collect();
     let labels: Vec<_> = columns.iter().map(|column| &column["label"]).collect();
-    assert_eq!(labels, ["Waits", "Free", "Doing", "Needs you", "Done"]);
+    assert_eq!(
+        labels,
+        ["Waits", "Can start", "Working", "Needs you", "Done"]
+    );
+    let styles: Vec<_> = columns.iter().map(|column| &column["style"]).collect();
+    assert_eq!(styles, [MUTED, ACCENT, INFO, WARN, OK]);
+    let waits = |title| node(&flow, title)["card"]["waits"] == true;
+    assert!(waits("Do T3"));
+    assert!(
+        !waits("Do T1") && !waits("Later"),
+        "only the card to answer"
+    );
     let two = node(&flow, "Do T2");
     assert_eq!(two["group"], "Waits");
     assert_eq!(two["card"]["map"], "stage-0");
@@ -62,7 +73,7 @@ fn each_task_is_in_its_stage_and_its_column() {
     assert!(linked(&flow, "Do T1", "Do T2"));
     assert!(!linked(&flow, "Do T3", "Do T2"));
     assert_eq!(node(&flow, "ruvi")["group"], Value::Null, "map only");
-    let said = "3 open · 1 in progress · 1 needs you";
+    let said = "3 open · 1 working";
     assert_eq!(text(&flow["summary"]), said);
 }
 

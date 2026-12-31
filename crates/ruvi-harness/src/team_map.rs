@@ -15,7 +15,7 @@ use crate::agents_map_cards::{
     Cards, DEFAULT, MUTED, OnMap, agent_card, card_id, project_name, span,
 };
 use crate::outcome::Agent;
-use crate::team_list::{Area, Goal, OnTeam, Task, Teams, in_area, uses};
+use crate::team_list::{Area, Goal, GoalState, OnTeam, Task, Teams, in_area, uses};
 use crate::team_map_cards::{
     ACCENT, ALL_TEAMS, Card, MAX_LINES, On, action, goal_card, project_card, team_card,
 };
@@ -66,6 +66,7 @@ pub fn cards(scene: &Scene<'_>, places: &mut Places) -> Cards {
         scene,
         places,
         left_out: 0,
+        waiting: BTreeSet::new(),
         map: Cards {
             nodes: Vec::new(),
             edges: Vec::new(),
@@ -92,6 +93,8 @@ struct Drawing<'a, 'p> {
     scene: &'a Scene<'a>,
     places: &'p mut Places,
     left_out: usize,
+    /// The goals whose own card already waits for the user, by id.
+    waiting: BTreeSet<String>,
     map: Cards,
 }
 
@@ -364,7 +367,7 @@ impl<'a> Drawing<'a, '_> {
     ) {
         let (keys, opens) = (self.scene.keys, goal_map(goal));
         let only = goal.tasks.first().filter(|_| opens.is_none());
-        let card = if let Some(task) = only {
+        let mut card = if let Some(task) = only {
             let agent = self.agent_of(goal, task);
             small_goal_card(goal, task, agent, self.owed(task, goal), keys)
         } else {
@@ -374,6 +377,9 @@ impl<'a> Drawing<'a, '_> {
             }
             card
         };
+        // The cards of its agents say it for any other goal.
+        let is_whole = only.is_some() || goal.state == GoalState::Draft;
+        card.waits = is_whole && goal.needs() > 0 && self.waiting.insert(goal.id.clone());
         self.put(id, map, at, opens.as_deref(), card);
         self.remember(id, goal, only);
     }
