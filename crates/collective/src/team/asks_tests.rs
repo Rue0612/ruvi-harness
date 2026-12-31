@@ -201,3 +201,17 @@ fn a_driver_cannot_get_the_yes_for_a_name_with_other_words() {
     let real = team.ask_name(AGENT, name_call_for(NEW_NAME));
     assert_eq!(real, Ok(Asked::Waits), "the user has not read this one");
 }
+
+#[test]
+fn a_yes_for_a_call_with_no_input_is_for_its_summary() {
+    let with = |summary: &str| Call {
+        summary: summary.to_owned(),
+        ..call("")
+    };
+    let mut team = working();
+    assert_eq!(team.ask_user(AGENT, with("ls")), Ok(Asked::Waits));
+    team.answer_ask(TASK, &with("ls"), true).unwrap();
+    let other = team.ask_user(AGENT, with("make"));
+    assert_eq!(other, Ok(Asked::Waits), "the user has not read this one");
+    assert_eq!(team.ask_user(AGENT, with("ls")), Ok(Asked::Allowed));
+}

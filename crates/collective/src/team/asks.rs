@@ -121,13 +121,13 @@ impl Call {
     }
 
     /// Whether both do the same. The reason changes nothing, so another one
-    /// is no second question. Neither does the summary, except for a
-    /// new name, whose summary is all the user reads about it: a driver must
-    /// not get that yes with other words.
+    /// is no second question. Neither does the summary, except where it is
+    /// all that the user reads: for a new name, and with no input.
     fn does_as(&self, other: &Self) -> bool {
+        let is_summary_read = self.tool == TOOL_TEAM_FORM || self.input.is_empty();
         self.tool == other.tool
             && self.input == other.input
-            && (self.tool != TOOL_TEAM_FORM || self.summary == other.summary)
+            && (!is_summary_read || self.summary == other.summary)
     }
 }
 
