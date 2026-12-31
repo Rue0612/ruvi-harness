@@ -52,13 +52,13 @@ pub fn watch_envrc(
 fn watched_texts(script: &str, max_secrets: usize) -> io::Result<BTreeSet<String>> {
     let mut texts = BTreeSet::new();
     let mut found = 0;
+    let mut comments = Comments::new(script);
     for (equals, _) in script.match_indices('=') {
         let name = name_before(&script[..equals]);
         if !is_sensitive_env_key(name) {
             continue;
         }
-        let line_start = script[..equals].rfind('\n').map_or(0, |at| at + 1);
-        let in_comment = is_in_comment(&script[line_start..equals]);
+        let in_comment = comments.has(equals);
         let after = start_of(&script[equals + 1..], MAX_VALUE_BYTES);
         // An apostrophe in a comment opens nothing.
         let word = read_word(if in_comment {
@@ -113,22 +113,51 @@ fn sets_variable(before: &str, name: &str) -> bool {
             .is_none_or(|ch| ch.is_whitespace() || COMMAND_BREAKS.contains(&ch))
 }
 
-/// Whether a comment starts in `line`, the part of a line before a name.
-fn is_in_comment(line: &str) -> bool {
-    let mut quote = None;
-    let mut before = ' ';
-    for ch in line.chars() {
-        match quote {
-            Some(open) if ch == open => quote = None,
-            None if QUOTES.contains(&ch) => quote = Some(ch),
-            None if ch == '#' && (before.is_whitespace() || COMMAND_BREAKS.contains(&before)) => {
-                return true;
-            }
-            Some(_) | None => {}
+/// Finds the comments of a script. It goes on from where it was: reading each
+/// line again for every name in it would take minutes for a file made for that.
+struct Comments<'a> {
+    script: &'a str,
+    /// Where it is.
+    at: usize,
+    /// The quote that is open there.
+    quote: Option<char>,
+    /// The character before.
+    before: char,
+    in_comment: bool,
+}
+
+impl<'a> Comments<'a> {
+    const fn new(script: &'a str) -> Self {
+        Self {
+            script,
+            at: 0,
+            quote: None,
+            before: '\n',
+            in_comment: false,
         }
-        before = ch;
     }
-    false
+
+    /// Whether `at`, which is never before the last one asked about, is in a
+    /// comment.
+    fn has(&mut self, at: usize) -> bool {
+        for ch in self.script[self.at..at].chars() {
+            match self.quote {
+                // A quote that stays open ends with its line.
+                _ if ch == '\n' => (self.quote, self.in_comment) = (None, false),
+                _ if self.in_comment => {}
+                Some(open) if ch == open => self.quote = None,
+                None if QUOTES.contains(&ch) => self.quote = Some(ch),
+                None if ch == '#' => {
+                    self.in_comment =
+                        self.before.is_whitespace() || COMMAND_BREAKS.contains(&self.before);
+                }
+                Some(_) | None => {}
+            }
+            self.before = ch;
+        }
+        self.at = at;
+        self.in_comment
+    }
 }
 
 fn refuse_short(script: &str, at: usize, name: &str, word: &ShellWord<'_>) -> io::Result<()> {
