@@ -274,7 +274,7 @@ impl Plugin {
             #[cfg(unix)]
             methods::UI_RESIZED => self.view_resized(&params),
             #[cfg(unix)]
-            methods::CHAT_OPEN => self.chats.opened(&self.host, params),
+            methods::CHAT_OPEN => self.chat_open(params),
             #[cfg(unix)]
             methods::CHAT_MAP => self.chat_map(params),
             #[cfg(unix)]

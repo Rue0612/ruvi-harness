@@ -212,6 +212,10 @@ pub struct Task {
     /// The goals whose turn comes before its own.
     #[serde(default)]
     pub waits_for: Vec<OtherGoal>,
+    /// While it is stuck: names another text of it that waits for the user's
+    /// yes (decision `0139`).
+    #[serde(default)]
+    pub fix: Option<String>,
     /// Of its page, in a draft.
     #[serde(default)]
     pub hash: Option<String>,

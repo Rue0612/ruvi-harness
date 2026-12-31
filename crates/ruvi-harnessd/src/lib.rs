@@ -190,6 +190,7 @@ mod supervisor_open_agent;
 mod supervisor_opened_ask;
 #[cfg(unix)]
 mod supervisor_plan;
+mod supervisor_planner;
 #[cfg(unix)]
 mod supervisor_project_chat;
 #[cfg(unix)]

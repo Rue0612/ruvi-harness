@@ -173,6 +173,9 @@ pub struct Running {
     /// The agents that the chats of projects opened.
     #[serde(default)]
     pub opened: Vec<OpenedAgent>,
+    /// The projects whose chat answered although the user wrote nothing.
+    #[serde(default)]
+    pub woken: Vec<PathBuf>,
     /// The projects of the other Ruvis, also those without agents.
     #[serde(skip)]
     pub elsewhere: BTreeSet<PathBuf>,

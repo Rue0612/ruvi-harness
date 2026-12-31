@@ -490,6 +490,7 @@ use asks::InTeam;
 pub use asks::{one_line, team_place};
 pub use locate::{is_running, locate};
 use locate::{open_file, tell};
+pub use open_agents::PlanLine;
 
 #[cfg(test)]
 #[path = "chat_tests.rs"]
