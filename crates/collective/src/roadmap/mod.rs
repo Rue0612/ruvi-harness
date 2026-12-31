@@ -6,8 +6,11 @@
 //! whoever shows them must also show their invisible characters.
 
 mod check;
+mod decision;
 mod markdown;
 
+#[cfg(test)]
+mod decision_tests;
 #[cfg(test)]
 mod markdown_tests;
 #[cfg(test)]
@@ -18,6 +21,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 pub use self::check::{MAX_TASKS, Problem};
+pub use self::decision::{DECISIONS_DIR, Decision, decision_number};
 
 /// Largest roadmap, in bytes.
 pub const MAX_ROADMAP_BYTES: usize = 256 * 1024;
@@ -62,6 +66,10 @@ pub struct Task {
     /// Where it comes from, when that is another service.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<Source>,
+    /// The number of the decision it follows, as in the name of its file in
+    /// [`DECISIONS_DIR`]. The file may be missing: it can be on a branch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub adr: Option<String>,
 }
 
 /// How far a task is, as it is written.
@@ -199,6 +207,7 @@ impl Task {
             team: None,
             state: None,
             source: None,
+            adr: None,
         }
     }
 

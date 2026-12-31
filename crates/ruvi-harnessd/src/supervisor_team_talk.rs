@@ -11,7 +11,7 @@ use collective::team::names::{Signature, drop_declared, plan_names};
 use collective::team::{Answer, Asked, Call, FormError, Question, Team};
 
 use crate::agent_accepted::AcceptedFile;
-use crate::agent_team_forms::{Form, TeamTalk};
+use crate::agent_team_forms::{Form, TOOL_TEAM_FORM, TeamTalk};
 use crate::cartography::RUST_SOURCE_SUFFIX;
 use crate::git_reader::{BlobRead, ObjectReader, TreeListing};
 use crate::hidden_chars::show_hidden;
@@ -73,7 +73,13 @@ impl AgentTalk {
 
     /// A signature the agent wrote for `contract` in the form `form`, once
     /// it can be one and the user knows each name in it.
-    fn signature(&self, form: &str, contract: &str, text: &str) -> Result<Written, String> {
+    fn signature(
+        &self,
+        form: &str,
+        contract: &str,
+        text: &str,
+        reason: String,
+    ) -> Result<Written, String> {
         let signature = Signature::read(text).map_err(|err| err.to_string())?;
         let (plan, head) = self.look(|team| {
             let task = team.task_of(&self.agent).ok_or(FormError::NoTask)?;
@@ -95,7 +101,8 @@ impl AgentTalk {
         let now = &its
             .ok_or_else(|| FormError::NoContract.to_string())?
             .signature;
-        let call = Call::new_name(form, contract, signature.as_str(), &new, &show_hidden(now));
+        let call = Call::new_name(form, contract, signature.as_str(), &new, &show_hidden(now))
+            .because(reason);
         match self.change(|team| team.ask_name(&self.agent, call))? {
             Asked::Allowed => Ok(Written::Known(signature)),
             Asked::Waits => Ok(Written::Waits(NAME_ASKED)),
@@ -114,7 +121,13 @@ impl TeamTalk for AgentTalk {
         self.goal().is_some()
     }
 
-    fn send(&self, form: Form) -> Result<String, String> {
+    fn reason(&self) -> String {
+        let slot = self.supervisor.agents.get(&self.root, &self.agent);
+        slot.map(|slot| slot.activity.reason_of_tool(TOOL_TEAM_FORM))
+            .unwrap_or_default()
+    }
+
+    fn send(&self, form: Form, reason: String) -> Result<String, String> {
         let agent = &self.agent;
         let ask = |question: Question| self.look(|team| team.ask(agent, &question));
         match form {
@@ -126,7 +139,7 @@ impl TeamTalk for AgentTalk {
                     team.count_form(agent)?;
                     team.may_change(agent, &contract)
                 })?;
-                match self.signature("change_contract", &contract, &signature)? {
+                match self.signature("change_contract", &contract, &signature, reason)? {
                     Written::Known(signature) => {
                         self.change(|team| team.change_contract(agent, &contract, &signature))
                     }
@@ -141,7 +154,7 @@ impl TeamTalk for AgentTalk {
                     team.count_form(agent)?;
                     team.may_answer(agent, &contract, true)
                 })?;
-                match self.signature("counter", &contract, &signature)? {
+                match self.signature("counter", &contract, &signature, reason)? {
                     Written::Known(signature) => {
                         self.answer(&contract, &Answer::Counter(signature))
                     }

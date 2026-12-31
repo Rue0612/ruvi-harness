@@ -172,7 +172,7 @@ fn a_turn_becomes_cohorts_risks_and_links() {
     let save = &node(&flow, "sym:src/store.rs:save:fn")["card"]["lines"][0];
     assert_eq!(
         *save,
-        json!([shown("~ changed", "warn"), shown(" · no test", "warn")])
+        json!([shown("~ changed", "info"), shown(" · no test", "warn")])
     );
     assert_eq!(
         line("sym:src/store.rs:old:fn"),

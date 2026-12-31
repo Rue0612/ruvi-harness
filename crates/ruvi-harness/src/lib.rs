@@ -122,9 +122,9 @@ mod review_words;
 #[cfg(unix)]
 mod roadmap_cards;
 #[cfg(unix)]
-mod roadmap_places;
+mod roadmap_import;
 #[cfg(unix)]
-mod roadmap_view;
+mod roadmap_places;
 #[cfg(unix)]
 mod sign_in_rows;
 #[cfg(unix)]

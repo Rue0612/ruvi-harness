@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 
 use ruvi_plugin_sdk::protocol::{Level, STALE_VERSION, methods};
 
-use crate::review::{assemble_review, nodes_of, point_into};
+use crate::review::{Review, Work, assemble_review, nodes_of, point_into};
 use crate::review_proofs::OpenedReview;
 use crate::review_wire::worktree;
 
@@ -62,21 +62,24 @@ pub(crate) async fn rejoin(host: &Host, opened: &OpenedReview) -> RejoinOutcome 
             // Without the join the agent's changes would vanish from the tab.
             return RejoinOutcome::Failed(err);
         }
-        let all_held = files.proposed.is_empty();
-        if !all_held && files.proposed == opened.files.proposed {
+        if is_as_before(&opened.files, &files) {
             return RejoinOutcome::Unchanged;
         }
+        // What the user has already is not held.
+        let all_held = files.proposed.is_empty() && !files.held.is_empty();
         if all_held && opened.files.proposed.is_empty() {
             return RejoinOutcome::AllHeld(Box::new(OpenedReview {
                 files,
                 ..opened.clone()
             }));
         }
-        let changes = if all_held {
-            // Ruvi can't show a review of no file, nor close one.
-            nothing_in(opened)
-        } else {
+        let changes = if !files.proposed.is_empty() {
             files.proposed.clone()
+        } else if opened.files.proposed.is_empty() {
+            nothing_in(&opened.work, files.gone.iter().map(|(path, _)| path))
+        } else {
+            // Ruvi can't show a review of no file, nor close one.
+            nothing_in(&opened.work, opened.files.proposed_paths.iter())
         };
         let update = json!({
             "review": opened.review,
@@ -105,11 +108,17 @@ pub(crate) async fn rejoin(host: &Host, opened: &OpenedReview) -> RejoinOutcome 
     }
 }
 
-/// Changes that propose nothing for each file of `opened`: its description
-/// says why, and the user can end it.
-fn nothing_in(opened: &OpenedReview) -> Vec<Value> {
-    let root = &opened.work.target.project_root;
-    let paths = opened.files.proposed_paths.iter();
+/// Whether a review that was `before` needs no update to be `now`. One with
+/// nothing to accept can still have become stale, or current again.
+fn is_as_before(before: &Review, now: &Review) -> bool {
+    let same_held = before.held == now.held && (before.waits || now.held.is_empty());
+    before.proposed == now.proposed && (!now.proposed.is_empty() || same_held)
+}
+
+/// Changes that propose nothing for each of `paths` in the review of `work`:
+/// its description says why, and the user can end it.
+pub(crate) fn nothing_in<'a>(work: &Work, paths: impl Iterator<Item = &'a String>) -> Vec<Value> {
+    let root = &work.target.project_root;
     paths
         .map(|path| json!({ "path": root.join(path), "edits": [] }))
         .collect()
@@ -134,17 +143,13 @@ pub(crate) fn stale_node(opened: &OpenedReview, reason: &StaleReason) -> Value {
                 .map(|(path, why)| format!("{path} ({why})"))
                 .collect();
             let place = worktree(&branch);
-            let detail = if held.is_empty() {
-                format!("All proposed files now stay in {place}.")
-            } else {
-                format!(
-                    "All proposed files now stay in {place}: {}.",
-                    held.join(", ")
-                )
-            };
             (
                 "Review stale: all files held",
-                format!("{detail} Proofs are paused. Press {REJOIN_KEY} to rejoin."),
+                format!(
+                    "All proposed files now stay in {place}: {}. \
+                     Proofs are paused. Press {REJOIN_KEY} to rejoin.",
+                    held.join(", ")
+                ),
             )
         }
     };

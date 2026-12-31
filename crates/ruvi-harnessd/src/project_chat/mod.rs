@@ -17,6 +17,7 @@ use crate::chats::ChatKey;
 pub mod opened;
 pub(crate) mod renew;
 pub(crate) mod status;
+pub(crate) mod subject;
 pub(crate) mod told;
 pub(crate) mod tools;
 pub(crate) mod unsaved;

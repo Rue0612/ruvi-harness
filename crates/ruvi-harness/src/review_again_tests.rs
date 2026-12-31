@@ -98,7 +98,8 @@ impl Fixture {
             head: format!("head-{review}"),
             plan: plan.unwrap(),
         });
-        let files = assemble_review(&self.host, &work).await.unwrap();
+        let mut files = assemble_review(&self.host, &work).await.unwrap();
+        files.waits = files.proposed.is_empty();
         self.reviews.tests.opened(OpenedReview {
             work: Arc::clone(&work),
             review,

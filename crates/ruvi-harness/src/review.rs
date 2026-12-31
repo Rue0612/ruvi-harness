@@ -32,6 +32,7 @@ use crate::review_delete::GOES;
 pub use crate::review_heads::Reviews;
 use crate::review_io;
 use crate::review_proofs::OpenedReview;
+use crate::review_rejoin::nothing_in;
 pub(crate) use crate::review_wire::{
     Change, Current, JoinFileResult, JoinResponse, OpenBuffer, Opened, Plan, Prepared, Review,
 };
@@ -47,6 +48,11 @@ pub(crate) const REVIEW_POLICY: &str = "review";
 const REVIEW_TITLE_PREFIX: &str = "Review";
 /// Said of an open review whose files all changed on the same lines since.
 const NOTHING_LEFT: &str = "nothing left to apply";
+/// Said when the user's files already have all that a turn changed.
+const NOTHING_NEW: &str = "Nothing changed: your files already have this work.";
+/// Said of such work while an open review changes the same files.
+const NOTHING_YET: &str = "Your files already have this work. It waits here because an open \
+    review changes the same files: if you accept that one, this one shows the difference.";
 /// Said of the file of a judging test.
 const JUDGED_THIS_WORK: &str = "is the test of the plan that judged this work. \
     The agent did not write it.";
@@ -99,10 +105,18 @@ pub async fn after_turn(
         head,
         plan,
     });
-    let review = assemble_review(host, &work).await?;
-    if review.proposed.is_empty() {
-        reviews.reviewed(target, work.head.clone()).await;
-        return Ok(work.summary(&review));
+    // Read before the files: a review that ends meanwhile still counts.
+    let also_changed = reviews.tests.also_changed(&work);
+    let mut review = assemble_review(host, &work).await?;
+    let mut changes = review.proposed.clone();
+    if changes.is_empty() {
+        let mut same = review.gone.iter().map(|(path, _)| path);
+        review.waits = same.any(|path| also_changed.contains(path));
+        if !review.waits {
+            reviews.reviewed(target, work.head.clone()).await;
+            return Ok(work.summary(&review));
+        }
+        changes = nothing_in(&work, review.gone.iter().map(|(path, _)| path));
     }
     let shown: Opened = host
         .request(
@@ -110,7 +124,7 @@ pub async fn after_turn(
             &json!({
                 "title": format!("{REVIEW_TITLE_PREFIX} {}", target.id),
                 "description": work.summary(&review),
-                "changes": review.proposed,
+                "changes": changes,
             }),
         )
         .await
@@ -164,14 +178,22 @@ pub(crate) struct Work {
 
 impl Work {
     /// Which file is the test that judged the work, what of `review` stays on
-    /// the agent's branch, and what both sides changed, if anything.
+    /// the agent's branch, what both sides changed, and whether the user has
+    /// it all already, if anything.
     pub(crate) fn summary(&self, review: &Review) -> Option<String> {
         let branch = format!("{BRANCH_PREFIX}{}", self.target.id);
         let test = self.plan.judging_test.as_ref();
         let test = test.filter(|path| review.proposed_paths.contains(*path));
         let test = test.map(|path| format!("{path} {JUDGED_THIS_WORK}"));
         let rest = review.summary(&branch, &self.plan.skipped);
-        let parts: Vec<String> = test.into_iter().chain(rest).collect();
+        let nothing = if !review.proposed.is_empty() || review.gone.is_empty() {
+            None
+        } else if review.waits {
+            Some(NOTHING_YET.to_owned())
+        } else {
+            rest.is_none().then(|| NOTHING_NEW.to_owned())
+        };
+        let parts: Vec<String> = test.into_iter().chain(rest).chain(nothing).collect();
         (!parts.is_empty()).then(|| parts.join("\n\n"))
     }
 
@@ -229,6 +251,10 @@ pub(crate) async fn assemble_review(host: &Host, work: &Work) -> Result<Review, 
                 continue;
             }
             let current = currents.next().unwrap_or(Current::Unreadable);
+            let text = change.text.as_deref();
+            if text.is_some_and(|text| review.has_already(&change.path, &current, text)) {
+                continue;
+            }
             if let Some(item) = review.classify_change(&root, change, current) {
                 diverged.push(item);
             }
@@ -319,10 +345,17 @@ pub(crate) fn point_into(flow: &mut Value, id: &Value, review: &Review) {
             }
             continue;
         }
+        let gone = review.gone.iter().find(|(path, _)| *path == file);
+        if let Some((_, why)) = gone.filter(|_| review.waits) {
+            // The review has the file, with nothing to change.
+            node["target"]["review"] = id.clone();
+            add_to_body(node, &format!("Nothing to change now: {why}."));
+            continue;
+        }
         let why = review
             .held
             .iter()
-            .chain(&review.gone)
+            .chain(gone)
             .find(|(path, _)| *path == file)
             .map_or("not proposed", |(_, why)| why.as_str());
         add_to_body(node, &format!("Not in the review: {why}."));
@@ -452,6 +485,9 @@ mod join_tests;
 #[cfg(test)]
 #[path = "review_perf_tests.rs"]
 mod perf_tests;
+#[cfg(test)]
+#[path = "review_same_tests.rs"]
+mod same_tests;
 #[cfg(test)]
 #[path = "review_tests.rs"]
 mod tests;

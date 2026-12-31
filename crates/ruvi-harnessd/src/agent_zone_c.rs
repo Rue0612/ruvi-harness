@@ -301,7 +301,10 @@ impl ZoneCCommand {
             fixed_files,
             path_var: self.path_var.as_deref(),
             home: setup.home,
-            limits: ResourceLimits::console_defaults(),
+            limits: ResourceLimits {
+                nice: self.caller.steps_back(setup.place),
+                ..ResourceLimits::console_defaults()
+            },
             timeout: setup.timeout,
             extra_env: &[],
         };

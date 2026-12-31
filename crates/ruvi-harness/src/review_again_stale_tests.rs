@@ -94,3 +94,78 @@ async fn an_all_held_rejoin_skips_proofs_surfaces_risk_and_recovers_on_rejoin() 
     fx.reply_ok(&notify);
     fx.quiet().await;
 }
+
+/// The next update of `review` in Ruvi, which has nothing to accept because the
+/// user has the work.
+async fn emptied(fx: &mut Fixture, review: u64) {
+    let update = fx.joined(review).await;
+    let path = fx.dir.path().join("a.rs");
+    let nothing = json!([{ "path": path, "edits": [] }]);
+    assert_eq!(update["params"]["changes"], nothing);
+    let description = update["params"]["description"].as_str().unwrap();
+    assert!(
+        description.starts_with("Nothing changed: your files already"),
+        "{description}"
+    );
+    fx.reply_ok(&update);
+}
+
+/// The user has all the work of an open review by now: nothing is held, so it
+/// is not stale, and it is tested as ever.
+#[tokio::test]
+async fn a_review_the_user_has_all_of_by_now_is_not_stale() {
+    let mut fx = Fixture::new();
+    fx.open_ready(&[("a", 1), ("b", 2)]).await;
+    std::fs::write(fx.dir.path().join("a.rs"), NEW).unwrap();
+    fx.end(1, 1);
+    emptied(&mut fx, 2).await;
+    let map = fx.updated(2).await;
+    let nodes = map["upsertNodes"].as_array().unwrap();
+    assert_eq!(nodes.len(), 1, "{map}");
+    let body = nodes[0]["body"].as_str().unwrap();
+    assert!(body.contains("your file has this text already"), "{body}");
+    assert_eq!(fx.updated(2).await["upsertNodes"][0]["title"], AGAIN_TITLE);
+    fx.prove_green(2).await;
+    // The same again: tested, and Ruvi's review is left alone.
+    fx.reviews.tests.again(&fx.host, &[2]);
+    assert_eq!(fx.updated(2).await["upsertNodes"][0]["title"], AGAIN_TITLE);
+    fx.prove_green(2).await;
+    fx.quiet().await;
+}
+
+/// A stale review whose files were held says so no more once the user has
+/// their text.
+#[tokio::test]
+async fn a_stale_review_the_user_has_all_of_by_now_is_current_again() {
+    let mut fx = Fixture::new();
+    fx.open_ready(&[("a", 1), ("b", 2)]).await;
+    std::fs::write(fx.dir.path().join("a.rs"), CONFLICT).unwrap();
+    fx.end(1, 1);
+    let held = fx.joined(2).await;
+    fx.reply_ok(&held);
+    assert_stale_node(&fx.updated(2).await);
+
+    std::fs::write(fx.dir.path().join("a.rs"), NEW).unwrap();
+    let act = json!({ "flow": 2, "action": REJOIN_ACTION_ID });
+    fx.reviews.tests.action(&fx.host, &act);
+    emptied(&mut fx, 2).await;
+    let cleared = fx.updated(2).await;
+    assert_eq!(cleared["removeNodes"], json!([REJOIN_STALE_NODE_ID]));
+    assert_eq!(fx.updated(2).await["upsertNodes"][0]["title"], AGAIN_TITLE);
+    fx.prove_green(2).await;
+    fx.quiet().await;
+}
+
+/// A review that opened with nothing to accept yet (decision 0145), beside a
+/// file that was held from the start, does not turn stale by itself.
+#[tokio::test]
+async fn a_review_that_waits_is_not_stale_when_nothing_changed() {
+    let mut fx = Fixture::new();
+    fx.more = vec![json!({ "path": "big.rs" })];
+    std::fs::write(fx.dir.path().join("a.rs"), NEW).unwrap();
+    fx.open_ready(&[("a", 1)]).await;
+    fx.reviews.tests.again(&fx.host, &[1]);
+    assert_eq!(fx.updated(1).await["upsertNodes"][0]["title"], AGAIN_TITLE);
+    fx.prove_green(1).await;
+    fx.quiet().await;
+}

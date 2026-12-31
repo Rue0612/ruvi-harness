@@ -183,6 +183,7 @@ impl Supervisor {
                 diagnostics: None,
                 // The user marked nothing for this turn.
                 marked: Vec::new(),
+                goal: None,
             },
             None,
         );
