@@ -4,12 +4,11 @@
 //! [`MAX_CACHED_EXPLANATIONS`].
 
 use std::fs;
-use std::io::{self, Write as _};
+use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime};
 
-use collective::private_fs::process_tag;
+use collective::private_fs::write_atomic_private;
 use serde::{Deserialize, Serialize};
 
 use crate::worktrees::closed::delete;
@@ -24,9 +23,6 @@ const EXPLANATIONS_DIR: &str = "explanations";
 const ENTRY_EXTENSION: &str = "toml";
 /// Length of a key: hex SHA-256.
 const KEY_HEX_LEN: usize = 64;
-
-/// Distinguishes the temporary files of concurrent writes.
-static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 /// One cached answer and where it came from.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -107,17 +103,8 @@ impl ExplanationStore {
         let path = self
             .path(key)
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "not a cache key"))?;
-        fs::create_dir_all(&self.dir)?;
         let text = toml::to_string(entry).map_err(io::Error::other)?;
-        let temp = self.dir.join(format!(
-            ".{key}.{}.{}",
-            process_tag(),
-            TEMP_COUNTER.fetch_add(1, Ordering::Relaxed)
-        ));
-        let mut file = fs::File::create(&temp)?;
-        file.write_all(text.as_bytes())?;
-        file.sync_all()?;
-        fs::rename(&temp, &path)?;
+        write_atomic_private(&path, text.as_bytes())?;
         self.evict(MAX_CACHED_EXPLANATIONS)
     }
 
