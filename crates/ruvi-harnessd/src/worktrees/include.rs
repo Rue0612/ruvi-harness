@@ -56,7 +56,7 @@ enum TargetKind {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct IncludeRule {
+pub(super) struct IncludeRule {
     action: RuleAction,
     scope: MatchScope,
     target: TargetKind,
@@ -218,28 +218,17 @@ fn is_safe_relative_path(rel: &Path) -> bool {
     has_component
 }
 
-/// Copies gitignored regular files matched by `<repo_root>/.worktreeinclude`
-/// into `worktree_path`, enforcing path confinement and size/count caps.
-pub fn copy_worktree_includes(
-    repo_root: &Path,
-    worktree_path: &Path,
-    git: &Git,
-) -> Result<IncludeReport, WorktreeError> {
+/// The rules of `<repo_root>/.worktreeinclude`, none when there is no such
+/// file. `None` when the file is refused: then nothing is copied.
+pub(super) fn read_rules(repo_root: &Path) -> Result<Option<Vec<IncludeRule>>, WorktreeError> {
     let include_rel = Path::new(WORKTREE_INCLUDE_FILE);
-    let skipped = || {
-        Ok(IncludeReport {
-            copied: Vec::new(),
-            skipped: vec![include_rel.to_path_buf()],
-        })
-    };
     if confine_path(repo_root, include_rel).is_err() {
-        return skipped();
+        return Ok(None);
     }
-    let include_raw = repo_root.join(include_rel);
     let limit = usize::try_from(MAX_WORKTREEINCLUDE_FILE_BYTES).unwrap_or(usize::MAX);
-    let content = match read_small_text_with(&include_raw, LastLink::Refuse, limit) {
-        Ok(content) => content,
-        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(IncludeReport::default()),
+    match read_small_text_with(&repo_root.join(include_rel), LastLink::Refuse, limit) {
+        Ok(content) => Ok(parse_rules(&content)),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(Some(Vec::new())),
         Err(err)
             if matches!(
                 err.kind(),
@@ -248,12 +237,33 @@ pub fn copy_worktree_includes(
                     | io::ErrorKind::InvalidData
             ) =>
         {
-            return skipped();
+            Ok(None)
         }
-        Err(err) => return Err(WorktreeError::Io(err)),
-    };
-    let Some(rules) = parse_rules(&content) else {
-        return skipped();
+        Err(err) => Err(WorktreeError::Io(err)),
+    }
+}
+
+/// Whether `rules` name the file `rel`.
+pub(super) fn names(rules: &[IncludeRule], rel: &Path) -> bool {
+    let segments: Vec<&str> = rel
+        .components()
+        .filter_map(|c| c.as_os_str().to_str())
+        .collect();
+    matches_rules(rules, &segments)
+}
+
+/// Copies gitignored regular files matched by `<repo_root>/.worktreeinclude`
+/// into `worktree_path`, enforcing path confinement and size/count caps.
+pub fn copy_worktree_includes(
+    repo_root: &Path,
+    worktree_path: &Path,
+    git: &Git,
+) -> Result<IncludeReport, WorktreeError> {
+    let Some(rules) = read_rules(repo_root)? else {
+        return Ok(IncludeReport {
+            copied: Vec::new(),
+            skipped: vec![PathBuf::from(WORKTREE_INCLUDE_FILE)],
+        });
     };
     if rules.is_empty() {
         return Ok(IncludeReport::default());
@@ -280,11 +290,7 @@ pub fn copy_worktree_includes(
         if !is_safe_relative_path(rel) {
             continue;
         }
-        let segments: Vec<&str> = rel
-            .components()
-            .filter_map(|c| c.as_os_str().to_str())
-            .collect();
-        if !matches_rules(&rules, &segments) {
+        if !names(&rules, rel) {
             continue;
         }
         copy_one_include(repo_root, worktree_path, rel, &mut report, &mut total_bytes)?;

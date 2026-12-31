@@ -184,6 +184,26 @@ impl Git {
         }
     }
 
+    /// Which of `paths` [`Self::ignores`] says yes to.
+    ///
+    /// # Errors
+    /// When git cannot tell.
+    pub(crate) fn ignored_of(&self, paths: &[String]) -> Result<Vec<String>, GitError> {
+        self.check_config()?;
+        let paths: Vec<_> = paths.iter().map(|path| format!("{HERE}{path}")).collect();
+        let input = paths.join("\0");
+        let args = ["check-ignore", "-z", "--stdin"];
+        let output = self.output(&args, &[], Some(&input))?;
+        if !matches!(output.status.code(), Some(EXIT_IGNORED | EXIT_NOT_IGNORED)) {
+            return Err(failure(&args, &output));
+        }
+        let listed = String::from_utf8_lossy(&output.stdout);
+        let ignored = listed
+            .split('\0')
+            .filter_map(|path| path.strip_prefix(HERE));
+        Ok(ignored.map(str::to_owned).collect())
+    }
+
     /// Runs `git <args>` to its end, whatever its exit status.
     fn output(
         &self,

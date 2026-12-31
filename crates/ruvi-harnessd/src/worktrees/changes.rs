@@ -14,6 +14,8 @@ use ruvi_harness_sandbox::{PROTECTED_WORKTREE_FILES, is_mount_placeholder};
 
 use super::WorktreeError;
 use super::closed::run_reading_all;
+use super::private::Private;
+use super::tree_now::untracked_paths;
 use crate::git::{Git, GitError};
 
 /// `git status --porcelain` prefix of an untracked path.
@@ -27,13 +29,13 @@ const NESTED_ENTRY_PREFIX: &str = "160000 ";
 pub(super) struct Changes {
     /// `true` when something other than a mount point changed.
     pub(super) dirty: bool,
-    /// Pathspecs that keep the mount points and nested repositories out of
-    /// `git add`.
+    /// Pathspecs that keep the mount points, nested repositories and private
+    /// files out of `git add`.
     pub(super) excludes: Vec<String>,
 }
 
-/// Reads the changes of the worktree at `root`.
-pub(super) fn changes(git: &Git, root: &Path) -> Result<Changes, WorktreeError> {
+/// Reads the changes of the worktree at `root`, where `private` files are none.
+pub(super) fn changes(git: &Git, root: &Path, private: &Private) -> Result<Changes, WorktreeError> {
     // Explicit, so `status.showUntrackedFiles` cannot hide a path from here
     // that `git add --all` would still take.
     let args = [
@@ -49,6 +51,16 @@ pub(super) fn changes(git: &Git, root: &Path) -> Result<Changes, WorktreeError> 
         .iter()
         .map(|p| exclude(p))
         .collect();
+    // Git names only the folder of files that are all new.
+    let new = if private.is_none() {
+        None
+    } else {
+        Some(private.split(untracked_paths(git, root)?)?)
+    };
+    if let Some(new) = &new {
+        dirty = !new.work.is_empty();
+        excludes.extend(new.private.iter().map(|path| exclude(path)));
+    }
     for line in status.lines() {
         match line.strip_prefix(UNTRACKED_PREFIX) {
             Some(path)
@@ -57,6 +69,7 @@ pub(super) fn changes(git: &Git, root: &Path) -> Result<Changes, WorktreeError> 
             {
                 excludes.push(exclude(path));
             }
+            Some(_) if new.is_some() => {}
             _ => dirty = true,
         }
     }
@@ -105,8 +118,13 @@ pub(super) fn has_nested_files(git: &Git, root: &Path) -> Result<bool, GitError>
     Ok(!nested_repositories(git)?.iter().all(empty))
 }
 
-/// Every path the worktree behind `git` has new or changed, one by one.
-pub(super) fn paths(git: &Git, root: &Path) -> Result<Vec<String>, WorktreeError> {
+/// Every path the worktree behind `git` has new or changed, one by one, but
+/// the `private` ones.
+pub(super) fn paths(
+    git: &Git,
+    root: &Path,
+    private: &Private,
+) -> Result<Vec<String>, WorktreeError> {
     let args = [
         "status",
         "--porcelain",
@@ -121,5 +139,5 @@ pub(super) fn paths(git: &Git, root: &Path) -> Result<Vec<String>, WorktreeError
         let path = std::str::from_utf8(entry.get(3..)?).ok()?;
         Some(path.to_owned())
     });
-    Ok(paths.collect())
+    Ok(private.split(paths.collect())?.work)
 }
