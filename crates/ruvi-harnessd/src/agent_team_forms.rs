@@ -44,11 +44,15 @@ pub enum Form {
 pub trait TeamTalk: Send + Sync {
     /// Whether the agent has a task of a team now.
     fn has_task(&self) -> bool;
-    /// Does what `form` says, and answers the agent.
+    /// What the agent wrote right before the form it sends now, empty when
+    /// it gave no reason.
+    fn reason(&self) -> String;
+    /// Does what `form` says, and answers the agent. The user reads `reason`
+    /// when it needs their yes, and no other agent does.
     ///
     /// # Errors
     /// Why it can't, for the agent.
-    fn send(&self, form: Form) -> Result<String, String>;
+    fn send(&self, form: Form, reason: String) -> Result<String, String>;
     /// What others have for the agent, which reads it now.
     fn letters(&self) -> Option<String>;
 }
@@ -75,8 +79,10 @@ impl WithTeamForms {
         if !self.talk.has_task() {
             return tool_error("team_form is not available to this agent");
         }
+        // Also for a form that is refused, so the next one can't have it.
+        let reason = self.talk.reason();
         let form = Form::deserialize(arguments).map_err(|err| err.to_string());
-        match form.and_then(|form| self.talk.send(form)) {
+        match form.and_then(|form| self.talk.send(form, reason)) {
             Ok(text) => tool_text(&text),
             Err(line) => tool_error(&line),
         }

@@ -117,8 +117,27 @@ impl Supervisor {
     /// Whether a turn of `slot` may start. Otherwise what it ends with: going
     /// on would cost money, and the user did not agree to that.
     pub(crate) fn may_start(&self, slot: &AgentSlot) -> Result<MayStart, Box<TurnOutcome>> {
+        let refused = |event| {
+            Box::new(TurnOutcome {
+                report: TurnReport {
+                    session_id: slot.session(),
+                    events: Vec::new(),
+                    quota_exhausted: Some(event),
+                    stop_reason: Some(STOP_QUOTA.to_owned()),
+                },
+                usage: TurnUsage::default(),
+                quota_problem: None,
+                images: Vec::new(),
+                plan_is_out: true,
+            })
+        };
+        self.plan_allows(&slot.info.backend).map_err(refused)
+    }
+
+    /// Whether the plan of the agent `backend` lets a turn start, or else what
+    /// the provider said when it ran out.
+    pub(crate) fn plan_allows(&self, backend: &str) -> Result<MayStart, QuotaExhaustedEvent> {
         let now = now();
-        let backend = &slot.info.backend;
         let Some(event) = self.plans.refusal(backend, now) else {
             return Ok(MayStart {
                 extra_usage: self.plans.allows_extra(backend, now),
@@ -126,29 +145,12 @@ impl Supervisor {
             });
         };
         self.agents.changes().tell();
-        Err(Box::new(TurnOutcome {
-            report: TurnReport {
-                session_id: slot.session(),
-                events: Vec::new(),
-                quota_exhausted: Some(event),
-                stop_reason: Some(STOP_QUOTA.to_owned()),
-            },
-            usage: TurnUsage::default(),
-            quota_problem: None,
-            images: Vec::new(),
-            plan_is_out: true,
-        }))
+        Err(event)
     }
 
     /// Keeps what a turn tells about the plan. Returns whether the end of the
     /// plan cut it.
-    pub(crate) fn note_plan(
-        &self,
-        slot: &AgentSlot,
-        report: &TurnReport,
-        started: &MayStart,
-    ) -> bool {
-        let backend = &slot.info.backend;
+    pub(crate) fn note_plan(&self, backend: &str, report: &TurnReport, started: &MayStart) -> bool {
         let stop = report.stop_reason.as_deref();
         let Some(event) = &report.quota_exhausted else {
             if stop != Some(STOP_CANCELLED) {
@@ -190,7 +192,7 @@ impl Supervisor {
         Ok(())
     }
 
-    fn pause_words(&self, agent: &str) -> String {
+    pub(crate) fn pause_words(&self, agent: &str) -> String {
         format!("{} has no usage left", self.plan_name(agent))
     }
 

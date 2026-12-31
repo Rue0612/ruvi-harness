@@ -6,7 +6,9 @@ use collective::cartography::symbol::LineSpan;
 use serde_json::{Value, json};
 
 use super::{Gate, GateResult, Proof, Unprovable};
-use crate::walkthrough::{MAX_NODE_BODY_CHARS, Status, card, clip, symbol_node_id, symbol_title};
+use crate::walkthrough::{
+    MAX_NODE_BODY_CHARS, MAX_NODE_TITLE_CHARS, Status, card, clip, symbol_node_id, symbol_title,
+};
 
 /// Filter tag every proof and gate node carries.
 pub const PROOFS_TAG: &str = "proofs";
@@ -111,9 +113,13 @@ pub fn proof_node(test: &TestNode<'_>, proof: Proof) -> Value {
     } else {
         json!({ "kind": "none" })
     };
+    // A long name is cut, never the badge.
+    let badge = format!(" · {badge}");
+    let room = MAX_NODE_TITLE_CHARS - badge.chars().count();
+    let name = clip(&symbol_title(&test.key.qualname, test.lines), room);
     json!({
         "id": symbol_node_id(test.key),
-        "title": format!("{} · {badge}", symbol_title(&test.key.qualname, test.lines)),
+        "title": name + &badge,
         "body": body,
         "kind": kind,
         "card": test_card(test.status),

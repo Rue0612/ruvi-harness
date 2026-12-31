@@ -26,9 +26,11 @@ use crate::areas_screen::AreasScreen;
 use crate::chat::Chats;
 #[cfg(unix)]
 use crate::chats_view::ChatsView;
+#[cfg(unix)]
+use crate::code_map_screen::CodeMapScreen;
 use crate::commands::{
-    self, CHAT_COMMAND_NAME, COMMAND_NAME, ConfirmAsk, MAP_COMMAND_NAME, NEW_COMMAND_NAME, Outcome,
-    Subcommand, WORKTREES_COMMAND_NAME,
+    self, CHAT_COMMAND_NAME, CODE_MAP_COMMAND_NAME, COMMAND_NAME, ConfirmAsk, NEW_COMMAND_NAME,
+    Outcome, PROJECT_COMMAND_NAME, Subcommand, WORKTREES_COMMAND_NAME,
 };
 use crate::complete;
 pub(crate) use crate::confirm::ask_user;
@@ -38,8 +40,6 @@ use crate::home::{About, Home};
 #[cfg(unix)]
 use crate::plan_text::{PlanTexts, WRITTEN};
 use crate::prompt_context::PromptContext;
-#[cfg(unix)]
-use crate::roadmap_view::RoadmapView;
 #[cfg(unix)]
 use crate::team_waits::TeamWaits;
 #[cfg(unix)]
@@ -76,14 +76,14 @@ mod project;
 #[path = "plugin_restart.rs"]
 mod restart;
 #[cfg(unix)]
-#[path = "plugin_roadmap.rs"]
-mod roadmap;
-#[cfg(unix)]
 #[path = "plugin_tabs.rs"]
 mod tabs;
 #[cfg(unix)]
 #[path = "plugin_team.rs"]
 mod team;
+#[cfg(unix)]
+#[path = "plugin_waits.rs"]
+mod waits;
 
 /// Runs the plugin until Ruvi sends `exit` or closes stdin.
 pub async fn run() -> io::Result<()> {
@@ -147,11 +147,11 @@ struct Plugin {
     #[cfg(unix)]
     map: AgentsMap,
     #[cfg(unix)]
-    roadmap: RoadmapView,
-    #[cfg(unix)]
     waits: TeamWaits,
     #[cfg(unix)]
     teams: AreasScreen,
+    #[cfg(unix)]
+    code_map: CodeMapScreen,
     #[cfg(unix)]
     worktrees: WorktreesView,
     #[cfg(unix)]
@@ -183,11 +183,11 @@ impl Plugin {
             #[cfg(unix)]
             map: AgentsMap::default(),
             #[cfg(unix)]
-            roadmap: RoadmapView::default(),
-            #[cfg(unix)]
             waits: TeamWaits::default(),
             #[cfg(unix)]
             teams: AreasScreen::default(),
+            #[cfg(unix)]
+            code_map: CodeMapScreen::default(),
             #[cfg(unix)]
             worktrees: WorktreesView::default(),
             #[cfg(unix)]
@@ -279,11 +279,11 @@ impl Plugin {
             #[cfg(unix)]
             methods::UI_FIELD_SUBMIT => self.field_submit(&params),
             #[cfg(unix)]
-            methods::UI_CLOSED => self.view_closed(params),
+            methods::UI_CLOSED => self.view_closed(&params),
             #[cfg(unix)]
             methods::UI_RESIZED => self.view_resized(&params),
             #[cfg(unix)]
-            methods::CHAT_OPEN => self.chats.opened(&self.host, params),
+            methods::CHAT_OPEN => self.chat_open(params),
             #[cfg(unix)]
             methods::CHAT_MAP => self.chat_map(params),
             #[cfg(unix)]
@@ -309,7 +309,8 @@ impl Plugin {
         match run.name.as_str() {
             WORKTREES_COMMAND_NAME => return self.list_worktrees(),
             NEW_COMMAND_NAME => return self.open_home(About::Agent, false),
-            MAP_COMMAND_NAME => return self.open_map(),
+            PROJECT_COMMAND_NAME => return self.open_project_map(),
+            CODE_MAP_COMMAND_NAME => return self.open_code_map(),
             CHAT_COMMAND_NAME => return self.list_chats(),
             _ => {}
         }
@@ -329,12 +330,14 @@ impl Plugin {
         #[cfg(unix)]
         match sub {
             Subcommand::Home => return self.open_project(),
-            Subcommand::Map => return self.open_map(),
-            Subcommand::Plan => return self.open_plan(),
+            Subcommand::Project => return self.open_project_map(),
+            Subcommand::CodeMap => return self.open_code_map(),
             Subcommand::Teams => return self.open_teams(false),
             Subcommand::Chat => return self.list_chats(),
             Subcommand::SignIn(agent) => return self.show_sign_ins(agent),
             Subcommand::Notifications => return self.show_notices(),
+            Subcommand::Notes => return self.show_notes(),
+            Subcommand::Commands => return self.show_commands(),
             Subcommand::Restart => return self.restart(),
             _ => {}
         }

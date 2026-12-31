@@ -31,6 +31,21 @@ fn a_message_opens_agents_until_its_answer_ends() {
     assert_eq!(over, "the answer is over");
 }
 
+#[test]
+fn a_plan_has_one_line_and_is_no_agent() {
+    let message = message();
+    message.names_plan("goal-2", "All");
+    message.names_plan("goal-2", "All, again");
+    for number in 0..MOST_AGENTS {
+        let open = || Ok(format!("a-{number}"));
+        message.open_one("part", open).unwrap();
+    }
+    let told = message.close();
+    assert_eq!(told.len(), MOST_AGENTS + 1);
+    let first: Value = serde_json::from_str(&told[0]).unwrap();
+    assert_eq!(first, json!({ "id": "plan:goal-2", "title": "All" }));
+}
+
 /// The second call waits while the first agent starts, and the user cancels
 /// meanwhile.
 #[test]
@@ -107,6 +122,7 @@ fn call(input: &str) -> Call {
         tool: "run".to_owned(),
         summary: String::new(),
         input: input.to_owned(),
+        reason: String::new(),
     }
 }
 

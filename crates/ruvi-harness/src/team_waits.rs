@@ -17,6 +17,7 @@ use crate::agents_map::{GROUPED, OnMap, RETRY, running, running_after};
 use crate::ai_plan::AiPlan;
 use crate::chat::{Chats, one_line, team_place};
 use crate::home_facts::Place;
+use crate::news::News;
 use crate::notices::Told;
 use crate::other_ruvis_join::{Elsewhere, pending, said};
 use crate::other_ruvis_said::{self, Kind};
@@ -24,6 +25,7 @@ use crate::outcome::Agent;
 use crate::review_waits::{ReviewWaits, ToReview};
 use crate::team_asks::listed;
 use crate::team_list::{Goal, GoalState, OnTeam, Task, TaskState, Teams};
+use crate::waits_list::{Everything, Scope, Sources, everything};
 use ruvi_plugin_sdk::tokio::host::Host;
 
 /// Most items Ruvi takes.
@@ -63,6 +65,7 @@ struct State {
 pub struct TeamWaits {
     state: Arc<Mutex<State>>,
     reviews: ReviewWaits,
+    changed: News,
 }
 
 impl TeamWaits {
@@ -74,6 +77,35 @@ impl TeamWaits {
     /// The reviews that wait in chats with no tab.
     pub const fn reviews(&self) -> &ReviewWaits {
         &self.reviews
+    }
+
+    /// Hears that something waits, or doesn't any more.
+    pub const fn changed(&self) -> &News {
+        &self.changed
+    }
+
+    /// Takes what the daemon said of the teams.
+    pub fn told(&self, teams: Teams) {
+        self.lock().teams = teams;
+        self.changed.tell();
+    }
+
+    /// All that waits in `scope`, for the window that shows it.
+    pub fn everything(&self, chats: &Chats, scope: &Scope) -> Everything {
+        let teams = self.lock().teams.clone();
+        let known = chats.opened.of(&scope.root);
+        let mut reviews = self.reviews.list();
+        // One that waits for a yes goes on with its work after it.
+        reviews.retain(|its| !known.is_waiting(&its.id));
+        let mut owed: Vec<_> = chats.needs().into_iter().collect();
+        owed.sort();
+        let from = Sources {
+            teams: &teams,
+            opened: &known.agents(),
+            reviews: &reviews,
+            chats: &owed,
+        };
+        everything(&from, scope)
     }
 
     /// Shows what the teams of the project at `place` want when `with_teams`,
@@ -96,6 +128,7 @@ impl TeamWaits {
             tokio::pin!(next);
             let answer = loop {
                 self.show(&host, &chats, &place).await;
+                self.changed.tell();
                 tokio::select! {
                     answer = &mut next => break answer,
                     _ = heard.changed() => {}
@@ -104,6 +137,7 @@ impl TeamWaits {
             pause = if let Ok(now) = answer {
                 seen = Some(now.seen);
                 chats.opened.set(now.opened);
+                chats.opened.set_plans(now.teams.goals.clone(), now.woken);
                 {
                     let mut state = self.lock();
                     state.up = true;
@@ -313,7 +347,8 @@ impl TeamWaits {
     pub async fn refresh(&self, host: &Host, chats: &Chats, socket: &Daemon) {
         if let Ok(now) = running(socket, None).await {
             chats.opened.set(now.opened);
-            self.lock().teams = now.teams;
+            chats.opened.set_plans(now.teams.goals.clone(), now.woken);
+            self.told(now.teams);
         }
         self.show_in_chats(host, chats);
     }
@@ -328,7 +363,7 @@ impl TeamWaits {
 }
 
 /// What the teams of `root` want.
-fn list(teams: &Teams, root: &Path) -> Vec<Waits> {
+pub fn list(teams: &Teams, root: &Path) -> Vec<Waits> {
     let of_plans = teams.plans.iter().filter_map(|plan| of_plan(teams, plan));
     let goals = teams.goals.iter().filter(|goal| goal.repo_root == root);
     let of_goals = goals.flat_map(|goal| of_goal(teams, goal));
@@ -444,6 +479,8 @@ fn of_task(
         }
         TaskState::Stuck => {
             let text = match task.closed().len() {
+                _ if task.fix.is_some() => format!("{}: a new text to read", task.id),
+                _ if task.is_stopped() => format!("{}: you stopped its agent", task.id),
                 0 | 1 => format!("{}: its agent gave up", task.id),
                 many => format!("{}: {many} agents gave up", task.id),
             };

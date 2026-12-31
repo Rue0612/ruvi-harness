@@ -428,6 +428,7 @@ pub(crate) const fn agent_limits() -> ResourceLimits {
         fsize_bytes: Some(DEFAULT_CONSOLE_FSIZE_BYTES),
         nofile: Some(DEFAULT_CONSOLE_NOFILE),
         address_space_bytes: None,
+        nice: None,
     }
 }
 
@@ -444,7 +445,7 @@ pub(crate) fn tool_paths(config: &BackendConfig) -> Vec<PathBuf> {
 
 /// The allowlist and injected headers; each header value is registered as a
 /// secret, so the proxy's scanner trips if a request it can read carries it.
-fn egress_policy(
+pub(crate) fn egress_policy(
     backend_id: &str,
     config: &BackendConfig,
 ) -> Result<(EgressPolicy, CanaryRegistry), LaunchError> {

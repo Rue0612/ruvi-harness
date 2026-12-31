@@ -4,7 +4,7 @@ use super::{
     BINARY_PROBE_BYTES, FileChange, LeftOut, LeftOutReason, MAX_REVIEW_BYTES, MAX_REVIEW_FILES,
     ReviewPlan, hidden_lines, text_sha256,
 };
-use crate::git_reader::{BlobRead, GitReadError, GitReader, ObjectId, TreeDiff};
+use crate::git_reader::{BlobRead, GitReadError, GitReader, ObjectId, SharedReader, TreeDiff};
 
 /// Where blob bytes come from: the confined [`GitReader`], or a map in tests.
 pub trait BlobSource {
@@ -18,6 +18,16 @@ pub trait BlobSource {
 impl BlobSource for GitReader {
     fn read_blob(&mut self, blob: ObjectId) -> Result<BlobRead, GitReadError> {
         Self::read_blob(self, blob)
+    }
+}
+
+impl<R, O> BlobSource for SharedReader<R, O>
+where
+    R: BlobSource,
+    O: Fn() -> Result<R, GitReadError>,
+{
+    fn read_blob(&mut self, blob: ObjectId) -> Result<BlobRead, GitReadError> {
+        self.request(|reader| reader.read_blob(blob))
     }
 }
 
@@ -50,6 +60,10 @@ pub fn build_plan(
         }
         if change.replaced {
             plan.left_out.push(left(path, LeftOutReason::Replaced));
+            continue;
+        }
+        if change.old == change.new {
+            plan.left_out.push(left(path, LeftOutReason::Permissions));
             continue;
         }
         let old = read_side(source, change.old)?;

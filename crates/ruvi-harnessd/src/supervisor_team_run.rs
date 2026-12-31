@@ -110,6 +110,7 @@ impl Supervisor {
                         }
                     }
                 }
+                supervisor.wake_planner(&goal);
                 supervisor.agents.changes().wait(seen, LONGEST_WAIT);
             }
         });
@@ -125,6 +126,7 @@ impl Supervisor {
             let starting = Starting::of(&goal.team, task)?;
             let mut prompt = brief(&starting.plan, task)?;
             prompt.extend(goal.team.handed_over(task));
+            prompt.extend(goal.team.said_to_all());
             let (root, backend) = (goal.repo_root.clone(), goal.backend.clone());
             Some((root, backend, starting, prompt))
         });
@@ -320,6 +322,7 @@ impl Supervisor {
             message: None,
             diagnostics: None,
             marked: Vec::new(),
+            goal: None,
         };
         let mut user = KeptForUser {
             goals: &self.goals,

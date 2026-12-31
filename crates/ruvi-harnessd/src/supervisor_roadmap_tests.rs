@@ -10,13 +10,13 @@ use serde_json::{Value, json};
 use super::{ROADMAPS_DIR, TASKS_FILE};
 use crate::supervisor::{GlobalQuotas, INTERNAL_ERROR, INVALID_PARAMS, Supervisor};
 
-struct Fixture {
-    tmp: tempfile::TempDir,
+pub(super) struct Fixture {
+    pub(super) tmp: tempfile::TempDir,
     sup: Supervisor,
 }
 
 impl Fixture {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let tmp = tempfile::tempdir().unwrap();
         for repo in ["one", "two"] {
             let made = Command::new("git")
@@ -30,7 +30,12 @@ impl Fixture {
         Self { tmp, sup }
     }
 
-    fn ask(&self, repo: &str, method: &str, mut params: Value) -> Result<Value, (i64, String)> {
+    pub(super) fn ask(
+        &self,
+        repo: &str,
+        method: &str,
+        mut params: Value,
+    ) -> Result<Value, (i64, String)> {
         params["repoPath"] = json!(self.tmp.path().join(repo));
         let ask = json!({ "id": 1, "method": method, "params": params });
         let mut said = self.sup.handle_request(&ask).unwrap();
@@ -80,6 +85,25 @@ fn a_written_roadmap_is_read_again_by_its_own_project_only() {
     assert_eq!(tasks[2]["task"]["source"]["service"], "jira");
     let mode = fs::metadata(all.file()).unwrap().permissions().mode();
     assert_eq!(mode & 0o777, PRIVATE_FILE_MODE);
+}
+
+/// Whoever waits for news of the agents reads the plan again then.
+#[test]
+fn a_change_of_the_plan_is_news() {
+    let all = Fixture::new();
+    let news = |seen: Value| {
+        let said = all.ask("one", "agent/list", json!({ "seen": seen }));
+        let said = said.unwrap();
+        (said["planChanges"].clone(), said["seen"].clone())
+    };
+    let (before, seen) = news(Value::Null);
+    assert_eq!(before, 0);
+    all.write(Roadmap::EXAMPLE, "").unwrap();
+    // It answers at once, for something changed since then.
+    let (after, seen) = news(seen);
+    assert_eq!(after, 1);
+    all.write("not a plan", "").unwrap_err();
+    assert_eq!(news(Value::Null), (after, seen), "a refused one is none");
 }
 
 #[test]

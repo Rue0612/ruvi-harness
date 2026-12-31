@@ -10,14 +10,21 @@ use serde_json::json;
 
 use super::asks::Waiting;
 use super::{Chat, Chats, Start, Target, reviews};
-use crate::chat_opened::OpenedAgent;
+use crate::chat_opened::{OpenedAgent, is_plan};
 use crate::outcome::Agent;
-use crate::team_list::Ask;
+use crate::team_list::{Ask, Goal};
 
 /// Takes the answer to a call of an agent that the project's chat opened.
-const AGENT_ALLOW: &str = "agent/allow";
+pub const AGENT_ALLOW: &str = "agent/allow";
 /// Longest a chat that opens takes to ask what waits.
 const ASKS_SOON: Duration = Duration::from_secs(2);
+
+/// A plan that has a line in the project's chat (decision `0139`).
+pub enum PlanLine {
+    Of(Box<Goal>),
+    /// It is not on the map any more.
+    Gone,
+}
 
 impl Chats {
     /// Whether the project's chat opened the agent of `target`.
@@ -91,6 +98,9 @@ impl Chats {
                 let all = known.agents();
                 let all = all.iter().flat_map(|agent| waiting(&target, agent, true));
                 self.ask_each(host, chat, all.collect(), is_free);
+                if is_free && known.is_woken() {
+                    self.look_for_turn(host, *input, chat);
+                }
             } else if let Some(agent) = known.agents().iter().find(|agent| agent.id == target.id) {
                 self.ask_each(host, chat, waiting(&target, agent, false), true);
                 if is_free && known.is_working(&target.id) {
@@ -167,6 +177,14 @@ impl Chats {
         let chats = self.lock();
         let chat = chats.values().find(|chat| chat.feed.tab() == tab)?;
         Some((chat.target.project_root.clone(), chat.feed.agent_of(at)?))
+    }
+
+    /// What the block `at` of the chat in `tab` says of a plan. `None` when it
+    /// is no line of one.
+    pub fn plan_at(&self, tab: u64, at: u64) -> Option<PlanLine> {
+        let (root, id) = self.agent_at(tab, at).filter(|(_, id)| is_plan(id))?;
+        let goal = self.opened.of(&root).plan(&id);
+        Some(goal.map_or(PlanLine::Gone, |goal| PlanLine::Of(Box::new(goal))))
     }
 }
 

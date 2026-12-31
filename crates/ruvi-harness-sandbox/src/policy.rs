@@ -26,6 +26,9 @@ pub struct ResourceLimits {
     pub nofile: Option<u64>,
     /// `RLIMIT_AS` address space cap in bytes (`None` keeps inherited limit).
     pub address_space_bytes: Option<u64>,
+    /// How far it steps back when others want the processor too, up to 19
+    /// (`None` for not at all).
+    pub nice: Option<u8>,
 }
 
 impl ResourceLimits {
@@ -37,6 +40,7 @@ impl ResourceLimits {
             fsize_bytes: Some(DEFAULT_CONSOLE_FSIZE_BYTES),
             nofile: Some(DEFAULT_CONSOLE_NOFILE),
             address_space_bytes: None,
+            nice: None,
         }
     }
 }

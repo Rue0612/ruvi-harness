@@ -12,6 +12,7 @@ use super::{
 };
 use crate::agent_activity::{Activity, AgentState};
 use crate::agents::AgentInfo;
+use crate::backend::AgentEvent;
 use crate::backend::permission::{PermissionDecision, PermissionRequest};
 use crate::peer::{AGENT_CONFIRM, PeerAsk};
 
@@ -81,6 +82,7 @@ fn only_an_explicit_yes_allows() {
             "tool": "Bash",
             "summary": "Run: cargo test",
             "input": "{\"command\":\"cargo test\"}",
+            "reason": "",
             "timeoutSecs": WAIT.as_secs(),
         })
     );
@@ -200,7 +202,7 @@ fn maximum_valid_confirm_params_fits_within_dialog_message_limit() {
         input: json!({ "command": "x".repeat(room) }),
     };
     let params =
-        confirm_params(&agent, &req, WAIT).expect("maximum valid request must be accepted");
+        confirm_params(&agent, &req, "", WAIT).expect("maximum valid request must be accepted");
     let backend = params["backend"].as_str().unwrap();
     let tool = params["tool"].as_str().unwrap();
     let summary = params["summary"].as_str().unwrap();
@@ -263,4 +265,35 @@ fn an_agent_waits_only_when_the_user_is_asked_now() {
         assert_eq!(decision, PermissionDecision::Allow);
         assert_eq!(peer.seen, [state]);
     }
+}
+
+/// Text of the turn before says nothing about a call of this one.
+#[test]
+fn a_question_has_what_the_agent_wrote_before_the_call_in_this_turn() {
+    let info = info();
+    let activity = Activity::default();
+    let ctx = ConfirmContext {
+        info: &info,
+        mode: ExecutionMode::Build,
+        timeout: WAIT,
+        activity: &activity,
+    };
+    let mut peer = FakePeer {
+        answer: None,
+        asked: Vec::new(),
+    };
+    let writes = |text: &str| activity.saw(&AgentEvent::TextDelta { text: text.into() });
+    let turn = activity.turn("test it");
+    writes("I test the parser.");
+    let _ = decide(&ctx, Some(&mut peer), &request());
+    writes("All is done.");
+    drop(turn);
+    let _turn = activity.turn("again");
+    let _ = decide(&ctx, Some(&mut peer), &request());
+    let reasons: Vec<&Value> = peer
+        .asked
+        .iter()
+        .map(|(_, asked)| &asked["reason"])
+        .collect();
+    assert_eq!(reasons, ["I test the parser.", ""]);
 }

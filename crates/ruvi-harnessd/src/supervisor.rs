@@ -3,6 +3,7 @@
 //! dispatcher for `ruvi-harnessd` (Ruvi ADR 0015).
 
 use std::path::PathBuf;
+use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use collective::store::CollectiveStore;
@@ -23,6 +24,7 @@ use crate::lifetime::Lifetime;
 use crate::limits::Limits;
 use crate::models::Models;
 use crate::notices::Notices;
+use crate::organizing::Organizing;
 use crate::peer::PeerAsk;
 use crate::plan_limits::PlanLimits;
 use crate::project_chat::ProjectChats;
@@ -34,6 +36,7 @@ use crate::shared::SharedDir;
 use crate::sign_in_start::SigningIn;
 use crate::supervisor_access::ACCESS_METHODS;
 use crate::supervisor_chats::CHAT_METHODS;
+use crate::supervisor_code_map::CODE_METHODS;
 use crate::supervisor_project_chat::PROJECT_CHAT_METHODS;
 use crate::supervisor_proof_runs::Proven;
 use crate::supervisor_repo_cache::RepoRootCache;
@@ -114,6 +117,7 @@ pub struct Supervisor {
     pub(crate) chats: Chats,
     /// The project's chat, and its answers that run.
     pub(crate) project_chats: ProjectChats,
+    pub(crate) organizing: Organizing,
     /// What agents found out about each project.
     pub(crate) memories: ProjectMemories,
     /// Bounded cache of verified `repo_path -> repo_root` resolutions.
@@ -138,6 +142,8 @@ pub struct Supervisor {
     pub(crate) help: HelpStore,
     /// What keeps the daemon alive.
     pub(crate) life: Lifetime,
+    /// How many times the plan of the project changed since the start.
+    pub(crate) plan_changes: Arc<AtomicU64>,
     /// What the services of all projects share.
     pub(crate) shared: SharedDir,
     /// The file `config` comes from.
@@ -188,11 +194,13 @@ impl Supervisor {
         Self {
             life: Lifetime::new(Arc::clone(agents.changes())),
             config_file: None,
+            plan_changes: Arc::default(),
             goals: Goals::new(Arc::clone(agents.changes()), team_files, areas),
             allowed: AllowedCommands::new(collective.data_dir()),
             requests: AccessRequests::default(),
             chats: Chats::new(collective.data_dir()),
             project_chats: ProjectChats::default(),
+            organizing: Organizing::default(),
             memories: ProjectMemories::new(collective.data_dir()),
             models: Models::new(&shared),
             limits: Limits::of(&shared),
@@ -331,6 +339,9 @@ impl Supervisor {
             "review/proofs" => self.handle_review_proofs(params),
             "review/proofs_stop" => self.handle_proofs_stop(params),
             "review/mutants" => self.handle_review_mutants(params),
+            "review/prove" => self.handle_review_prove(params),
+            "review/search_plan" => self.handle_search_plan(params),
+            "review/search" => self.handle_search(params),
             "review/explain" => self.handle_review_explain(params),
             "review/words" => self.handle_review_words(params),
             "review/explain_cancel" => self.handle_review_explain_cancel(&params),
@@ -365,6 +376,7 @@ impl Supervisor {
             _ if method.starts_with(TURN_METHODS) => self.dispatch_turn(method, params, peer),
             _ if method.starts_with(TEAM_METHODS) => self.dispatch_team(method, params),
             _ if method.starts_with(ACCESS_METHODS) => self.dispatch_access(method, params),
+            _ if method.starts_with(CODE_METHODS) => self.dispatch_code(method, params),
             _ if method.starts_with(ROADMAP_METHODS) => self.dispatch_roadmap(method, params),
             "backend/list" => Ok(self.handle_backend_list()),
             _ => Err((METHOD_NOT_FOUND, format!("unknown method `{method}`"))),

@@ -6,6 +6,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use ruvi_harnessd::chats::{Chat, ChatKey, Chats, Talk, WhyUnread, WorksFor, now};
 use ruvi_harnessd::socket::{DEFAULT_SOCKET_NAME, DaemonSocket};
@@ -15,6 +16,12 @@ use tokio::sync::mpsc;
 
 use crate::chat::Target;
 use ruvi_plugin_sdk::tokio::host::Host;
+
+/// Longest anything here may take on a busy machine.
+const LONGEST: Duration = Duration::from_secs(60);
+
+/// What Ruvi was asked: a method and its parameters.
+pub type Call = (String, Value);
 
 /// Answers every request to `socket` with `answer`, or with each of an array
 /// of them, until the test ends.
@@ -185,12 +192,32 @@ impl Ruvi {
     }
 
     /// The next call, answered with `result`: its method and parameters.
-    pub async fn next(&mut self, result: &Value) -> (String, Value) {
+    pub async fn next(&mut self, result: &Value) -> Call {
         let mut call = self.calls.recv().await.unwrap();
         self.host
             .complete(&json!({ "id": call["id"], "result": result }));
         let method = call["method"].as_str().unwrap().to_owned();
         (method, call["params"].take())
+    }
+
+    /// `calls` and every one after them, each answered with `result`, until
+    /// they are `done` and nothing comes for `quiet`. Quiet alone may be a
+    /// machine that is busy.
+    pub async fn calls(
+        &mut self,
+        result: &Value,
+        quiet: Duration,
+        mut calls: Vec<Call>,
+        done: impl Fn(&[Call]) -> bool,
+    ) -> Vec<Call> {
+        let start = Instant::now();
+        loop {
+            match tokio::time::timeout(quiet, self.next(result)).await {
+                Ok(call) => calls.push(call),
+                Err(_) if done(&calls) => return calls,
+                Err(_) => assert!(start.elapsed() < LONGEST, "{calls:?}"),
+            }
+        }
     }
 
     /// The next call, not answered yet.
