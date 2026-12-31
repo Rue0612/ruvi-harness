@@ -164,7 +164,8 @@ fn node_json(item: &Item, held: &BTreeMap<&str, &str>) -> Value {
         "explain"
     };
     let mut body = item.body.clone();
-    let target = match held.get(item.path.as_str()) {
+    let why_held = held.get(item.path.as_str());
+    let target = match why_held {
         Some(why) => {
             add_line(&mut body, &format!("Not in the review: {why}."));
             json!({ "kind": "none" })
@@ -186,7 +187,7 @@ fn node_json(item: &Item, held: &BTreeMap<&str, &str>) -> Value {
         "body": clip(&body, MAX_NODE_BODY_CHARS),
         "kind": kind,
         "target": target,
-        "card": change_card(item),
+        "card": change_card(item, why_held.is_none()),
         "group": item.cohort.label(),
         "tags": tags,
     })

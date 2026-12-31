@@ -6,7 +6,7 @@ use std::path::Path;
 use std::thread;
 use std::time::Duration;
 
-use collective::team::{Asked, Call, TeamError};
+use collective::team::{Asked, Call};
 use ruvi_harness_sandbox::ExecutionMode;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -88,7 +88,8 @@ impl Supervisor {
         let key = ChatKey::new(&root, &req.agent.id).map_err(err_code(CHAT_ERROR))?;
         self.learn_opened(&root, &key);
         self.answer_opened(&root, key, |agents, key| {
-            agents.answer(key, &req.hash, req.allow)
+            let answer = agents.answer(key, &req.hash, req.allow);
+            answer.map_err(err_code(INVALID_PARAMS))
         })?;
         Ok(json!({}))
     }
@@ -107,16 +108,15 @@ impl Supervisor {
         &self,
         root: &Path,
         key: ChatKey,
-        answer: impl FnOnce(&OpenedAgents, &ChatKey) -> Result<bool, TeamError>,
+        answer: impl FnOnce(&OpenedAgents, &ChatKey) -> Result<bool, RpcError>,
     ) -> Result<(), RpcError> {
         // Before the answer is taken, so none is lost.
         let busy = self.life.enter(Kind::Turn).ok_or_else(restarting)?;
         let agents = &self.project_chats.agents;
         let starts = {
             let _closing = agents.closing();
-            answer(agents, &key)
+            answer(agents, &key)?
         };
-        let starts = starts.map_err(|err| (INVALID_PARAMS, err.to_string()))?;
         self.save_opened(&key);
         self.agents.changes().tell();
         if starts {
@@ -244,6 +244,7 @@ fn go_on(root: &Path, id: &str) -> AgentPromptParams {
         keep: true,
         cancelled: None,
         message: None,
+        goal: None,
         diagnostics: None,
         marked: Vec::new(),
         images: Vec::new(),

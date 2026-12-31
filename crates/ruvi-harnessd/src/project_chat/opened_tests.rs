@@ -107,6 +107,7 @@ fn call(input: &str) -> Call {
         tool: "run".to_owned(),
         summary: String::new(),
         input: input.to_owned(),
+        reason: String::new(),
     }
 }
 
