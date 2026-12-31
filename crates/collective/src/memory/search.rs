@@ -75,11 +75,15 @@ impl Memory {
         self.best(self.seen_by(task).map(|note| (points(note), note)))
     }
 
-    /// Records that `task` read a note, so it lasts longer (§5).
+    /// Records that `task` read a note, so it lasts longer (§5). The first
+    /// read of a day is the one that counts, and the only one in the log.
     ///
     /// # Errors
     /// No such note, or the log can't be written.
     pub fn serve(&mut self, at_ms: u64, id: &str, task: &str) -> Result<(), MemoryError> {
+        if self.note(id).is_some() && self.history.was_read(id, at_ms) {
+            return Ok(());
+        }
         let task_id = task.to_owned();
         self.mark(at_ms, id, |note_id| EventKind::Served { note_id, task_id })?;
         self.history.read(id, at_ms);
