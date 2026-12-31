@@ -284,10 +284,12 @@ impl WorktreeStore {
         head: &str,
         git: impl Fn(&[&str]) -> Result<String, GitError>,
     ) -> Result<(), WorktreeError> {
-        if copy_with_time(&self.project_dir.join(INDEX_FILE), index).is_ok()
-            && git(&["ls-files", "--error-unmatch", "--", "."]).is_ok()
-        {
-            return Ok(());
+        if copy_with_time(&self.project_dir.join(INDEX_FILE), index).is_ok() {
+            match git(&["ls-files", "--error-unmatch", "--", "."]) {
+                Ok(_) => return Ok(()),
+                Err(err) if err.is_late() => return Err(err.into()),
+                Err(_) => {}
+            }
         }
         // One that is no use alone, such as a split one: start without it.
         remove_file(index)?;

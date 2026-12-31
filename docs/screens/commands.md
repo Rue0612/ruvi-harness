@@ -14,7 +14,7 @@ To see what you allowed, add a command before an agent asks, and take one away. 
 
 Each command, exactly as it runs, and how long ago you allowed it. Below it is what every agent may run without asking. An empty list says so and hides the `remove` action.
 
-![The commands of a project](https://raw.githubusercontent.com/Rue0612/ruvi-media/70b0e1eadd9459347abb531528ab7b5a01193db8/ruvi-harness/allowed-commands/commands-list.png)
+![The commands of a project](https://raw.githubusercontent.com/Rue0612/ruvi-media/ce38df80c0ee456fa45d5a664a15d40419ad27c6/ruvi-harness/stitch-round-2026-12-31/423-commands.png)
 
 ### 2. Adding one
 
@@ -25,6 +25,8 @@ The same field and the same rules as when an agent asks ([access.md](access.md))
 ### 3. Removing one
 
 A danger question first, with "Keep it" selected by default and no single-key shortcut to confirm. Once you confirm, the line is gone and no agent can run it from then on. What already runs goes on to its end.
+
+![The question before a command is removed](https://raw.githubusercontent.com/Rue0612/ruvi-media/ce38df80c0ee456fa45d5a664a15d40419ad27c6/ruvi-harness/stitch-round-2026-12-31/423-remove-confirm.png)
 
 ## Actions
 
