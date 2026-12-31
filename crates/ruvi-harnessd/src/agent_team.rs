@@ -42,6 +42,9 @@ const ALONE: &str = "The user chose one agent: you. No team starts. Do the work 
 /// The user chose one agent, in a turn that only reads.
 const ALONE_LATER: &str = "The user chose one agent: you. No team starts. This turn only reads, so \
      end it with one short line; the next message starts the work.";
+/// The user chose one agent, in the project's chat, which does no work.
+pub(crate) const OPEN_ONE: &str = "The user chose one agent. No team starts. Open it now with \
+     `open_agent`, for all of the plan.";
 /// Nobody chose.
 const NO_ANSWER: &str = "One agent is enough for this plan, and the user did not choose. Nothing \
      starts. End your turn.";
@@ -50,6 +53,20 @@ const WAITS: &str = "is a draft on the user's map. Nothing starts until they say
      them in one line, and end your turn. If they ask for changes, call propose_team with only this \
      id in `draft` to read the text again, since they can edit it, and then with the whole new \
      text in `plan` too.";
+
+/// How the answer to another text of a stuck task goes on, after the task.
+const FIX_WAITS: &str = "has another text now, which waits for the user. Nothing starts until they \
+     say yes. Tell them in a sentence what was wrong and what the new text changes, and end your \
+     turn.";
+
+/// What waits for the user now.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Waiting {
+    /// A plan, by the id of its draft.
+    Draft(String),
+    /// Another text of a task that is stuck, by the task's id.
+    Fix(String),
+}
 
 /// What the user is asked when one agent is enough.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -96,14 +113,14 @@ impl TeamChoice {
 
 /// Where the plans of one agent wait for the user.
 pub trait PlanDrafts: Send + Sync + fmt::Debug {
-    /// Keeps the plan `text`, which passed every check, or the next text of
-    /// the draft `replaces`. Returns the draft's id.
+    /// Keeps the plan `text`, which passed every check, the next text of the
+    /// draft `replaces`, or another one for a stuck task of that plan.
     ///
     /// # Errors
     /// Why it can't wait, for the agent to read.
-    fn keep(&self, text: &str, plan: &Plan, replaces: Option<&str>) -> Result<String, String>;
+    fn keep(&self, text: &str, plan: &Plan, replaces: Option<&str>) -> Result<Waiting, String>;
 
-    /// The text of the agent's draft `id` now.
+    /// The text of the agent's plan `id` now.
     ///
     /// # Errors
     /// Why there is none, for the agent to read.
@@ -116,6 +133,9 @@ pub struct TeamProposals {
     mode: Arc<TurnMode>,
     asks: Arc<TurnAsks>,
     drafts: Box<dyn PlanDrafts>,
+    /// What the agent hears when the user chose one agent, in a turn that may
+    /// write and in one that only reads.
+    alone: [&'static str; 2],
 }
 
 impl TeamProposals {
@@ -127,7 +147,20 @@ impl TeamProposals {
         asks: Arc<TurnAsks>,
         drafts: Box<dyn PlanDrafts>,
     ) -> Self {
-        Self { mode, asks, drafts }
+        Self {
+            mode,
+            asks,
+            drafts,
+            alone: [ALONE, ALONE_LATER],
+        }
+    }
+
+    /// The same for the project's chat: one agent for the plan is another
+    /// agent.
+    #[must_use]
+    pub(crate) const fn of_project_chat(mut self) -> Self {
+        self.alone = [OPEN_ONE; 2];
+        self
     }
 
     /// Checks the plan in `arguments` (`{ "plan": "...", "draft"?: id }`) and
@@ -154,8 +187,10 @@ impl TeamProposals {
         }
         let shape = plan.shape();
         let keep = || {
-            let id = self.drafts.keep(text, &plan, replaces)?;
-            Ok(format!("The plan `{id}` {WAITS}"))
+            Ok(match self.drafts.keep(text, &plan, replaces)? {
+                Waiting::Draft(id) => format!("The plan `{id}` {WAITS}"),
+                Waiting::Fix(task) => format!("The task `{task}` {FIX_WAITS}"),
+            })
         };
         // The user already chose a team for a draft they want changed.
         if replaces.is_some() || shape.fits != TeamSize::OneAgent {
@@ -170,8 +205,8 @@ impl TeamProposals {
         let answer = match (self.asks.choose(question), self.mode.get()) {
             (None, _) => NO_ANSWER,
             (Some(TeamChoice::Team), _) => return keep(),
-            (Some(TeamChoice::OneAgent), ExecutionMode::Build) => ALONE,
-            (Some(TeamChoice::OneAgent), ExecutionMode::Plan) => ALONE_LATER,
+            (Some(TeamChoice::OneAgent), ExecutionMode::Build) => self.alone[0],
+            (Some(TeamChoice::OneAgent), ExecutionMode::Plan) => self.alone[1],
         };
         Ok(answer.to_owned())
     }

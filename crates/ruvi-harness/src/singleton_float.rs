@@ -5,9 +5,10 @@
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use ruvi_plugin_sdk::protocol::{
-    Level, UiOpenResult, UiUpdateParams, View, ViewId, ViewRef, methods,
+    Level, UiOpenResult, UiResizedParams, UiUpdateParams, View, ViewId, ViewRef, methods,
 };
 use ruvi_plugin_sdk::tokio::host::Host;
+use serde::Deserialize;
 use serde_json::Value;
 
 /// State of a single open floating window managed by [`show`].
@@ -26,12 +27,56 @@ pub(crate) trait FloatState {
     fn render(&mut self) -> View;
 }
 
-fn lock<T>(slot: &Mutex<Option<T>>) -> MutexGuard<'_, Option<T>> {
+/// Locks the window's state.
+pub(crate) fn lock<T>(slot: &Mutex<Option<T>>) -> MutexGuard<'_, Option<T>> {
     // A panic while holding the lock leaves the state usable.
     slot.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-async fn close(host: &Host, view: ViewId) {
+/// Takes a `ui/closed`, and answers the state of the window when it was this
+/// one.
+pub(crate) fn closed<T: FloatState>(slot: &Mutex<Option<T>>, params: &Value) -> Option<T> {
+    let ViewRef { view } = ViewRef::deserialize(params).ok()?;
+    lock(slot).take_if(|open| open.view_id() == view)
+}
+
+/// Takes a `ui/resized`.
+pub(crate) fn resized<T: FloatState>(slot: &Mutex<Option<T>>, host: &Host, params: &Value) {
+    if let Ok(UiResizedParams { view, cols, .. }) = UiResizedParams::deserialize(params) {
+        lay_out(slot, host, view, cols);
+    }
+}
+
+/// Draws the window again for `cols` columns, when it is `view` and that
+/// changes a line. The cursor stays where the user moved it.
+pub(crate) fn lay_out<T: FloatState>(
+    slot: &Mutex<Option<T>>,
+    host: &Host,
+    view: ViewId,
+    cols: u16,
+) {
+    let content = {
+        let mut open = lock(slot);
+        let Some(shown) = open.as_mut().filter(|open| open.view_id() == view) else {
+            return;
+        };
+        let before = shown.render().lines;
+        shown.set_cols(Some(cols));
+        let content = View {
+            cursor: None,
+            ..shown.render()
+        };
+        if content.lines == before {
+            return;
+        }
+        content
+    };
+    let host = host.clone();
+    tokio::spawn(async move { update_existing(&host, view, content).await });
+}
+
+/// Closes `view`.
+pub(crate) async fn close(host: &Host, view: ViewId) {
     let _ = host
         .request::<_, Value>(methods::UI_CLOSE, &ViewRef { view })
         .await;
@@ -113,10 +158,11 @@ async fn open_new<T: FloatState>(
 mod tests {
     use std::sync::Arc;
 
-    use ruvi_plugin_sdk::protocol::{ViewKind, methods as host_methods};
+    use ruvi_plugin_sdk::protocol::{Style, ViewKind, methods as host_methods};
     use serde_json::json;
 
     use super::*;
+    use crate::mode::span;
     use crate::test_daemon::Ruvi;
 
     struct Dummy {
@@ -132,6 +178,12 @@ mod tests {
                 cols: None,
                 title,
             }
+        }
+
+        /// The title, cut to the columns it has.
+        fn text(&self) -> String {
+            let cols = self.cols.map_or(usize::MAX, usize::from);
+            self.title.chars().take(cols).collect()
         }
     }
 
@@ -156,7 +208,7 @@ mod tests {
             View {
                 kind: ViewKind::Float,
                 title: Some(self.title.to_owned()),
-                lines: Vec::new(),
+                lines: vec![vec![span(self.text(), Style::Normal)]],
                 width: Some(60),
                 height: Some(50),
                 list: true,
@@ -244,5 +296,28 @@ mod tests {
         t2.await.unwrap();
         let active = lock(&slot).as_ref().unwrap().view;
         assert_ne!(active, ViewId(closed["view"].as_u64().unwrap()));
+    }
+
+    #[tokio::test]
+    async fn a_new_width_draws_again_only_when_a_line_changes() {
+        let mut ruvi = Ruvi::new();
+        let slot = Mutex::new(Some(Dummy::new("First")));
+        let size = |view: u64, cols: u16| json!({ "view": view, "cols": cols, "rows": 9 });
+        resized(&slot, &ruvi.host, &size(1, 3));
+        resized(&slot, &ruvi.host, &size(0, 40));
+        resized(&slot, &ruvi.host, &size(0, 3));
+        let drawn = ruvi.take(host_methods::UI_UPDATE, &Value::Null).await;
+        assert_eq!(drawn["lines"][0][0]["text"], "Fir");
+        assert!(drawn.get("cursor").is_none(), "{drawn}");
+        assert!(ruvi.is_quiet());
+    }
+
+    #[test]
+    fn only_its_own_window_is_closed() {
+        let slot = Mutex::new(Some(Dummy::new("First")));
+        assert!(closed(&slot, &json!({ "view": 1 })).is_none());
+        assert!(lock(&slot).is_some());
+        assert!(closed(&slot, &json!({ "view": 0 })).is_some());
+        assert!(lock(&slot).is_none());
     }
 }

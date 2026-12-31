@@ -17,8 +17,6 @@ use crate::team_list::{Access, Ask, Goal, Task, TaskState, Teams, uses};
 use crate::team_waits::list;
 
 /// What the window calls each kind of thing that opens somewhere else.
-const ACCESS: &str = "Access";
-const COMMAND: &str = "Command";
 const REVIEW: &str = "Review";
 const PLAN: &str = "Plan";
 const STUCK: &str = "Stuck";
@@ -44,19 +42,32 @@ pub struct Sources<'a> {
     pub chats: &'a [(Agent, String)],
 }
 
-/// A call that waits for a yes or a no.
+/// What an agent asks for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum What {
+    /// To make this call.
+    Call {
+        ask: Ask,
+        /// How the daemon takes the answer: its method, and what names the
+        /// agent.
+        answer: (&'static str, Value),
+    },
+    /// A command, which the user writes, or one that changed since they
+    /// allowed it.
+    Access(Access),
+}
+
+/// Something of an agent that is answered in the window.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Request {
-    /// Its name in the pending list. It has the hash of the call, so another
-    /// call never has this one.
+    /// Its name in the pending list. It has the hash of the call or the id of
+    /// the request, so another one never has it.
     pub id: String,
     /// The agent that asks.
     pub agent: String,
     /// `Team · agent · task`, as far as it has them.
     pub place: String,
-    pub ask: Ask,
-    /// How the daemon takes the answer: its method, and what names the agent.
-    pub answer: (&'static str, Value),
+    pub what: What,
 }
 
 /// Where something opens.
@@ -148,12 +159,12 @@ fn place(teams: &Teams, agent: &Agent) -> String {
     steps.join(SEPARATOR)
 }
 
-/// All that `from` has in `scope`: what the teams want first, then the other
-/// agents.
+/// All that `from` has in `scope`: who asks for a command first, then what
+/// the teams want, then the other agents.
 pub fn everything(from: &Sources<'_>, scope: &Scope) -> Everything {
     let mut all = Everything {
-        requests: Vec::new(),
-        opens: access(from.teams, scope),
+        requests: access(from.teams, scope),
+        opens: Vec::new(),
     };
     of_teams(from.teams, scope, &mut all);
     if scope.team.is_none() {
@@ -165,26 +176,21 @@ pub fn everything(from: &Sources<'_>, scope: &Scope) -> Everything {
     all
 }
 
-fn access(teams: &Teams, scope: &Scope) -> Vec<Opens> {
-    let line = |one: &Access| {
+fn access(teams: &Teams, scope: &Scope) -> Vec<Request> {
+    let request = |one: &Access| {
         let agent = (one.repo_root.clone(), one.id.clone());
-        let (label, text) = match &one.command {
-            Some(command) => (COMMAND, command),
-            None => (ACCESS, &one.why),
-        };
-        scope.has_agent(teams, &agent).then(|| Opens {
-            label,
-            text: shown(text),
+        scope.has_agent(teams, &agent).then(|| Request {
             place: place(teams, &agent),
             id: InChat {
                 agent,
                 about: one.request.clone(),
             }
             .id(),
-            goes: Goes::Pending,
+            agent: one.id.clone(),
+            what: What::Access(one.clone()),
         })
     };
-    teams.access.iter().filter_map(line).collect()
+    teams.access.iter().filter_map(request).collect()
 }
 
 fn of_teams(teams: &Teams, scope: &Scope, all: &mut Everything) {
@@ -208,8 +214,10 @@ fn of_teams(teams: &Teams, scope: &Scope, all: &mut Everything) {
                 id,
                 place: place(teams, &(scope.root.clone(), agent.clone())),
                 agent,
-                ask,
-                answer: (TEAM_ALLOW, json!({ "goal": goal, "task": task.id })),
+                what: What::Call {
+                    ask,
+                    answer: (TEAM_ALLOW, json!({ "goal": goal, "task": task.id })),
+                },
             });
             continue;
         }
@@ -240,8 +248,10 @@ fn of_opened(agent: &OpenedAgent) -> impl Iterator<Item = Request> {
         .id(),
         agent: its.1.clone(),
         place: shown(&its.1),
-        ask: ask.clone(),
-        answer: (AGENT_ALLOW, json!({ "repoPath": its.0, "id": its.1 })),
+        what: What::Call {
+            ask: ask.clone(),
+            answer: (AGENT_ALLOW, json!({ "repoPath": its.0, "id": its.1 })),
+        },
     };
     agent.asks.iter().map(one)
 }

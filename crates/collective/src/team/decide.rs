@@ -15,6 +15,7 @@ impl Team {
         self.stuck(task)?;
         let work = self.work_mut(task)?;
         work.stage = Stage::Open;
+        work.paused = false;
         work.agents_left = 1;
         work.failed = 0;
         Ok(())

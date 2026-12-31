@@ -14,7 +14,7 @@ use crate::supervisor::{
 };
 use crate::supervisor_chats::ChatListParams;
 use crate::supervisor_project_chat::is_project_chat;
-use crate::worktrees::{AgentWorktree, WorktreeStore};
+use crate::worktrees::{AgentWorktree, WorktreeSnapshot, WorktreeStore};
 
 impl Supervisor {
     /// Answers `{ chats: [{ id, title }] }`, the one used last first. It asks
@@ -32,15 +32,15 @@ impl Supervisor {
             .map_err(err_code(WORKTREE_ERROR))?;
         let root = store.repo_root();
         let chats = self.chats.list(root).map_err(err_code(CHAT_ERROR))?;
-        let worktrees = store.list().map_err(err_code(WORKTREE_ERROR))?;
+        let snapshot = store.waiting_snapshot().map_err(err_code(WORKTREE_ERROR))?;
         let waits = |chat: &Chat| {
-            let own = worktrees.iter().find(|worktree| worktree.id == chat.id);
+            let own = snapshot.worktrees.get(&chat.id);
             own.is_some_and(|own| {
                 chat.works_for != WorksFor::Team
                     && !is_project_chat(&chat.id)
                     && !self.has_turn(root, &chat.id)
                     // One that git can't read must not hide the others.
-                    && self.has_unreviewed(&store, own).unwrap_or(false)
+                    && Self::has_unreviewed_in(&store, &snapshot, chat, own).unwrap_or(false)
             })
         };
         let waiting = chats.into_iter().filter(waits);
@@ -83,6 +83,36 @@ impl Supervisor {
             .review_range(&own.id)
             .map_err(err_code(WORKTREE_ERROR))?;
         let base = self.review_base(store, &own.id, &range)?;
+        if base.as_str() == range.tip {
+            return Ok(false);
+        }
+        store
+            .has_work_after(base.as_str(), &own.branch)
+            .map_err(err_code(WORKTREE_ERROR))
+    }
+
+    /// Like [`Self::has_unreviewed`], using pre-fetched repository metadata in
+    /// `snapshot` and the already-loaded `chat`.
+    fn has_unreviewed_in(
+        store: &WorktreeStore,
+        snapshot: &WorktreeSnapshot,
+        chat: &Chat,
+        own: &AgentWorktree,
+    ) -> Result<bool, RpcError> {
+        if !own.missing
+            && store
+                .has_uncommitted(own)
+                .map_err(err_code(WORKTREE_ERROR))?
+        {
+            return Ok(true);
+        }
+        let range = store
+            .review_range_in(snapshot, &own.id)
+            .map_err(err_code(WORKTREE_ERROR))?;
+        let base = Self::review_base_for(store, chat.reviewed.as_deref(), &range)?;
+        if base.as_str() == range.tip {
+            return Ok(false);
+        }
         store
             .has_work_after(base.as_str(), &own.branch)
             .map_err(err_code(WORKTREE_ERROR))

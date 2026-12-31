@@ -101,7 +101,9 @@ impl Goals {
                 let ready = kept.ready(id).is_some_and(|ready| !ready.is_empty());
                 free && (ready || !team.going_back().is_empty())
             };
-            runs && (!goal.working().is_empty() || team.to_test_together().is_some() || opens())
+            let mut working = goal.working().into_iter();
+            let works = working.any(|(task, _)| !team.is_held(&task));
+            runs && (works || team.to_test_together().is_some() || opens())
         })
     }
 }

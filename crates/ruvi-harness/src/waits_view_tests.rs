@@ -197,7 +197,7 @@ async fn one_too_long_to_show_is_never_marked_to_be_allowed() {
     let open = |view: &WaitsView| view.lock().as_ref().unwrap().answers.clone();
     assert_eq!(open(&rig.view), Answers::new());
     rig.press(DENY, &id);
-    let denied = Answers::from([(id, Answer::Marked(false))]);
+    let denied = Answers::from([(id, Answer::Marked(Choice::Deny))]);
     assert_eq!(open(&rig.view), denied);
 }
 

@@ -171,6 +171,38 @@ pub fn parse_history(output: &[u8]) -> Result<Vec<TreeDiff>, MalformedOutput> {
     Ok(commits)
 }
 
+/// One commit: the first line of its message, and the files it changed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TitledCommit {
+    /// The first line of the message, as its author wrote it.
+    pub title: String,
+    /// The files, in git's order. Those with an unsafe path are left out.
+    pub paths: Vec<String>,
+}
+
+/// Starts a record with the title of a commit. No path that is kept has it.
+pub(super) const TITLE_MARKER: u8 = 0x01;
+
+/// Parses `log -z --name-only` output with [`TITLE_MARKER`] before each
+/// title: the title, then a record for each path.
+pub fn parse_titles(output: &[u8]) -> Result<Vec<TitledCommit>, MalformedOutput> {
+    let mut commits: Vec<TitledCommit> = Vec::new();
+    for record in records(output) {
+        // The first path of a commit starts on a line of its own.
+        let record = record.strip_prefix(b"\n").unwrap_or(record);
+        if let Some(title) = record.strip_prefix(&[TITLE_MARKER]) {
+            commits.push(TitledCommit {
+                title: String::from_utf8_lossy(title).into_owned(),
+                paths: Vec::new(),
+            });
+        } else if let Some(path) = safe_path(record) {
+            let commit = commits.last_mut().ok_or(MalformedOutput("log title"))?;
+            commit.paths.push(path);
+        }
+    }
+    Ok(commits)
+}
+
 /// Adds to `diff` the change that `header` starts, whose path is next in
 /// `records`.
 fn parse_change<'a>(

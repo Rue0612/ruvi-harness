@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::git_reader::{BlobRead, GitReader, ObjectId};
+use crate::git_reader::{BlobRead, ObjectId, ObjectReader};
 use crate::join::{
     ConfinedMergeFile, FileSides, HoldReason, IndexerSymbolParser, JoinOutcome, SymbolHoldReason,
     describe_hold_reason, join_file_default,
@@ -78,7 +78,7 @@ impl Supervisor {
             .review_range(&req.id)
             .map_err(err_code(WORKTREE_ERROR))?;
         let start = ObjectId::parse(&range.fork).map_err(err_code(REVIEW_ERROR))?;
-        let mut reader = self.object_reader(&store)?;
+        let mut reader = self.shared_store_reader(&store);
         let diff_map = load_diff_map(&mut reader, base, head)?;
         for file in &req.files {
             if !diff_map.contains_key(&file.path) {
@@ -133,7 +133,7 @@ type DiffMap = BTreeMap<String, (Option<ObjectId>, Option<ObjectId>)>;
 
 /// Maps every changed path between `base` and `head` to `(base_blob, head_blob)`.
 fn load_diff_map(
-    reader: &mut GitReader,
+    reader: &mut impl ObjectReader,
     base: ObjectId,
     head: ObjectId,
 ) -> Result<DiffMap, RpcError> {
@@ -150,15 +150,15 @@ fn load_diff_map(
 }
 
 /// Joins files between versions kept in one repository and texts.
-pub(crate) struct Joiner {
-    pub reader: GitReader,
+pub(crate) struct Joiner<R> {
+    pub reader: R,
     merger: ConfinedMergeFile,
     parser: IndexerSymbolParser,
 }
 
 impl Supervisor {
     /// A joiner over the objects `reader` reads.
-    pub(crate) fn joiner(&self, reader: GitReader) -> Result<Joiner, RpcError> {
+    pub(crate) fn joiner<R: ObjectReader>(&self, reader: R) -> Result<Joiner<R>, RpcError> {
         let own_program = self.own_program.clone().ok_or_else(|| {
             (
                 REVIEW_ERROR,
@@ -175,7 +175,7 @@ impl Supervisor {
     }
 }
 
-impl Joiner {
+impl<R: ObjectReader> Joiner<R> {
     /// One side of a file, from its blob.
     pub(crate) fn read(&mut self, oid: Option<ObjectId>) -> Result<BlobSide, RpcError> {
         let Some(oid) = oid else {

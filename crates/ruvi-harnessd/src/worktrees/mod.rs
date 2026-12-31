@@ -69,6 +69,7 @@ pub use self::retention::DEFAULT_MAX_FINISHED_WORKTREES;
 pub use self::review_range::ReviewRange;
 pub use self::saved::SavedText;
 
+pub(crate) use self::listing::WorktreeSnapshot;
 use self::listing::agent_branches_in;
 use self::records::Checkout;
 
@@ -331,7 +332,7 @@ impl WorktreeStore {
 
     /// Whether `worktree` has files that a checkpoint would commit.
     pub(crate) fn has_uncommitted(&self, worktree: &AgentWorktree) -> Result<bool, WorktreeError> {
-        Ok(changes::changes(&self.worktree_git(worktree)?, &worktree.path)?.dirty)
+        changes::is_dirty(&self.worktree_git(worktree)?, &worktree.path)
     }
 
     /// Git run against the files of `worktree`.

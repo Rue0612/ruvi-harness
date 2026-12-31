@@ -13,13 +13,17 @@ use ruvi_plugin_sdk::protocol::{
 use ruvi_plugin_sdk::tokio::host::Host;
 use serde_json::{Value, json};
 
+use crate::access_view::{self, Sends};
 use crate::chat::Chats;
 use crate::daemon::Daemon;
 use crate::models_view::ask;
 use crate::singleton_float::{self, FloatState};
+use crate::team_list::Access;
 use crate::team_waits::TeamWaits;
-use crate::waits_cards::{ALLOW, Answer, Answers, DENY, OPEN, SEND, Shown, can_allow, view};
-use crate::waits_list::{Everything, Goes, Request, Scope};
+use crate::waits_cards::{
+    ALLOW, Answer, Answers, CHANGE, Choice, DENY, OPEN, SEND, Shown, WRITE, can_allow, view,
+};
+use crate::waits_list::{Everything, Goes, Request, Scope, What};
 
 /// The last release of Ruvi whose windows send a key at once, also for what
 /// was not on the screen. The ones after it wait (Ruvi decision `0142`).
@@ -81,36 +85,59 @@ impl Open {
         self.answers.retain(|id, _| all.request(id).is_some());
     }
 
-    /// Marks the answer to the request `id`, or takes the same mark off.
-    fn mark(&mut self, id: &str, allow: bool) {
+    /// Marks `choice` for the request `id`, or takes the same mark off.
+    fn mark(&mut self, id: &str, choice: Choice) {
         let Some(request) = self.all.request(id) else {
             return;
         };
-        if allow && !can_allow(&request.ask) {
+        let fits = match (&request.what, &choice) {
+            (_, Choice::Deny) | (What::Access(_), Choice::Command(_)) => true,
+            (What::Call { ask, .. }, Choice::Allow) => can_allow(ask),
+            _ => false,
+        };
+        if !fits {
             return;
         }
         match self.answers.get(id) {
             // It left already.
             Some(Answer::Sending(_) | Answer::Sent(_)) => {}
-            Some(Answer::Marked(now)) if *now == allow => {
+            Some(Answer::Marked(now)) if *now == choice => {
                 self.answers.remove(id);
             }
             _ => {
-                self.answers.insert(id.to_owned(), Answer::Marked(allow));
+                self.answers.insert(id.to_owned(), Answer::Marked(choice));
             }
         }
     }
 
+    /// The request `id` that a window of its own answers, when `action` is
+    /// the key that opens it.
+    fn wanted(&self, id: &str, action: &str) -> Option<Access> {
+        let What::Access(access) = &self.all.request(id)?.what else {
+            return None;
+        };
+        let its = if access.command.is_some() {
+            CHANGE
+        } else {
+            WRITE
+        };
+        let left = matches!(
+            self.answers.get(id),
+            Some(Answer::Sending(_) | Answer::Sent(_))
+        );
+        (action == its && !left).then(|| access.clone())
+    }
+
     /// The marked answers, in the order of the window. They leave now.
-    fn take_marked(&mut self) -> Vec<(Request, bool)> {
+    fn take_marked(&mut self) -> Vec<(Request, Choice)> {
         let mut marked = Vec::new();
         for request in &self.all.requests {
             let answer = self.answers.get_mut(&request.id);
             if let Some(answer) = answer
-                && let Answer::Marked(allow) = *answer
+                && let Answer::Marked(choice) = answer.clone()
             {
-                *answer = Answer::Sending(allow);
-                marked.push((request.clone(), allow));
+                *answer = Answer::Sending(choice.clone());
+                marked.push((request.clone(), choice));
             }
         }
         marked
@@ -148,6 +175,25 @@ pub enum Pressed {
     Handled,
     /// The window closed. This opens now.
     Open(String, Goes),
+}
+
+/// Gives the daemon the answer to `request`.
+async fn tell(socket: &Daemon, request: &Request, choice: &Choice) -> Result<(), String> {
+    match &request.what {
+        What::Call { ask: call, answer } => {
+            let (method, mut params) = answer.clone();
+            params["hash"] = json!(call.hash);
+            params["allow"] = json!(*choice == Choice::Allow);
+            ask(socket, method, params).await.map(|_| ())
+        }
+        What::Access(access) => {
+            let allow = match choice {
+                Choice::Command(allowed) => Some(allowed),
+                Choice::Allow | Choice::Deny => None,
+            };
+            access_view::send(socket, access, allow).await
+        }
+    }
 }
 
 /// The window, when it is open.
@@ -262,8 +308,16 @@ impl WaitsView {
         // By name: another card can be on its line by now.
         let id = card.unwrap_or_default();
         match action.as_str() {
-            ALLOW => open.mark(&id, true),
-            DENY => open.mark(&id, false),
+            ALLOW => open.mark(&id, Choice::Allow),
+            DENY => open.mark(&id, Choice::Deny),
+            WRITE | CHANGE => {
+                if let Some(access) = open.wanted(&id, &action) {
+                    let writes = self
+                        .clone()
+                        .write(host.clone(), open.about.clone(), id, access);
+                    tokio::spawn(writes);
+                }
+            }
             SEND => {
                 let marked = open.take_marked();
                 let sends = self.clone().send(host.clone(), open.about.clone(), marked);
@@ -287,20 +341,49 @@ impl WaitsView {
         Some(Pressed::Handled)
     }
 
+    /// Opens the window where the user writes the command for the request
+    /// `id`, or reads what changed in it. What they choose there is a mark
+    /// here, and that window closes when the request is over.
+    async fn write(self, host: Host, about: About, id: String, access: Access) {
+        let window = &about.chats.access;
+        let mut heard = about.waits.changed().listen();
+        let asked = window.ask(&host, about.socket.clone(), access.clone(), Sends::Later);
+        tokio::pin!(asked);
+        let answer = loop {
+            tokio::select! {
+                answer = &mut asked => break answer,
+                _ = heard.changed() => {
+                    if !self.has(&id) {
+                        window.close(&host, Some(&access)).await;
+                    }
+                }
+            }
+        };
+        let choice = match answer {
+            access_view::Answer::Allowed(allowed) => Choice::Command(allowed),
+            access_view::Answer::Denied => Choice::Deny,
+            access_view::Answer::Back => return,
+        };
+        if let Some(open) = self.lock().as_mut() {
+            // The same choice again is no key that takes it off.
+            if open.answers.get(&id) != Some(&Answer::Marked(choice.clone())) {
+                open.mark(&id, choice);
+            }
+        }
+        self.draw(&host).await;
+    }
+
     /// Gives the daemon each answer, one after the other. One that fails
     /// doesn't stop the others.
-    async fn send(self, host: Host, about: About, marked: Vec<(Request, bool)>) {
+    async fn send(self, host: Host, about: About, marked: Vec<(Request, Choice)>) {
         if marked.is_empty() {
             return;
         }
         let _one = self.sending.lock().await;
         let mut failed = Vec::new();
-        for (request, allow) in &marked {
-            let (method, mut params) = request.answer.clone();
-            params["hash"] = json!(request.ask.hash);
-            params["allow"] = json!(allow);
-            let answer = match ask(&about.socket, method, params).await {
-                Ok(_) => Answer::Sent(*allow),
+        for (request, choice) in &marked {
+            let answer = match tell(&about.socket, request, choice).await {
+                Ok(()) => Answer::Sent(choice.clone()),
                 Err(why) => {
                     failed.push((request, why.clone()));
                     Answer::Failed(why)
@@ -338,3 +421,7 @@ impl WaitsView {
 #[cfg(test)]
 #[path = "waits_view_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "waits_write_tests.rs"]
+mod write_tests;

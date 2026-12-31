@@ -6,12 +6,11 @@
 
 use std::collections::HashMap;
 use std::fs;
-use std::io::{self, Write as _};
+use std::io;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use collective::private_fs::private_options;
-use ruvi_harness_sandbox::private_fs::ensure_private_dir;
+use collective::private_fs::write_atomic_private;
 use serde_json::Value;
 
 use super::fs_ops::names;
@@ -24,8 +23,6 @@ pub const MAX_KEPT_TURNS: usize = 4;
 const TURNS_DIR: &str = "turns";
 /// After a turn's key.
 const TURN_SUFFIX: &str = ".json";
-/// After that, until the file is whole.
-const NEW_SUFFIX: &str = ".new";
 
 /// By chat, the oldest turn first. A chat that is missing was not read yet.
 #[derive(Clone, Debug, Default)]
@@ -83,15 +80,8 @@ impl Chats {
             chat => chat?,
         };
         let dir = self.dir(key).join(TURNS_DIR);
-        ensure_private_dir(&dir)?;
         let name = format!("{}{TURN_SUFFIX}", turn.key());
-        let new = dir.join(format!("{name}{NEW_SUFFIX}"));
-        let written = write_whole(&new, &turn.ended(end)?);
-        if let Err(err) = written.and_then(|()| fs::rename(&new, dir.join(name))) {
-            // What a full disk left half written.
-            let _ = fs::remove_file(&new);
-            return Err(err.into());
-        }
+        write_atomic_private(&dir.join(name), &turn.ended(end)?)?;
         Ok(())
     }
 
@@ -124,13 +114,6 @@ impl Chats {
             _ => {}
         }
     }
-}
-
-pub(super) fn write_whole(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let mut options = private_options();
-    let mut file = options.create(true).write(true).truncate(true).open(path)?;
-    file.write_all(bytes)?;
-    file.sync_all()
 }
 
 /// The turns in `dir`, the oldest first. One that can't be read must not

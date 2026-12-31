@@ -14,7 +14,7 @@ use serde_json::Value;
 use crate::agent_shell_cargo_zone::ZoneCCargo;
 use crate::agent_zone_c::{CommandConsole, ConsoleRun};
 use crate::cartography::stubs::file_stubs;
-use crate::git_reader::{BlobRead, GitReader, TreeListing};
+use crate::git_reader::{BlobRead, ObjectReader, TreeListing};
 use crate::mutation::run::{MutationTree, Phase, Source, run_mutation};
 use crate::mutation::{Target, answer, plan_mutation};
 use crate::supervisor::{
@@ -36,7 +36,7 @@ const MUTANT_TARGET_DIR: &str = "target-mutant";
 const STAGING_FILE: &str = "mutant-staging";
 /// Wall-clock limit of one command on a broken body. Shorter than a proof's:
 /// the build is incremental and a broken body may loop.
-const MUTANT_RUN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5 * 60);
+pub(crate) const MUTANT_RUN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5 * 60);
 /// Deadline of the parser helper for one file's bodies.
 const STUBS_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 
@@ -88,7 +88,7 @@ impl Supervisor {
                 format!("mutation testing of `{}` is already running", agent.id),
             )
         })?;
-        let mut reader = self.object_reader(&store)?;
+        let mut reader = self.shared_store_reader(&store);
         let base_tree = reader.tree_of(base).map_err(err_code(REVIEW_ERROR))?;
         let head_tree = reader.tree_of(head).map_err(err_code(REVIEW_ERROR))?;
         let [base_graph, head_graph] = self
@@ -134,7 +134,7 @@ impl Supervisor {
     /// The text and breakable bodies of each file that holds a target.
     fn sources(
         &self,
-        reader: &mut GitReader,
+        reader: &mut impl ObjectReader,
         listing: &TreeListing,
         targets: &[Target],
     ) -> Result<BTreeMap<String, Source>, String> {

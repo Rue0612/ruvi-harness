@@ -13,20 +13,22 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Bound;
 use std::path::PathBuf;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use collective::cartography::symbol::FileSymbols;
 use collective::verify::status::{MAX_CHANGED_PATHS, STATUS_ARGS, WorktreeStatus, parse_status};
 
+use crate::agent_find_uses::ProjectUses;
 use crate::agent_shell_git::ShellGit;
 use crate::agent_surgical::SurgicalReads;
 use crate::agent_surgical_map::{MapFiles, MapQuery, MapSource};
 use crate::cartography::{
-    BlobIndex, DEFAULT_BLOB_TIMEOUT, RUST_SOURCE_SUFFIX, TreeIndex, TreeSymbols, index_blobs,
-    index_tree_symbols,
+    BlobIndex, CommittedLinks, DEFAULT_BLOB_TIMEOUT, RUST_SOURCE_SUFFIX, TreeSymbols, index_blobs,
+    index_tree_symbols, lock_or_recover,
 };
 use crate::git_reader::ObjectId;
 use crate::supervisor::Supervisor;
+use crate::supervisor_find_uses::{CachedWorktreeUses, DirtyUsesKey};
 use crate::worktrees::WorktreeStore;
 
 /// The exit code of a run that succeeded.
@@ -39,9 +41,16 @@ pub(crate) trait MapBackend {
     fn status(&self) -> Result<WorktreeStatus, String>;
     fn committed(&self, head: &str) -> Result<Arc<TreeSymbols>, String>;
     /// Like [`committed`](Self::committed), with what each symbol names.
-    fn committed_links(&self, head: &str) -> Result<TreeIndex, String>;
+    fn committed_links(&self, head: &str) -> Result<Arc<CommittedLinks>, String>;
     fn read_dirty(&self, paths: &[&str]) -> Vec<Result<(String, String), String>>;
     fn index_dirty(&self, blobs: &[&[u8]]) -> Result<Vec<BlobIndex>, String>;
+    /// Returns the memoized dirty `find_uses` graph when its content signature
+    /// matches `key`.
+    fn cached_dirty_uses(&self, _key: &DirtyUsesKey) -> Option<ProjectUses> {
+        None
+    }
+    /// Stores the memoized dirty `find_uses` graph for `key`.
+    fn store_dirty_uses(&self, _key: DirtyUsesKey, _uses: ProjectUses) {}
 }
 
 /// The map of one agent's worktree.
@@ -52,6 +61,7 @@ pub struct WorktreeMap {
     git: Arc<ShellGit>,
     reads: Arc<SurgicalReads>,
     objects: OnceLock<Vec<PathBuf>>,
+    dirty_uses: Arc<Mutex<Option<CachedWorktreeUses>>>,
 }
 
 impl WorktreeMap {
@@ -70,6 +80,7 @@ impl WorktreeMap {
             git,
             reads,
             objects: OnceLock::new(),
+            dirty_uses: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -100,7 +111,7 @@ impl MapBackend for WorktreeMap {
         self.supervisor.symbols_at(objects, commit)
     }
 
-    fn committed_links(&self, head: &str) -> Result<TreeIndex, String> {
+    fn committed_links(&self, head: &str) -> Result<Arc<CommittedLinks>, String> {
         let objects = self.objects()?;
         let commit = ObjectId::parse(head).map_err(|err| err.to_string())?;
         self.supervisor.links_at(objects, commit)
@@ -114,6 +125,16 @@ impl MapBackend for WorktreeMap {
         let sandbox = self.supervisor.indexer_sandbox()?;
         index_blobs(&|| sandbox.command(), blobs, DEFAULT_BLOB_TIMEOUT)
             .map_err(|err| err.to_string())
+    }
+
+    fn cached_dirty_uses(&self, key: &DirtyUsesKey) -> Option<ProjectUses> {
+        let guard = lock_or_recover(&self.dirty_uses);
+        guard.as_ref().and_then(|cached| cached.get(key))
+    }
+
+    fn store_dirty_uses(&self, key: DirtyUsesKey, uses: ProjectUses) {
+        let mut guard = lock_or_recover(&self.dirty_uses);
+        *guard = Some(CachedWorktreeUses::new(key, uses));
     }
 }
 

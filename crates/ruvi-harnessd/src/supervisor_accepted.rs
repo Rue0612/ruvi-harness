@@ -18,7 +18,7 @@ use crate::agent_surgical::SurgicalReads;
 use crate::agent_surgical_edit::{FileWriter as _, ZoneCWriter};
 use crate::agent_zone_c::{NOT_STARTED, ZoneCCommand};
 use crate::cartography::RUST_SOURCE_SUFFIX;
-use crate::git_reader::ObjectId;
+use crate::git_reader::{ObjectId, ObjectReader};
 use crate::join::JoinOutcome;
 use crate::review::MAX_REVIEW_FILES;
 use crate::supervisor::{
@@ -224,7 +224,7 @@ impl Delivery {
             WorktreeStore::open(path, self.supervisor.collective.data_dir()).map_err(git)?;
         let index = format!("{}{INDEX_SUFFIX}", self.worktree.id);
         let index = self.supervisor.agents_dir(&store).join(index);
-        let reader = self.supervisor.object_reader(&store).map_err(text)?;
+        let reader = self.supervisor.shared_store_reader(&store);
         let mut joiner = self.supervisor.joiner(reader).map_err(text)?;
         let on = Branch {
             store: &store,
@@ -257,7 +257,7 @@ trait JoinWork {
     fn join(&mut self, path: &str, sides: [Option<&str>; 3]) -> Result<Text, Miss>;
 }
 
-impl JoinWork for Joiner {
+impl<R: ObjectReader> JoinWork for Joiner<R> {
     fn blob(&mut self, blob: ObjectId) -> Result<String, Miss> {
         match self.read(Some(blob)) {
             Ok(BlobSide::Bytes(bytes)) => String::from_utf8(bytes).map_err(|_| Miss::Held),

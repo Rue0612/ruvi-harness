@@ -39,10 +39,14 @@ mod home;
 #[cfg(target_os = "linux")]
 #[path = "agent_zone_a/leave.rs"]
 mod leave;
+#[path = "agent_zone_a/lost.rs"]
+mod lost;
 #[path = "agent_zone_a/models.rs"]
 mod models;
 #[path = "agent_zone_a/opened.rs"]
 mod opened;
+#[path = "agent_zone_a/organize.rs"]
+mod organize;
 #[path = "agent_zone_a/plan.rs"]
 mod plan;
 #[path = "agent_zone_a/project_chat.rs"]
@@ -54,6 +58,8 @@ mod rules;
 mod ruvi;
 #[path = "agent_zone_a/saved_chats.rs"]
 mod saved_chats;
+#[path = "agent_zone_a/search.rs"]
+mod search;
 mod service;
 #[path = "agent_zone_a/shell.rs"]
 mod shell;
@@ -146,6 +152,7 @@ fn main() {
     opened::the_projects_chat_opens_agents();
     opened::an_opened_agent_saves_no_message();
     opened::an_opened_agent_waits_for_a_yes();
+    organize::an_agent_puts_the_parts_in_folders();
     unknown_backend_is_an_error(&fx);
     failed_start_leaves_nothing_behind(&fx);
     start_prompt_cancel_and_stop(&fx);
@@ -167,6 +174,7 @@ fn main() {
     spend::a_raised_limit_counts_at_once(&fx);
     explain::explanations_wait_for_the_turn_and_are_cached(&fx);
     words::the_agent_explains_every_node_once(&fx);
+    search::another_ai_gets_only_text_and_is_paid_once(&fx);
     turn_mode::a_queued_prompt_does_not_change_the_running_turns_mode(&fx);
     fixed_files::the_agent_cannot_change_a_fixed_file(&fx);
     sign_in::agents_use_the_login_the_harness_keeps(&fx);
@@ -175,6 +183,7 @@ fn main() {
     saved_chats::a_stopped_agent_goes_on_with_its_memory(&fx);
     saved_chats::a_worktree_that_is_gone_is_made_again(&fx);
     saved_chats::a_running_agents_chat_stays(&fx);
+    lost::a_lost_conversation_goes_on_after_a_yes();
     models::a_driver_is_asked_for_its_models(&fx);
     models::an_agent_runs_the_model_chosen_for_it(&fx);
     models::another_agent_takes_over(&fx);
@@ -199,6 +208,7 @@ fn main() {
     team_queue::two_tasks_of_a_plan_change_one_file_in_turn();
     team_clash::works_that_fail_together_are_told_and_can_be_fixed();
     draft::a_proposed_plan_waits_for_the_user();
+    draft::the_projects_chat_hears_that_its_plan_failed();
     #[cfg(target_os = "linux")]
     {
         leave::a_retire_waits_for_the_turn_and_loses_no_message();
@@ -206,7 +216,7 @@ fn main() {
         leave::a_restart_now_cuts_what_hangs();
         leave::a_team_goes_on_by_itself_only_after_a_retire();
     }
-    println!("agent_zone_a: all 56 checks passed");
+    println!("agent_zone_a: all 59 checks passed");
 }
 
 struct Fixture {

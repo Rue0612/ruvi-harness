@@ -1,6 +1,6 @@
 //! The commits a review of an agent's work compares.
 
-use super::{BRANCH_PREFIX, WorktreeError, WorktreeStore};
+use super::{BRANCH_PREFIX, WorktreeError, WorktreeSnapshot, WorktreeStore};
 
 /// The two commits of a review, as full object ids.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -37,16 +37,51 @@ impl WorktreeStore {
         let repo = self.repo();
         let tip = repo.run(&["rev-parse", "--verify", "--end-of-options", &branch])?;
         let start = self.start_of(&worktree.id)?;
-        let shared = self.head().and_then(|head| self.on_the_way(&head, &tip));
-        let shared = shared.ok().filter(|at| self.is_ancestor(&start, at));
+        let head = (tip != start).then(|| self.head().ok()).flatten();
+        Ok(self.review_range_from(start, tip, head.as_deref()))
+    }
+
+    /// Like [`Self::review_range`], using pre-fetched refs and `HEAD` from
+    /// `snapshot`.
+    pub(crate) fn review_range_in(
+        &self,
+        snapshot: &WorktreeSnapshot,
+        id: &str,
+    ) -> Result<ReviewRange, WorktreeError> {
+        let tip = snapshot
+            .tips
+            .get(id)
+            .ok_or_else(|| WorktreeError::NotFound(id.to_owned()))?
+            .clone();
+        let start = snapshot
+            .starts
+            .get(id)
+            .ok_or_else(|| WorktreeError::NotFound(id.to_owned()))?
+            .clone();
+        Ok(self.review_range_from(start, tip, snapshot.head.as_deref()))
+    }
+
+    /// Resolves `ReviewRange` from pre-resolved `start`, `tip`, and main
+    /// `head`, short-circuiting empty ranges (`tip == start`).
+    fn review_range_from(&self, start: String, tip: String, head: Option<&str>) -> ReviewRange {
+        if tip == start {
+            return ReviewRange { fork: start, tip };
+        }
+        let shared = head
+            .and_then(|head| self.on_the_way(head, &tip).ok())
+            .filter(|at| self.is_ancestor(&start, at));
         let fork = shared.unwrap_or(start);
-        Ok(ReviewRange { fork, tip })
+        ReviewRange { fork, tip }
     }
 
     /// Whether `commit` is on the way from the start to the tip of
     /// `range`, both included.
     #[must_use]
     pub fn is_in_range(&self, commit: &str, range: &ReviewRange) -> bool {
-        self.is_ancestor(&range.fork, commit) && self.is_ancestor(commit, &range.tip)
+        if range.fork == range.tip {
+            return commit == range.tip;
+        }
+        let after_fork = commit == range.fork || self.is_ancestor(&range.fork, commit);
+        after_fork && (commit == range.tip || self.is_ancestor(commit, &range.tip))
     }
 }
