@@ -141,9 +141,11 @@ fn main() {
     project_chat::it_only_reads_and_takes_no_place();
     project_chat::a_conversation_goes_on_until_a_pause();
     project_chat::a_cancel_ends_the_answer();
+    project_chat::a_message_may_be_about_one_goal();
     project_chat::without_saved_chats_no_text_stays();
     opened::the_projects_chat_opens_agents();
     opened::an_opened_agent_saves_no_message();
+    opened::an_opened_agent_waits_for_a_yes();
     unknown_backend_is_an_error(&fx);
     failed_start_leaves_nothing_behind(&fx);
     start_prompt_cancel_and_stop(&fx);
@@ -204,7 +206,7 @@ fn main() {
         leave::a_restart_now_cuts_what_hangs();
         leave::a_team_goes_on_by_itself_only_after_a_retire();
     }
-    println!("agent_zone_a: all 55 checks passed");
+    println!("agent_zone_a: all 56 checks passed");
 }
 
 struct Fixture {

@@ -28,7 +28,7 @@ The exact command alone. `Only this time` is selected at first. When a file it n
 
 ### 4. After it
 
-The card says what you allowed. In a chat the agent hears of it with your next message. In a team it goes on by itself. A no is never told.
+The card says what you allowed. In a chat the agent hears of it with your next message. In a team, or when the project's chat opened it, it goes on by itself. A no is never told.
 
 ![The agent ran it](https://raw.githubusercontent.com/Rue0612/ruvi-media/30b83a8140a9e00316165d01d38911d5c28f3e49/ruvi-harness/request-access/5-ran.png)
 
@@ -54,7 +54,7 @@ The window opens on the change: removed lines, added lines, and three lines arou
 | Window | Only this time, always in this project, deny | `1`, `2`, `d` |
 | Window | Back to the card, which still waits | `<Esc>` |
 
-The request is also in the [pending list](pending.md), as `permission`, and the agent's card on the [map](agents-map.md) says `Needs you`.
+The request is also in the [pending list](pending.md), as `permission`, and the agent's card on the [map](project.md) says `Needs you`.
 
 ## Colors
 

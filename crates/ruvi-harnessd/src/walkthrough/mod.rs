@@ -73,15 +73,6 @@ impl Status {
             Self::Removed => "removed",
         }
     }
-
-    /// The theme color of the change, as `ui/flow` names it.
-    pub(crate) const fn style(self) -> &'static str {
-        match self {
-            Self::Added => "ok",
-            Self::Changed => "warn",
-            Self::Removed => "risk",
-        }
-    }
 }
 
 /// One changed file of the turn.

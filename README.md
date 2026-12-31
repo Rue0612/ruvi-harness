@@ -12,7 +12,7 @@
 
 AI agents for [Ruvi](https://github.com/Rue0612/ruvi), blazingly secure and blazingly fast, with support for swarms and proper cartography of your projects. Each AI works in its own sandbox and Git worktree.
 
-> **Early stage:** expect rough edges. This page describes `main`, which needs a Ruvi newer than 0.4.0 (its `main`, until the next release). What each version brings is in its [release](https://github.com/Rue0612/ruvi-harness/releases).
+> **Early stage:** expect rough edges. This page describes `main`, which needs Ruvi 0.5.0 or newer. What each version brings is in its [release](https://github.com/Rue0612/ruvi-harness/releases).
 
 ![Demo GIF: the daemon starts, an agent gets its own worktree, a write outside it is blocked, and the task is read back through collective](./docs/demo.gif)
 
@@ -57,7 +57,7 @@ You need Linux 5.13+ with Landlock, bubblewrap 0.12 or newer, and a Git with the
 ```toml
 [plugin.ruvi-harness]
 url     = "https://github.com/Rue0612/ruvi-harness"
-version = "0.2"
+version = "0.3"
 allow   = ["ui", "review", "editor-read", "project-read", "listen-local", "open-links", "help-read"]
 
 [plugin.ruvi-harness.service] # the daemon, which runs the agents
@@ -90,8 +90,7 @@ Releases have binaries for `x86_64-linux` and `aarch64-linux`, with `SHA256SUMS`
 |---|---|
 | `:harness` | The project's chat, where you ask about all of it. The first time, the start screen takes your message |
 | `:harnessnew` | Start screen: write what you want, and a new agent starts on it |
-| `:harness map` | Map of the running agents, in every project with a Ruvi open, and of your teams with their goals |
-| `:harness plan` | The project's plan: a map of its tasks by stage, and a board (`b`). `<CR>` on the plan's card copies the tasks of your `TASKS.md`, after your yes |
+| `:harness project` | The project in three views, with `Tab` between them: its teams and agents, a board, and a timeline of its tasks. `c` on the project's card copies the tasks of your `TASKS.md` to its plan, after your yes |
 | `:harness teams` | All the project's teams: the harness suggests them from the code, and you change and confirm them |
 | `:harnessworktrees` | Worktrees in a window. `<CR>` opens one in a tab |
 | `:harness start {agent}` | Start an agent in a new worktree |
@@ -113,14 +112,14 @@ Releases have binaries for `x86_64-linux` and `aarch64-linux`, with `SHA256SUMS`
 
 `<Tab>` completes subcommands, ids and agent names.
 
-- **Project chat:** `:Harness` goes to the one chat where you ask about the whole project: the code, how to do something, or how the agents are doing. It only reads: it can't edit, run commands, or approve, accept or merge anything, and it takes no place of an agent. Ask for work and it opens an agent for each separate thing, up to five for a message. Each gets your message word for word and is one line under the answer: `<CR>` opens its chat, or its review once it is ready, and `m` shows it on the map ([decision 0117](./docs/decisions/0117-the-projects-chat-opens-agents.md)). For you it is one conversation. Its AI starts a new one after a pause of an hour or when it is long, with your last messages, so an old talk doesn't cost tokens again. `<C-a>` chooses its AI. Each message goes by itself after `saved_chats_days` ([decision 0110](./docs/decisions/0110-one-chat-for-each-project.md)).
+- **Project chat:** `:Harness` goes to the one chat where you ask about the whole project: the code, how to do something, or how the agents are doing. It only reads: it can't edit, run commands, or approve, accept or merge anything, and it takes no place of an agent. Ask for work and it opens an agent for each separate thing, up to five for a message. Each gets your message word for word and is one line under the answer: `<CR>` opens its chat, or its review once it is ready, and `m` shows it on the map ([decision 0117](./docs/decisions/0117-the-projects-chat-opens-agents.md)). What it asks waits there for your answer with no time limit, and then it goes on by itself ([decision 0118](./docs/decisions/0118-an-opened-agent-waits-for-your-yes.md)). For you it is one conversation. Its AI starts a new one after a pause of an hour or when it is long, with your last messages, so an old talk doesn't cost tokens again. `<C-a>` chooses its AI. Each message goes by itself after `saved_chats_days` ([decision 0110](./docs/decisions/0110-one-chat-for-each-project.md)).
 - **Start screen:** `<leader>hn` (`:HarnessNew`) opens it for a separate agent, and `home = "ruvi-harness"` in your `config.toml` makes it Ruvi's first screen. `<CR>` starts the agent, `<Tab>` switches Build and Plan, `<C-a>` the agent. `<Esc>` shows the menu and `i` goes back to the text.
 - **Sign-ins:** `s` in the menu shows who the agents are signed in as and where that login is kept, and signs in or out. The agents have a login of their own, apart from the one you already use. Ruvi asks before it opens the sign-in page, with the `open-links` permission, and only the provider's own program sees the login ([decision 0058](./docs/decisions/0058-a-login-only-for-the-agents.md)). When a login ends, the chat asks you to sign in again, and your message goes out by itself after that ([decision 0060](./docs/decisions/0060-an-ended-sign-in-asks-in-the-chat.md)). The window gives the line to add to `config.toml` when a site is missing there. Needs a driver with a `[driver.sign_in]` table and a Ruvi with decision 0056.
 - **When the plan of your AI runs out:** its agents stop where they are and keep their memory and files. One question, in the chat and in the pending list, counts for all of them: wait and go on when the plan renews, go on with paid extra usage if your account has it, choose another AI, or stop. Nothing is paid without your yes, except that some providers say that they charge only after the first paid request ([decision 0075](./docs/decisions/0075-a-plan-that-ran-out-asks-once.md)). Needs a driver that reports it; the one for Claude Code does since 0.1.5.
 - **Spending limits:** `l` in the menu shows what was spent and changes the limit of all agents together and of each new agent. `<C-l>` in a chat, or `L` on a card of the map, also changes the limit of that agent. A change counts at once ([decision 0057](./docs/decisions/0057-spending-limits-are-changed-in-the-harness.md)).
 - **AI models:** `a` in the menu chooses one agent and model for everything, and another for chats, the orchestrator or the agents of a team. `<C-a>` in a chat changes that chat: another model of the same agent keeps its memory, and another agent reads the chat again, which costs tokens ([decision 0042](./docs/decisions/0042-choosing-the-ai-model.md)). The orchestrator answers in the project's chat. An agent that never ran is started to list its models, with no network and without your login. On the map, `a` on a card with an agent and `m` change that agent's model; an agent of a team stays the same agent.
 - **Saved chats:** `<leader>hc`, `<C-o>` on the start screen or `c` in its menu lists this project's chats. `<CR>` opens one, even if its agent ended or its worktree is gone; the agent starts again with your next message. `d` deletes it for good after a question that starts on Cancel, and stops its agent first if it runs. A chat not used for 30 days goes by itself ([decision 0024](./docs/decisions/0024-saved-chats.md)).
-- **Map:** `<leader>hm`, or `m` in the menu. Each project is in the middle of its agents. A card says what its agent was asked, what it does now and whether it needs you. `hjkl` move, `<CR>` opens the chat, `n` starts an agent, `m` goes back to the last chat (and `m` in a chat comes to the map), `q` goes back. Needs a Ruvi with decision 0042.
+- **Project:** `<leader>hm`, or `m` in the menu. The project is in the middle of its teams, agents and tasks, and `Tab` shows the same work as a board and as a timeline. A card says what its agent was asked, what it does now and whether it needs you. `NEW` is work that is not in the plan. `hjkl` move, `<CR>` opens the chat, `n` starts an agent, `m` goes back to the last chat (and `m` in a chat comes to the map), `q` goes back. Needs a Ruvi with decision 0042.
 - **Notifications:** `o` in the menu, with `teams` on, chooses what Ruvi tells you when it happens: an agent needs you, a plan waits, a goal is done, or a test keeps failing. `<Space>` changes a line. What needs you stays in the pending list in any case ([decision 0097](./docs/decisions/0097-you-choose-what-you-are-told-of.md)).
 - **A stuck task:** when the agents of a task gave up, its card asks what to do: read what the last one did, change the task in the plan, try with a new agent, or leave the task out. `e` on the card opens the text of the plan on that task. Only that task can change, and each `:w` sends it without starting an agent. Leaving it out also takes the tasks that need it, after a second question with their names ([decision 0098](./docs/decisions/0098-what-you-decide-about-a-stuck-task.md)).
 - **Teams:** a team is a name and the folders and files it looks after. `:harness teams` shows those the code suggests, with no model. `r` renames, `J` joins, `p` adds a folder or file, `n` makes a team, `x` removes one and `u` undoes. `<CR>` opens a team: mark paths with `<Space>`, then `s` makes a new team with them, `m` sends them to another and `x` takes them out. Once confirmed, each card says how many goals it has. A task that waits because another goal works on the same code says `Waits for:` and that goal. When works of two goals pass alone and fail together, both cards say `Fails with:` and the other goal ([decision 0048](./docs/decisions/0048-works-of-two-goals-that-fail-together.md)). The map of teams shows only teams with a goal; `t` on its project card opens this screen, and closing it goes back (`q`, or `-` with a Ruvi that has `back`). Nothing counts until `y` and your yes, and the list stays on your computer ([decision 0044](./docs/decisions/0044-the-screen-that-confirms-teams.md)). Needs a Ruvi whose map cards can ask for text and be a folder.
@@ -149,7 +148,7 @@ Everything is in `[plugin.ruvi-harness.config]`. The daemon reads your config fi
 | `write_policy` | `"review"` | After a turn: `"review"`. `"auto_apply"` and `"direct"` are reserved and rejected at startup until wired ([decision 0001](./docs/decisions/0001-opt-in-write-policy.md)) |
 | `on_quota_exhausted` | `"ask"` | When the plan of an AI runs out: `"ask"`. `"wait"` and `"fallback"` are reserved and rejected at startup until wired |
 | `fallback_agents` | `[]` | Agent ids to try, in order, with `"fallback"` |
-| `max_global_agents` | `4` | Agents at once, in all projects |
+| `max_global_agents` | `4` | Agents at once, in all projects. One project runs at most 36, or fewer when you raise the two limits below, so that there is always room for the agents' commands ([decision 0127](./docs/decisions/0127-room-for-commands-comes-first.md)) |
 | `max_global_commands` | `4` | Builds, tests and commands you allowed that run at once, in all projects, at least 1. More wait for their turn, and reviews go first. As many added tools can be open ([decision 0123](./docs/decisions/0123-commands-wait-for-their-turn.md)) |
 | `max_global_small_commands` | `16` | The same for small commands: `git`, and reading, searching and editing files |
 | `max_disk_bytes` | `10737418240` | Disk that the agents' worktrees and builds may take, in all projects (10 GiB). Above it, the project's finished worktrees go first, and if that is not enough no agent gets a new worktree; those that run go on. ([decision 0071](./docs/decisions/0071-the-disk-limit-counts.md)) |
@@ -238,6 +237,7 @@ retry_task = "t"        # a new agent for a stuck task
 read_goal = "r"         # takes a finished goal off the map
 read_all = "R"          # takes them all off
 all_teams = "t"         # on the project's card: every team, idle ones too
+copy_tasks = "c"        # on the project's card: copy the tasks of TASKS.md to the plan, after your yes
 tidy_map = "T"          # on the project's map: move the few cards that make it read best
 untidy_map = "U"        # put them back
 start_plan = "y"        # a plan that waits: asks first

@@ -32,10 +32,13 @@ Daemon, three zones, quotas, worktrees, driver agents, tool permission dialog, `
   1. A capsule of each chat, written after every turn (1.4). Done
   2. The project chat that answers and renews its conversation. Done
   3. Agents opened from it, one line each ([decision 0117](./docs/decisions/0117-the-projects-chat-opens-agents.md)). Done
-  4. Their questions in the chat
+  4. Their questions in the chat ([decision 0118](./docs/decisions/0118-an-opened-agent-waits-for-your-yes.md)). Done
   5. Team plans
   6. Notes
   7. Measuring
+- [ ] One screen with everything that waits for you in a project or a team: you mark each answer and send the marked ones together. Approved
+  1. The agent's reason comes with its call ([decision 0131](./docs/decisions/0131-the-reason-of-a-call.md)). Done
+  2. The screen
 - [ ] Agents read the same code again less often, with a free measurement of where the tokens go that can be run again
 
 - [x] Plan mode shows the agent the editing tools and refuses each use, instead of leaving them out. Rule 10 of `AGENTS.md` says so ([decision 0104](./docs/decisions/0104-plan-mode-has-the-same-tools.md))
@@ -95,7 +98,7 @@ Daemon, three zones, quotas, worktrees, driver agents, tool permission dialog, `
 - [ ] Capsules, code graph, explanations and test results for outside tools
 - [x] Write each chat's capsule after every turn
 - [x] One chat for each project that answers questions, with short conversations for the AI ([decision 0110](./docs/decisions/0110-one-chat-for-each-project.md))
-- [ ] The project's chat opens agents, shows a line for each, and answers their questions
+- [x] The project's chat opens agents, shows a line for each, and answers their questions
 - [ ] Offer agents `collective_read_capsule` again, for their own chat only. Until then no agent gets it
 - [ ] README and demo GIF for v1
 
@@ -124,6 +127,6 @@ No version yet.
 - [ ] Tool plugins, like the agent ones: engines, tools and others, for example to test in a browser or take screenshots of what an agent is testing in its sandbox. Needs its own proposal first. The proposal starts with letting agents test terminal programs. Plugins speak MCP, and the terminal tool comes first, in five pull requests: two in Ruvi, two here and one in a new repository. Approved to start on 2026-12-29; the two in Ruvi are merged. The harness can already take tools you add ([decision 0114](./docs/decisions/0114-tools-you-add-speak-mcp.md)); the terminal tool itself is not written yet. The screens are being redrawn: watching the agent opens a new terminal window. A live picture-in-picture inside Ruvi is for the graphical version only
 - [ ] Test a program together with the agent, smallest version, after the terminal tool: the agent takes it up to the point you ask, in a shared terminal; you use it; you give it back with a note
 - [ ] History mode of the team map: finished goals, search in them, ask the AI about them, and let the AI build a map from old ones. How long they are kept is decided then
-- [ ] The map of the plan, next to the architecture map. The plan lives in the harness: drawn by code from the plan, with no AI, so it costs no tokens and updates by itself. The first screens are done (`:Harness plan`, [screen](./docs/screens/plan.md)): a map by stage and a board by status, not yet showing what each agent is doing. The board is approved: a columns layout of Ruvi's map (Ruvi `T8.20`, done). A task can carry an optional source and its id in an outside service. The plan is already saved for each project and can take the tasks of `TASKS.md`. The service lists the project's decisions, and a task can have the number of one ([decision 0129](./docs/decisions/0129-decisions-beside-the-plan.md)); the timeline doesn't show them yet
+- [ ] The map of the plan, next to the architecture map. The plan lives in the harness: drawn by code from the plan, with no AI, so it costs no tokens and updates by itself. The first screens are done (`:Harness project`, [screen](./docs/screens/project.md)): the teams, a board and a timeline of the same work, with what each agent is doing. Still to do: keep a `NEW` card, go from a chat to its card, and a folder for each version. The board is approved: a columns layout of Ruvi's map (Ruvi `T8.20`, done). A task can carry an optional source and its id in an outside service. The plan is already saved for each project and can take the tasks of `TASKS.md`. The service lists the project's decisions, and a task can have the number of one ([decision 0129](./docs/decisions/0129-decisions-beside-the-plan.md)); the timeline doesn't show them yet
 - [ ] One connection plugin for each outside service, Jira first: it brings its tasks to the board and, if you allow it, sends the state back
 - [ ] A warning for text that is not real English, as one more layer against prompt injection. No design yet

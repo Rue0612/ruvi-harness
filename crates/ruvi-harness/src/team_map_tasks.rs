@@ -136,6 +136,7 @@ pub fn task_card(
             style
         },
         status: Some(span(word, style)),
+        waits: task.needs_user(),
         lines,
         actions,
     }

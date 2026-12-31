@@ -250,7 +250,8 @@ fn open_definition() -> Value {
                 "places": {
                     "type": "array",
                     "items": { "type": "string" },
-                    "description": "Files to start from, such as `src/lib.rs:120`."
+                    "description": "Files or folders of the project to start from, each only its \
+                                    path, such as `src/lib.rs:120`."
                 }
             }
         }
