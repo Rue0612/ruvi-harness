@@ -25,7 +25,7 @@ use crate::bare_zone::BareZone;
 use crate::chats::{Chat, ChatKey};
 use crate::config_backends::BackendConfig;
 use crate::explain::{ExplanationStore, StoredExplanation};
-use crate::git_reader::{BlobRead, GitReader, ObjectId};
+use crate::git_reader::{BlobRead, ObjectId, ObjectReader};
 use crate::registry::RepoIdentity;
 use crate::review::hex;
 use crate::search::{
@@ -204,7 +204,7 @@ impl Supervisor {
     /// What the search `req` reads of the change.
     fn reading(&self, store: &WorktreeStore, req: &SearchParams) -> Result<Reading, RpcError> {
         let parse = |id: &str| ObjectId::parse(id).map_err(|e| (INVALID_PARAMS, e.to_string()));
-        let mut reader = self.object_reader(store)?;
+        let mut reader = self.shared_store_reader(store);
         let mut tree = |id: &str| {
             let commit = parse(id)?;
             reader.tree_of(commit).map_err(err_code(REVIEW_ERROR))
@@ -361,7 +361,7 @@ impl Supervisor {
 }
 
 /// The text of `blob`, empty without one; `None` when it is no text.
-fn text_of(reader: &mut GitReader, blob: Option<ObjectId>) -> Option<String> {
+fn text_of(reader: &mut impl ObjectReader, blob: Option<ObjectId>) -> Option<String> {
     let Some(blob) = blob else {
         return Some(String::new());
     };

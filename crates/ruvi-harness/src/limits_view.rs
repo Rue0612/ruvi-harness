@@ -3,16 +3,16 @@
 
 use crate::daemon::Daemon;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use ruvi_harnessd::config::KeysConfig;
 use ruvi_plugin_sdk::protocol::{
-    Level, UiKeyParams, UiResizedParams, UiUpdateParams, View, ViewId, ViewKind, ViewRef, methods,
+    Level, UiKeyParams, UiUpdateParams, View, ViewId, ViewKind, methods,
 };
 use ruvi_plugin_sdk::tokio::host::Host;
 use serde_json::{Value, json};
 
-use crate::limits_rows::{Figure, Limits, Row, Screen, Whose, limits, pick, title};
+use crate::limits_rows::{Figure, Limits, Row, Screen, Whose, current_row, limits, pick, title};
 use crate::mode::{choices, view_key};
 use crate::models_view::ask;
 use crate::singleton_float::{self, FloatState};
@@ -53,6 +53,8 @@ struct Open {
     limits: Limits,
     /// Whose values are listed; `None` for the list of limits.
     at: Option<Whose>,
+    /// Which figure was last edited in the current sub-view, to keep focus on it.
+    focus: Option<Figure>,
     rows: Vec<Row>,
 }
 
@@ -64,11 +66,27 @@ impl Open {
         }
     }
 
+    /// Row index of the current cap in `pick()`, preferring the last-edited figure.
+    fn current_cap_row(&self) -> Option<usize> {
+        let whose = self.at?;
+        let order = match self.focus {
+            Some(Figure::Tokens) => [Figure::Tokens, Figure::Cost],
+            _ => [Figure::Cost, Figure::Tokens],
+        };
+        order.into_iter().find_map(|figure| {
+            let target = current_row(&self.limits, whose, figure)?;
+            self.rows.iter().position(|row| *row == target)
+        })
+    }
+
     /// The window as it is now, keeping what each line does.
     fn list(&mut self) -> View {
         let Screen { lines, rows } = self.screen();
         let selectable = choices(&rows, |row| *row == Row::Text);
         self.rows = rows;
+        let cursor = self
+            .current_cap_row()
+            .or_else(|| self.rows.iter().position(|row| *row != Row::Text));
         let mut keys = vec![view_key(CHOOSE_KEY, CHOOSE, "choose")];
         if self.at.is_some() {
             keys.push(view_key(&self.back, BACK, "back"));
@@ -80,6 +98,7 @@ impl Open {
             width: Some(WIDTH),
             height: Some(HEIGHT),
             list: true,
+            cursor,
             selectable: Some(selectable),
             keys,
             ..View::default()
@@ -129,8 +148,7 @@ fn about(agent: Option<&Agent>) -> Value {
 
 impl LimitsView {
     fn lock(&self) -> MutexGuard<'_, Option<Open>> {
-        // A panic while holding the lock leaves the state usable.
-        self.open.lock().unwrap_or_else(PoisonError::into_inner)
+        singleton_float::lock(&self.open)
     }
 
     /// Opens the window.
@@ -148,42 +166,17 @@ impl LimitsView {
             agent,
             limits,
             at: None,
+            focus: None,
             rows: Vec::new(),
         };
         if let Some((view, cols)) = singleton_float::show(&self.open, host, open).await {
-            self.lay_out(host, view.0, cols);
+            singleton_float::lay_out(&self.open, host, view, cols);
         }
     }
 
     /// Takes a `ui/resized`.
     pub fn resized(&self, host: &Host, params: &Value) {
-        if let Ok(params) = serde_json::from_value::<UiResizedParams>(params.clone()) {
-            self.lay_out(host, params.view.0, params.cols);
-        }
-    }
-
-    /// Draws the window again for `cols` columns, when `view` is its own and
-    /// that changes a line.
-    fn lay_out(&self, host: &Host, view: u64, cols: u16) {
-        let update = {
-            let mut open = self.lock();
-            let Some(shown) = open.as_mut().filter(|o| o.view == view) else {
-                return;
-            };
-            let before = shown.screen().lines;
-            shown.cols = Some(cols);
-            if shown.screen().lines == before {
-                return;
-            }
-            UiUpdateParams {
-                view: ViewId(view),
-                content: shown.list(),
-            }
-        };
-        let host = host.clone();
-        tokio::spawn(async move {
-            let _ = host.request::<_, Value>(methods::UI_UPDATE, &update).await;
-        });
+        singleton_float::resized(&self.open, host, params);
     }
 
     /// Takes a `ui/key` of this window. `None` when it isn't its own, or
@@ -193,17 +186,24 @@ impl LimitsView {
             view: ViewId(view),
             action,
             line,
+            ..
         } = serde_json::from_value(params.clone()).ok()?;
         let mut open = self.lock();
         let shown = open.as_mut().filter(|o| o.view == view)?;
         let row = line.and_then(|line| shown.rows.get(line)).copied();
         match (action.as_str(), row) {
-            (CHOOSE, Some(Row::Open(whose))) => shown.at = Some(whose),
+            (CHOOSE, Some(Row::Open(whose))) => {
+                shown.at = Some(whose);
+                shown.focus = None;
+            }
             (CHOOSE, Some(Row::Pick(figure, cap))) => {
                 let whose = shown.at?;
                 return Some(Set { whose, figure, cap });
             }
-            (BACK, _) if shown.at.is_some() => shown.at = None,
+            (BACK, _) if shown.at.is_some() => {
+                shown.at = None;
+                shown.focus = None;
+            }
             _ => return None,
         }
         let update = UiUpdateParams {
@@ -236,7 +236,7 @@ impl LimitsView {
         };
         let update = self.lock().as_mut().map(|open| {
             open.limits = limits;
-            open.at = None;
+            open.focus = Some(set.figure);
             UiUpdateParams {
                 view: ViewId(open.view),
                 content: open.list(),
@@ -249,9 +249,7 @@ impl LimitsView {
 
     /// Takes a `ui/closed`.
     pub fn closed(&self, params: &Value) {
-        if let Ok(ViewRef { view: ViewId(view) }) = serde_json::from_value(params.clone()) {
-            self.lock().take_if(|o| o.view == view);
-        }
+        singleton_float::closed(&self.open, params);
     }
 }
 

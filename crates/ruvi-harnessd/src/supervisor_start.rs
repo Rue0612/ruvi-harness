@@ -37,6 +37,7 @@ use crate::worktrees::{AgentGit, AgentWorktree, WorktreeStore};
 
 #[path = "supervisor_start_tools.rs"]
 mod tools;
+pub(crate) use tools::Reads;
 
 /// The agent's own git directory, inside its directory.
 const GIT_DIR: &str = "git";
@@ -69,20 +70,21 @@ struct Start<'a> {
     resume: Option<&'a Chat>,
     /// The user's saved files, when they were just looked up.
     saved: Option<&'a str>,
-    /// It answers in the project's chat, and only reads.
+    /// It only reads.
     reads: Option<Reads>,
-}
-
-/// An agent of the project's chat.
-struct Reads {
-    /// What it hears when its conversation starts.
-    told: Option<String>,
 }
 
 impl Start<'_> {
     /// Whether the agent's provider knows nothing of the chat yet.
     fn is_new_talk(&self) -> bool {
         !self.resume.is_some_and(Chat::has_session)
+    }
+
+    /// Whether the project's notes reach it. One that reads only files gets
+    /// nothing else.
+    fn gets_notes(&self) -> bool {
+        let reads = self.reads.as_ref();
+        reads.is_none_or(|reads| reads.in_project_chat)
     }
 }
 
@@ -237,7 +239,7 @@ impl Supervisor {
         (store, worktree, config): (&WorktreeStore, &AgentWorktree, &BackendConfig),
         hold: Hold,
         chat: &Chat,
-        (saved, told): (&str, Option<String>),
+        (saved, reads): (&str, Reads),
     ) -> Result<AgentSlot, RpcError> {
         let started = self.start_apart(Start {
             backend: &chat.backend,
@@ -249,7 +251,7 @@ impl Supervisor {
             hold,
             resume: Some(chat),
             saved: Some(saved),
-            reads: Some(Reads { told }),
+            reads: Some(reads),
         });
         started.map(|(slot, _)| slot)
     }
@@ -283,11 +285,12 @@ impl Supervisor {
             .map_err(err_code(AGENT_ERROR))
     }
 
-    /// What the agent hears before anything else: the rules, when its
-    /// conversation starts, and what happened to a chat that goes on.
+    /// What the agent hears before anything else: how to ask and the rules,
+    /// when its conversation starts, and what happened to a chat that goes on.
     fn told_at_start(&self, start: &Start<'_>) -> Result<Option<String>, RpcError> {
         let mut told = Vec::new();
         if start.is_new_talk() {
+            told.push(agent_rules::SAY_WHY.to_owned());
             told.extend(self.rules(start.store, start.saved)?);
         }
         if let Some(reads) = &start.reads {
@@ -362,6 +365,7 @@ impl Supervisor {
             plugins,
         };
         let (tools, accepted, notes) = self.console_tools(place, &turn_mode, (&asks, &waits));
+        let notes = notes.filter(|_| start.gets_notes());
         let accepted = Arc::new(accepted);
         let tools = tools
             .with_stats(Arc::clone(&stats))
@@ -455,7 +459,7 @@ fn chat_of(info: &AgentInfo, resume: Option<&Chat>) -> Chat {
         works_for: resume.map_or_else(WorksFor::default, |chat| chat.works_for),
         plan_task: resume.and_then(|chat| chat.plan_task.clone()),
         talk: resume.map_or_else(Talk::default, |chat| chat.talk),
-        opened: resume.and_then(|chat| chat.opened),
+        opened: resume.and_then(|chat| chat.opened.clone()),
     }
 }
 

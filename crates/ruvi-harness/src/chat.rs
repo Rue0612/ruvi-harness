@@ -304,7 +304,7 @@ impl Chats {
         match opens {
             Opens::FailedTurn => chat.feed.settle(p.block),
             Opens::PlanWait => chat.plan_wait.open(p.block),
-            Opens::Agent(agent) => self.open_opened(&host, chat, agent),
+            Opens::Agent(agent) => self.open_opened(&host, chat, &agent),
             Opens::Reasons => drop(tokio::spawn(async move { tell(&host, REASONS_HINT).await })),
             Opens::Notes => self.open_notes(&host, chat),
             Opens::Review(review) => {
@@ -487,9 +487,10 @@ mod unfinished;
 mod watch;
 
 use asks::InTeam;
-pub use asks::{one_line, team_place};
+pub use asks::{STEP, TEAM_ALLOW, one_line, team_place};
 pub use locate::{is_running, locate};
 use locate::{open_file, tell};
+pub use open_agents::{AGENT_ALLOW, PlanLine};
 
 #[cfg(test)]
 #[path = "chat_tests.rs"]

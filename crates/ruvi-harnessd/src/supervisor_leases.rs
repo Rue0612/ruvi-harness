@@ -77,6 +77,10 @@ impl Supervisor {
     pub(super) fn handle_quota_release(&self, params: Value) -> RpcResult {
         let req: ReleaseParams = parse_params(params)?;
         let kind = self.quotas.release(req.lease_id).map_err(map_quota_error)?;
+        if kind == LeaseKind::Agent {
+            // Something may wait for this place.
+            self.agents.changes().tell();
+        }
         Ok(json!({
             "kind": kind,
             "snapshot": self.quotas.snapshot(),
@@ -102,15 +106,18 @@ impl Supervisor {
     pub(crate) fn free_agent_lease(&self, task_id: &str) -> Result<Option<u64>, RpcError> {
         match self.quotas.acquire_agent(task_id) {
             Ok(lease_id) => Ok(Some(lease_id)),
-            Err(QuotaError::AgentsExhausted { .. } | QuotaError::Busy(_)) => Ok(None),
+            Err(
+                QuotaError::AgentsExhausted { .. }
+                | QuotaError::NoRoomForCommands { .. }
+                | QuotaError::Busy(_),
+            ) => Ok(None),
             Err(err) => Err(map_quota_error(err)),
         }
     }
 
     /// Whether one more agent may run now.
     pub(crate) fn has_free_place(&self) -> bool {
-        let QuotaSnapshot { limits, usage } = self.quota_snapshot();
-        usage.active_agents < limits.max_global_agents
+        self.quotas.has_free_place()
     }
 
     pub(crate) fn release_lease(&self, lease_id: u64) {

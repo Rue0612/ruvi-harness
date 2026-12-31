@@ -35,8 +35,9 @@ pub(crate) struct Changed {
     pub(crate) of: Project,
     /// Its id now.
     pub(crate) id: String,
-    /// What the user is told, and whether it is good news.
-    pub(crate) told: Result<String, String>,
+    /// What the user is told, and whether it is good news. `None` when the
+    /// user changed nothing.
+    pub(crate) told: Option<Result<String, String>>,
 }
 
 /// The notes that are open as text.
@@ -108,8 +109,9 @@ pub(crate) struct Finished {
 }
 
 impl Finished {
-    /// Has the daemon change the note. `None` when the user changed nothing.
-    pub(crate) async fn send(self) -> Option<Changed> {
+    /// Has the daemon change the note. Returns `told: None` when the user
+    /// changed nothing, so the Notes window still comes back on that note.
+    pub(crate) async fn send(self) -> Changed {
         let Open {
             file,
             of,
@@ -124,15 +126,19 @@ impl Finished {
                 from_text(&text, notes, &[shown]).pop()
             }
             Err(why) => {
-                let told = Err(format!("The note was not read: {why}"));
+                let told = Some(Err(format!("The note was not read: {why}")));
                 let id = note.id;
-                return Some(Changed { of, id, told });
+                return Changed { of, id, told };
             }
         };
         let written = written.filter(|written| !self.left && *written != note);
         let Some(written) = written else {
             lock(&self.edits.written).remove(&key);
-            return None;
+            return Changed {
+                of,
+                id: note.id,
+                told: None,
+            };
         };
         let params = json!({ "repoPath": of.root, "note": written });
         let answer = ask(&of.socket, "memory/change", params).await;
@@ -153,6 +159,10 @@ impl Finished {
             }
         };
         drop(kept);
-        Some(Changed { of, id, told })
+        Changed {
+            of,
+            id,
+            told: Some(told),
+        }
     }
 }

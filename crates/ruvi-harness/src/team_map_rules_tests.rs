@@ -37,6 +37,7 @@ fn draw_with(agents: &[OnMap], teams: &Teams, places: &mut Places) -> Cards {
     let scene = Scene {
         agents,
         teams,
+        plan: &Plan::default(),
         elsewhere: &BTreeSet::new(),
         needs: &HashMap::new(),
         own: Some(Path::new("/p/ruvi")),
@@ -287,7 +288,7 @@ fn two_agents_in_one_worktree_share_a_card() {
     let card = agents[0].card_id();
     let shown: Vec<_> = map.nodes.iter().filter(|n| n["id"] == *card).collect();
     assert_eq!(shown.len(), 1);
-    assert_eq!(shown[0]["title"], "c-1");
+    assert_eq!(shown[0]["card"]["lines"][0][0]["text"], "c-1");
     assert_eq!(map.agents[&card].id, "c-1", "its menu is about that one");
     assert_eq!(map.edges.iter().filter(|e| e["to"] == *card).count(), 1);
     assert_eq!(map.summary.last().unwrap()["text"], "1 not shown");
@@ -303,4 +304,34 @@ fn many_goals_of_many_teams_stay_within_the_lines_ruvi_takes() {
     assert_eq!(map.edges.len(), 1024);
     let last = map.summary.last().unwrap()["text"].as_str().unwrap();
     assert!(last.ends_with(" lines not shown"), "{last}");
+}
+
+/// Ruvi counts the cards that wait, on all the maps together.
+#[test]
+fn a_goal_of_two_teams_that_waits_is_marked_on_one_of_its_cards() {
+    let task = |id: &str, state: &str| json!({ "id": id, "goal": id, "state": state, "place": 1, "owns": [], "area": "t0" });
+    let goal = |id: &str, tasks: Vec<Value>| {
+        json!({ "id": id, "name": id, "repoRoot": "/p/ruvi", "state": "running", "done": 0,
+            "areas": [{ "id": "t0", "place": 1 }, { "id": "t1", "place": 1 }],
+            "place": 3, "tasks": tasks })
+    };
+    let mut teams = teams_of(2, &[]);
+    let alone = goal("alone", vec![task("one", "needs_review")]);
+    let pair = goal("pair", vec![task("two", "stuck"), task("three", "working")]);
+    teams.goals = serde_json::from_value(json!([alone, pair])).unwrap();
+    let map = draw(&teams, &mut Places::default());
+    let waiting = |title: &str| {
+        let named = map.nodes.iter().filter(|n| n["title"] == title);
+        let waits: Vec<_> = named.map(|n| n["card"]["waits"] == true).collect();
+        let marked = waits.iter().filter(|waits| **waits).count();
+        (waits.len(), marked)
+    };
+    assert_eq!(
+        waiting("alone"),
+        (3, 1),
+        "on the project's map and in each team"
+    );
+    assert_eq!(waiting("pair").1, 0, "its stuck task has a card");
+    let all = map.nodes.iter().filter(|n| n["card"]["waits"] == true);
+    assert_eq!(all.count(), 2);
 }

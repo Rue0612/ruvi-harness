@@ -1,7 +1,8 @@
 //! What an agent of a team asks the user for (harness decision `0049`).
 
 use ruvi_harnessd::agent_team_forms::TOOL_TEAM_FORM;
-use ruvi_plugin_sdk::protocol::{ChatBlockRef, ConfirmKind, UiConfirmParams};
+use ruvi_harnessd::backend::permission::cut_chars;
+use ruvi_plugin_sdk::protocol::{ChatBlockRef, ConfirmChoice, ConfirmKind, UiConfirmParams};
 use serde_json::{Value, json};
 
 use crate::confirm::{self, DENY, TITLE_LIMIT};
@@ -11,6 +12,9 @@ use crate::team_list::Ask;
 const IN_CONTRACT: &str = " in contract ";
 /// What the user owes an agent that asked for access.
 pub const ASKS_ACCESS: &str = "answer its request for access";
+/// Choice id that opens the chat of the agent that asks.
+pub const OPEN_CHAT: &str = "open";
+pub const OPEN_CHAT_LABEL: &str = "Open its chat";
 /// Title of a question about new names that don't fit in one.
 const NEW_NAME_TITLE: &str = "Allow a new name?";
 
@@ -43,6 +47,31 @@ pub fn listed(ask: &Ask) -> String {
         return format!("{names}?");
     }
     format!("Allow {tool}? {summary}")
+}
+
+/// The title of `ask` where it is shown whole: what it is about, in one line.
+pub fn heading(ask: &Ask) -> String {
+    if is_new_name(ask) {
+        return format!("{}?", ask.summary.lines().next().unwrap_or_default());
+    }
+    format!("Allow {}?", ask.tool)
+}
+
+/// All that `ask` has besides its [`heading`], line by line: a label, and the
+/// text.
+pub fn body(ask: &Ask) -> Vec<(&'static str, String)> {
+    let is_name = is_new_name(ask);
+    let summary = ask.summary.lines().skip(usize::from(is_name));
+    let mut lines: Vec<_> = summary.map(|line| ("", line.to_owned())).collect();
+    let (label, last) = if is_name {
+        ("Asked: ", signature(ask))
+    } else {
+        ("Input: ", ask.input.clone())
+    };
+    let mut last = last.lines();
+    lines.extend(last.next().map(|line| (label, line.to_owned())));
+    lines.extend(last.map(|line| ("", line.to_owned())));
+    lines
 }
 
 /// `use a tool`, `use 2 tools`: what the calls of `asks` would do.
@@ -95,6 +124,25 @@ pub fn card(ask: &Ask, at: ChatBlockRef) -> Option<UiConfirmParams> {
         params.title = line;
         params.message = format!("Input: {input}");
     }
+    Some(params)
+}
+
+/// The question about `ask` of `agent` in block `at` of the project's chat.
+/// It can also go to the agent's own chat, to read what led to it.
+pub fn card_of(agent: &str, ask: &Ask, at: ChatBlockRef) -> Option<UiConfirmParams> {
+    let Ask { tool, .. } = ask;
+    let mut params = card(ask, at)?;
+    let whole = format!("{agent} asks: allow {tool}?");
+    params.message = format!("{}\nInput: {}", ask.summary, ask.input);
+    if whole.chars().count() > TITLE_LIMIT {
+        params.message = format!("Tool: {tool}\n{}", params.message);
+    }
+    params.title = cut_chars(&whole, TITLE_LIMIT);
+    params.choices.push(ConfirmChoice {
+        id: OPEN_CHAT.to_owned(),
+        label: OPEN_CHAT_LABEL.to_owned(),
+        shortcut: Some('o'),
+    });
     Some(params)
 }
 

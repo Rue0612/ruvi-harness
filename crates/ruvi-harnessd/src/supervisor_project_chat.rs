@@ -23,6 +23,7 @@ use crate::supervisor::{
     WORKTREE_ERROR, err_code, parse_params,
 };
 use crate::supervisor_agent::AgentPromptParams;
+use crate::supervisor_start::Reads;
 use crate::worktrees::{AgentWorktree, WorktreeStore};
 
 /// How every method here starts.
@@ -95,7 +96,7 @@ impl Supervisor {
     }
 
     /// Which AI answers in the project's chat.
-    fn project_chat_ai(&self) -> Option<ModelChoice> {
+    pub(crate) fn project_chat_ai(&self) -> Option<ModelChoice> {
         self.ai_for(ModelUse::Orchestrator)
     }
 
@@ -138,6 +139,17 @@ impl Supervisor {
     /// and ends.
     pub(crate) fn answer_in_project_chat(
         &self,
+        req: AgentPromptParams,
+        peer: Option<&mut dyn PeerAsk>,
+    ) -> RpcResult {
+        let message = Message::new(&req);
+        self.answer_message(message, req, peer)
+    }
+
+    /// Answers `message`, which `req` sends to the agent.
+    pub(crate) fn answer_message(
+        &self,
+        message: Message,
         mut req: AgentPromptParams,
         peer: Option<&mut dyn PeerAsk>,
     ) -> RpcResult {
@@ -147,8 +159,10 @@ impl Supervisor {
         let turn = self.project_chats.turn(&key);
         // It guards no data, so a panic elsewhere left nothing half done.
         let _one = turn.lock().unwrap_or_else(PoisonError::into_inner);
-        let message = Arc::new(Message::new(&req));
-        let answer = self.project_chats.answer(&key, Arc::clone(&message));
+        let subject = req.goal.as_deref();
+        let subject = subject.map(|goal| self.subject(store.repo_root(), goal));
+        let message = Arc::new(message.about(subject.transpose()?));
+        let answer = self.project_chats.answer(&key, Some(Arc::clone(&message)));
         req.message = Some(message);
         // It only reads, whatever the client asks for.
         req.mode = Some(ExecutionMode::Plan);
@@ -191,7 +205,7 @@ impl Supervisor {
         }
         (chat.backend, chat.model) = (choice.agent, choice.model);
         let saved = self.saved_start(store).map_err(err_code(WORKTREE_ERROR))?;
-        let worktree = self.files_to_read(store, &saved)?;
+        let worktree = self.files_to_read(store, PROJECT_CHAT, &saved)?;
         match self.start_in_project_chat(store, &worktree, &saved, &chat, prompt) {
             Err((AGENT_ERROR, why)) if !is_new => {
                 eprintln!("ruvi-harnessd: the project's chat starts a new conversation: {why}");
@@ -202,18 +216,21 @@ impl Supervisor {
         }
     }
 
-    /// The worktree that the chat reads, with the files of the commit `saved`.
-    fn files_to_read(&self, store: &WorktreeStore, saved: &str) -> Result<AgentWorktree, RpcError> {
+    /// The worktree that the agent `id` only reads, with the files of the
+    /// commit `saved`.
+    pub(crate) fn files_to_read(
+        &self,
+        store: &WorktreeStore,
+        id: &str,
+        saved: &str,
+    ) -> Result<AgentWorktree, RpcError> {
         let problem = |err| err_code(WORKTREE_ERROR)(err);
-        if store
-            .get(PROJECT_CHAT)
-            .map_or(true, |worktree| worktree.missing)
-        {
+        if store.get(id).map_or(true, |worktree| worktree.missing) {
             self.make_room(store)?;
         }
-        store.unlock_left(PROJECT_CHAT).map_err(problem)?;
+        store.unlock_left(id).map_err(problem)?;
         let (worktree, _) = store
-            .get_or_remake(PROJECT_CHAT, || Ok(saved.to_owned()))
+            .get_or_remake(id, || Ok(saved.to_owned()))
             .map_err(problem)?;
         store.put_at(&worktree, saved).map_err(problem)?;
         Ok(worktree)
@@ -237,9 +254,19 @@ impl Supervisor {
         }
         let told = (!chat.has_session()).then(|| {
             let state = self.project_lines(store.repo_root());
-            told::tell(&state, &self.project_blocks(&key), prompt)
+            told::tell(
+                &state,
+                &self.project_blocks(&key),
+                prompt,
+                self.config.teams,
+            )
         });
-        self.start_reading((store, worktree, &config), hold, chat, (saved, told))
+        self.start_reading(
+            (store, worktree, &config),
+            hold,
+            chat,
+            (saved, Reads::project(told)),
+        )
     }
 
     /// Keeps how big the conversation is after an answer.
@@ -326,13 +353,20 @@ impl Supervisor {
     }
 }
 
-/// A chat that nobody wrote in yet.
 fn new_chat(choice: ModelChoice) -> Chat {
     Chat {
-        id: PROJECT_CHAT.to_owned(),
+        title: Some(TITLE.to_owned()),
+        ..empty_chat(PROJECT_CHAT, choice)
+    }
+}
+
+/// The chat `id`, that nobody wrote in yet.
+pub(crate) fn empty_chat(id: &str, choice: ModelChoice) -> Chat {
+    Chat {
+        id: id.to_owned(),
         backend: choice.agent,
         session_id: String::new(),
-        title: Some(TITLE.to_owned()),
+        title: None,
         last_used: now(),
         remade: false,
         reviewed: None,
@@ -351,7 +385,7 @@ fn project_key_of(root: &Path) -> Result<ChatKey, RpcError> {
     ChatKey::new(root, PROJECT_CHAT).map_err(err_code(CHAT_ERROR))
 }
 
-fn no_agent() -> RpcError {
+pub(crate) fn no_agent() -> RpcError {
     (AGENT_ERROR, NO_AGENT.to_owned())
 }
 

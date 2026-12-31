@@ -8,11 +8,9 @@
 
 use std::fmt::Write as _;
 use std::fs;
-use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 
-use collective::private_fs::process_tag;
+use collective::private_fs::write_atomic_private;
 use ruvi_harness_sandbox::private_fs::ensure_private_dir;
 use sha2::{Digest, Sha256};
 
@@ -32,10 +30,6 @@ pub const ALTERNATES_FILE: &str = "info/alternates";
 const SHIM_ALTERNATES: &str = "objects/info/alternates";
 /// Hex digits of the objects-directory digest that name a shim.
 const SHIM_NAME_HEX_LEN: usize = 32;
-/// Suffix of a file being written before it is renamed into place.
-const TEMP_SUFFIX: &str = ".tmp";
-/// Numbers those files, so two threads never write the same one.
-static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
 
 /// Why a shim cannot serve a repository.
 #[derive(Debug, thiserror::Error)]
@@ -86,9 +80,9 @@ pub fn prepare(
     for dir in SHIM_DIRS {
         ensure_private_dir(&shim.join(dir))?;
     }
-    write_atomically(&shim.join(HEAD_FILE), SHIM_HEAD.as_bytes())?;
-    write_atomically(&shim.join(CONFIG_FILE), SHIM_CONFIG.as_bytes())?;
-    write_atomically(&shim.join(SHIM_ALTERNATES), &lines)?;
+    write_atomic_private(&shim.join(HEAD_FILE), SHIM_HEAD.as_bytes())?;
+    write_atomic_private(&shim.join(CONFIG_FILE), SHIM_CONFIG.as_bytes())?;
+    write_atomic_private(&shim.join(SHIM_ALTERNATES), &lines)?;
     Ok((shim, named))
 }
 
@@ -122,28 +116,6 @@ pub(crate) fn alternates_line(objects: &Path) -> Result<Vec<u8>, ShimError> {
     let mut line = bytes.to_vec();
     line.push(b'\n');
     Ok(line)
-}
-
-/// Writes `contents` to a temporary file of its own and renames it over
-/// `path`, so a reader or another writer running concurrently never sees a
-/// half-written file.
-pub(crate) fn write_atomically(path: &Path, contents: &[u8]) -> std::io::Result<()> {
-    let number = NEXT_TEMP.fetch_add(1, Ordering::Relaxed);
-    let mut temp = path.as_os_str().to_owned();
-    temp.push(format!(".{}-{number}{TEMP_SUFFIX}", process_tag()));
-    let temp = PathBuf::from(temp);
-    let written = write_synced(&temp, contents).and_then(|()| fs::rename(&temp, path));
-    if written.is_err() {
-        let _ = fs::remove_file(&temp);
-    }
-    written
-}
-
-/// Writes `contents` to `path` and waits until the disk has them.
-fn write_synced(path: &Path, contents: &[u8]) -> std::io::Result<()> {
-    let mut file = fs::File::create(path)?;
-    file.write_all(contents)?;
-    file.sync_all()
 }
 
 #[cfg(test)]

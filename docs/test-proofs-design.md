@@ -59,6 +59,7 @@ In the review's map, all tagged `proofs`. They run by themselves when a review o
 - **Tests:** the proof is on the test's own node, in the `Tests` group. The weaker proofs have their own group, `Tests (build only)`, so they never count as full ones.
 - **Gates:** one node.
 - **Risks:** No proof, Failing, Not provable, Unfinished and a gate that didn't pass. The group's count leaves risky tests out.
+- **Problems:** what kept the proofs from running, each reason once, with hidden characters shown. `r` runs them again, on the map and beside the code.
 
 **Rejected for now:** new `proofs` and `gates` fields in `review/propose`. They need a Ruvi decision.
 

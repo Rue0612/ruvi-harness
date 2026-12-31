@@ -14,10 +14,14 @@ const DO_IT_ALONE: &str = "One agent. Do the work of your plan yourself.";
 
 impl Chats {
     /// The Plan turn only read, so the chat `input` goes to Build and the
-    /// work starts with the returned message. `None` once the chat is closed.
+    /// work starts with the returned message. `None` once the chat is closed,
+    /// and in the project's chat, whose AI opens that agent itself.
     pub(super) fn work_alone(&self, host: &Host, input: u64) -> Option<Message> {
         let mut chats = self.lock();
         let chat = chats.get_mut(&input)?;
+        if chat.target.is_project() {
+            return None;
+        }
         chat.mode = Mode::Build;
         show_status(host, input, &chat.target, chat.mode, chat.ai.as_ref());
         Some(Message {

@@ -24,6 +24,20 @@ const BUILD: CommandSetup<'_> = CommandSetup {
     place: LeaseKind::Command,
 };
 
+/// A review's tests go before the agents' builds, and what somebody waits for
+/// goes before both.
+#[test]
+fn only_what_builds_steps_back() {
+    let agent = agent().zone.caller;
+    let builds = [&Caller::Review, &agent].map(|caller| caller.steps_back(LeaseKind::Command));
+    assert_eq!(builds, [Some(REVIEW_NICE), Some(AGENT_NICE)]);
+    const { assert!(REVIEW_NICE < AGENT_NICE) };
+    for kind in [LeaseKind::Small, LeaseKind::Tool] {
+        assert_eq!(agent.steps_back(kind), None);
+        assert_eq!(Caller::Review.steps_back(kind), None);
+    }
+}
+
 struct Agent {
     _tmp: tempfile::TempDir,
     leases: Supervisor,

@@ -11,7 +11,7 @@ use crate::agent_shell_cargo::TurnMode;
 use crate::agent_stats::AgentStats;
 use crate::agent_team_forms::WithTeamForms;
 use crate::allowed::request_tool::WithRequests;
-use crate::project_chat::tools::ProjectChatTools;
+use crate::project_chat::tools::{ProjectOfChat, ReadingTools};
 use crate::supervisor::Supervisor;
 use crate::supervisor_team_talk::AgentTalk;
 
@@ -22,6 +22,33 @@ type Shared<'a> = (
     &'a Arc<TurnMode>,
     &'a Arc<AgentStats>,
 );
+
+/// An agent that only reads.
+pub(crate) struct Reads {
+    /// What it hears when its conversation starts.
+    pub(super) told: Option<String>,
+    /// It answers in the project's chat, so it may look at the other agents
+    /// and at the messages there.
+    pub(super) in_project_chat: bool,
+}
+
+impl Reads {
+    /// An agent of the project's chat, which hears `told`.
+    pub(crate) const fn project(told: Option<String>) -> Self {
+        Self {
+            told,
+            in_project_chat: true,
+        }
+    }
+
+    /// An agent that reads nothing but the project's files.
+    pub(crate) const fn files() -> Self {
+        Self {
+            told: None,
+            in_project_chat: false,
+        }
+    }
+}
 
 impl Supervisor {
     /// An agent's own `tools`, with what it shares with others: its requests
@@ -46,11 +73,15 @@ impl Supervisor {
         let tools = Arc::new(WithTeamForms::new(tools, Box::new(talk), Arc::clone(stats)));
         let tools = WithHelp::new(tools, self.help.clone(), Arc::clone(stats));
         let tools = with_notes(Arc::new(tools), notes, (mode, stats), start.is_new_talk());
-        if start.reads.is_none() {
+        let Some(reads) = &start.reads else {
             return tools;
-        }
-        let chat = start.hold.key().clone();
-        Arc::new(ProjectChatTools::new(tools, self.clone(), root, chat))
+        };
+        let project = reads.in_project_chat.then(|| ProjectOfChat {
+            supervisor: self.clone(),
+            root,
+            chat: start.hold.key().clone(),
+        });
+        Arc::new(ReadingTools::new(tools, project))
     }
 }
 

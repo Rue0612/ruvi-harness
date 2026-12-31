@@ -9,10 +9,13 @@
 //! `roadmap/import` offers the tasks of the project's [`TASKS_FILE`] and
 //! writes nothing (decision `0111`). `roadmap/link` and `roadmap/keep` say
 //! which task an agent or a team works on ([`work`], decision `0119`).
+//! `roadmap/decisions` lists the project's decisions ([`decisions`], decision
+//! `0129`).
 
 use std::hash::{BuildHasher, RandomState};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
 
 use collective::roadmap::Roadmap;
 use serde::Deserialize;
@@ -27,6 +30,8 @@ use crate::supervisor::{
 };
 use crate::worktrees::project_key;
 
+#[path = "supervisor_roadmap_decisions.rs"]
+mod decisions;
 #[path = "supervisor_roadmap_work.rs"]
 mod work;
 
@@ -64,6 +69,7 @@ impl Supervisor {
             "roadmap/link" => self.handle_roadmap_link(params),
             "roadmap/keep" => self.handle_roadmap_keep(params),
             "roadmap/import" => self.handle_roadmap_import(params),
+            "roadmap/decisions" => self.handle_roadmap_decisions(params),
             _ => Err((METHOD_NOT_FOUND, format!("unknown method `{method}`"))),
         }
     }
@@ -87,13 +93,21 @@ impl Supervisor {
             &self.repo_root_of(&req.repo_path)?,
         );
         let new = finished(parse(&req.text)?)?;
-        file.update(|now| {
+        let written = file.update(|now| {
             if now != req.from {
                 let why = "the plan changed meanwhile; read it again before you change it";
                 return Err((INVALID_PARAMS, why.to_owned()));
             }
             Ok(new)
-        })
+        })?;
+        self.plan_changed();
+        Ok(written)
+    }
+
+    /// Tells those who wait in `agent/list` to read the plan again.
+    fn plan_changed(&self) {
+        self.plan_changes.fetch_add(1, Ordering::Relaxed);
+        self.agents.changes().tell();
     }
 
     /// The roadmap with the tasks of [`TASKS_FILE`] it doesn't have yet, for

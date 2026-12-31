@@ -3,12 +3,10 @@
 
 use crate::daemon::Daemon;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use crate::daemon::DaemonClient;
-use ruvi_plugin_sdk::protocol::{
-    Level, Span, Style, UiKeyParams, View, ViewId, ViewKind, ViewRef, methods,
-};
+use ruvi_plugin_sdk::protocol::{Level, Span, Style, UiKeyParams, View, ViewId, ViewKind};
 use ruvi_plugin_sdk::tokio::host::Host;
 use serde_json::{Value, json};
 
@@ -96,8 +94,7 @@ fn fetch(root: PathBuf, socket: Daemon) -> Result<(Vec<Item>, Vec<Item>), String
 
 impl WorktreesView {
     fn lock(&self) -> MutexGuard<'_, Option<Open>> {
-        // A panic while holding the lock leaves the state usable.
-        self.open.lock().unwrap_or_else(PoisonError::into_inner)
+        singleton_float::lock(&self.open)
     }
 
     /// Opens the window on the worktrees of `root`.
@@ -120,25 +117,21 @@ impl WorktreesView {
 
     /// Takes a `ui/key`: closes the window and returns the worktree to open.
     pub fn key(&self, host: &Host, params: Value) -> Option<String> {
-        let UiKeyParams { view, action, line } = serde_json::from_value(params).ok()?;
+        let UiKeyParams {
+            view, action, line, ..
+        } = serde_json::from_value(params).ok()?;
         let mut open = self.lock();
         let shown = open.as_ref().filter(|o| o.view == view && action == OPEN)?;
         let id = shown.ids.get(line?)?.clone();
         *open = None;
         let host = host.clone();
-        tokio::spawn(async move {
-            let _ = host
-                .request::<_, Value>(methods::UI_CLOSE, &ViewRef { view })
-                .await;
-        });
+        tokio::spawn(async move { singleton_float::close(&host, view).await });
         Some(id)
     }
 
     /// Takes a `ui/closed`.
-    pub fn closed(&self, params: Value) {
-        if let Ok(ViewRef { view }) = serde_json::from_value(params) {
-            self.lock().take_if(|o| o.view == view);
-        }
+    pub fn closed(&self, params: &Value) {
+        singleton_float::closed(&self.open, params);
     }
 }
 

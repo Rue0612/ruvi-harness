@@ -246,6 +246,7 @@ impl AccessView {
             view: ViewId(view),
             action,
             line,
+            ..
         }) = serde_json::from_value(params.clone())
         else {
             return false;

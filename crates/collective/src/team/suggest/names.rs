@@ -10,11 +10,9 @@ use crate::team::areas::MAX_NAME_CHARS;
 
 /// Directories that every project has, so they name nothing.
 const COMMON_DIRS: [&str; 3] = ["crates", "src", "lib"];
-/// The name when no word is left, before its number.
-const FALLBACK: &str = "Team";
-
-/// A name for each of `groups` of `modules`, all different.
-pub fn names(modules: &[String], groups: &[Vec<usize>]) -> Vec<String> {
+/// A name for each of `groups` of `modules`, all different. `fallback` is the
+/// name when no word is left, before its number.
+pub fn names(modules: &[String], groups: &[Vec<usize>], fallback: &str) -> Vec<String> {
     let mut everywhere: BTreeMap<String, usize> = BTreeMap::new();
     let mut inside: Vec<BTreeMap<String, usize>> = Vec::new();
     for group in groups {
@@ -49,7 +47,7 @@ pub fn names(modules: &[String], groups: &[Vec<usize>]) -> Vec<String> {
     names
         .into_iter()
         .enumerate()
-        .map(|(at, name)| name.unwrap_or_else(|| format!("{FALLBACK} {}", at + 1)))
+        .map(|(at, name)| name.unwrap_or_else(|| format!("{fallback} {}", at + 1)))
         .collect()
 }
 

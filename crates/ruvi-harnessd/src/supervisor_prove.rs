@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 
 use crate::agent_shell_cargo_zone::ZoneCCargo;
 use crate::agent_zone_c::{CommandConsole, ConsoleRun};
-use crate::git_reader::{BlobRead, GitReader, TreeListing};
+use crate::git_reader::{BlobRead, ObjectReader, TreeListing};
 use crate::search::prove::{Claim, ProvingTree, Side, prove};
 use crate::search::{MAX_FINDINGS, MAX_TEST_BYTES};
 use crate::supervisor::{
@@ -105,7 +105,7 @@ impl Supervisor {
             let why = format!("tests of problems in `{}` already run", agent.id);
             (REVIEW_ERROR, why)
         })?;
-        let mut reader = self.object_reader(&store)?;
+        let mut reader = self.shared_store_reader(&store);
         let mut tree = |commit| {
             let tree = reader.tree_of(commit)?;
             reader.list_tree(tree)
@@ -157,7 +157,7 @@ impl Supervisor {
 }
 
 /// The text at `path` in the tree `listing`.
-fn text_at(reader: &mut GitReader, listing: &TreeListing, path: &str) -> Option<String> {
+fn text_at(reader: &mut impl ObjectReader, listing: &TreeListing, path: &str) -> Option<String> {
     let file = listing.files.iter().find(|file| file.path == path)?;
     match reader.read_blob(file.blob) {
         Ok(BlobRead::Bytes(bytes)) => String::from_utf8(bytes).ok(),

@@ -11,11 +11,12 @@ use crate::proofs::PROOFS_TAG;
 use super::change_line::{change_card, counted, summary_card, verb};
 use super::hidden::HAS_HIDDEN;
 use super::map_keys::actions;
+use super::node_id::dir_node_id;
 use super::runs::{self, HAS_RUNS};
 use super::{
     Cohort, FLOW_TITLE, Item, MAX_FLOW_EDGES, MAX_FLOW_NODES, MAX_NODE_BODY_CHARS,
     MAX_NODE_TITLE_CHARS, SUMMARY_NODE_ID, SYMBOLS_FIELD, SameCode, Status, WalkthroughInput,
-    add_line, clip, file_cohort, node_of,
+    add_line, clip, file_cohort, file_node_id, node_of,
 };
 
 /// Whole-change facts for the summary node.
@@ -154,7 +155,8 @@ fn node_json(item: &Item, held: &BTreeMap<&str, &str>) -> Value {
         "explain"
     };
     let mut body = item.body.clone();
-    let target = match held.get(item.path.as_str()) {
+    let why_held = held.get(item.path.as_str());
+    let target = match why_held {
         Some(why) => {
             add_line(&mut body, &format!("Not in the review: {why}."));
             json!({ "kind": "none" })
@@ -176,7 +178,7 @@ fn node_json(item: &Item, held: &BTreeMap<&str, &str>) -> Value {
         "body": clip(&body, MAX_NODE_BODY_CHARS),
         "kind": kind,
         "target": target,
-        "card": change_card(item),
+        "card": change_card(item, why_held.is_none()),
         "group": item.cohort.label(),
         "tags": tags,
     })
@@ -224,7 +226,11 @@ fn merged(group: String, members: &[Item], dirs: bool) -> Item {
     let mut statuses = statuses.into_iter();
     let status = statuses.next().unwrap_or(Status::Changed);
     Item {
-        id: format!("{}:{group}", if dirs { "dir" } else { "file" }),
+        id: if dirs {
+            dir_node_id(&group)
+        } else {
+            file_node_id(&group)
+        },
         title: if dirs {
             format!("{group}/")
         } else {

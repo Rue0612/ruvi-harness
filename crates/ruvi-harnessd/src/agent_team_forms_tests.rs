@@ -11,6 +11,9 @@ struct Talk {
     has_task: Arc<AtomicBool>,
     forms: Arc<Mutex<Vec<Form>>>,
     letters: Arc<Mutex<Option<String>>>,
+    /// What the agent wrote before its next form.
+    wrote: Arc<Mutex<String>>,
+    reasons: Arc<Mutex<Vec<String>>>,
 }
 
 impl TeamTalk for Talk {
@@ -18,7 +21,12 @@ impl TeamTalk for Talk {
         self.has_task.load(Ordering::Relaxed)
     }
 
-    fn send(&self, form: Form) -> Result<String, String> {
+    fn reason(&self) -> String {
+        std::mem::take(&mut *self.wrote.lock().unwrap())
+    }
+
+    fn send(&self, form: Form, reason: String) -> Result<String, String> {
+        self.reasons.lock().unwrap().push(reason);
         self.forms.lock().unwrap().push(form);
         Ok("sent".to_owned())
     }
@@ -131,4 +139,18 @@ fn letters_come_with_the_next_answer_once() {
     assert_eq!(first["content"][1]["text"], "a question");
     let second = fx.call("other", &Value::Null);
     assert_eq!(second["content"].as_array().unwrap().len(), 1);
+}
+
+/// A refused form uses up what was written for it.
+#[test]
+fn a_form_has_only_the_reason_written_for_it() {
+    let fx = fixture();
+    let writes = |text: &str| text.clone_into(&mut fx.talk.wrote.lock().unwrap());
+    let ready = json!({ "form": "ask_ready", "contract": "Count" });
+    writes("Is it written?");
+    fx.call(TOOL_TEAM_FORM, &ready);
+    writes("I am lost.");
+    fx.call(TOOL_TEAM_FORM, &json!({ "form": "chat" }));
+    fx.call(TOOL_TEAM_FORM, &ready);
+    assert_eq!(*fx.talk.reasons.lock().unwrap(), ["Is it written?", ""]);
 }
