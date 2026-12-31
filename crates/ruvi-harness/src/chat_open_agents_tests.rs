@@ -50,18 +50,7 @@ impl Rig {
     }
 
     fn add(&self, input: u64, target: Target, feed: Feed) {
-        let chat = Chat {
-            daemons_gone: 0,
-            target,
-            worktree: "/w".into(),
-            feed,
-            outbox: Outbox::default(),
-            mode: Mode::Plan,
-            ai: None,
-            keys: KeysConfig::default(),
-            team: InTeam::new(false),
-            plan_wait: ai_plan::PlanWait::default(),
-        };
+        let chat = chat_in(feed, target);
         self.chats.lock().insert(input, chat);
     }
 
@@ -73,7 +62,7 @@ impl Rig {
     fn is(&self, state: &str, files: usize) {
         let one = json!([{ "id": "a-1", "repoRoot": "/p", "state": state, "files": files }]);
         self.chats.opened.set(serde_json::from_value(one).unwrap());
-        self.chats.show_opened();
+        self.chats.show_opened(&self.host);
     }
 
     fn opens_one(&self) {
@@ -96,6 +85,21 @@ impl Rig {
         self.feed().show(note("t", "last"));
         let (_, params) = self.next().await;
         assert_eq!(params["blocks"][0]["text"], "t: last");
+    }
+}
+
+fn chat_in(feed: Feed, target: Target) -> Chat {
+    Chat {
+        daemons_gone: 0,
+        target,
+        worktree: "/w".into(),
+        feed,
+        outbox: Outbox::default(),
+        mode: Mode::Plan,
+        ai: None,
+        keys: KeysConfig::default(),
+        team: InTeam::new(false),
+        plan_wait: ai_plan::PlanWait::default(),
     }
 }
 
@@ -143,7 +147,7 @@ async fn a_line_follows_its_agent_and_its_end_comes_after_the_answer() {
             .is_none()
     );
     assert!(heard.has_changed().unwrap(), "the chat is looked at again");
-    rig.chats.show_opened();
+    rig.chats.show_opened(&rig.host);
     let ended = line("done", "finished · 2 files", "open the review");
     assert_eq!(rig.next().await, appended(3, "task", &ended));
     assert_eq!(rig.next().await, pending(&[3]));
@@ -153,7 +157,7 @@ async fn a_line_follows_its_agent_and_its_end_comes_after_the_answer() {
     assert!(!has_line(&rig.chats, "/p", "a-2") && !has_line(&rig.chats, "/q", "a-1"));
 
     // Once only, until the user is done with the review.
-    rig.chats.show_opened();
+    rig.chats.show_opened(&rig.host);
     rig.is_quiet().await;
     rig.is("done", 0);
     let over = line("done", "finished", "open its chat");
@@ -174,7 +178,7 @@ async fn an_open_chat_has_the_review_itself() {
     rig.add(INPUT + 1, target, feed);
     rig.is("done", 1);
     rig.opens_one();
-    rig.chats.show_opened();
+    rig.chats.show_opened(&rig.host);
     let done = line("done", "review ready", "open the review");
     assert_eq!(rig.next().await, appended(1, "subtask", &done));
     let ended = line("done", "finished · 1 file", "open the review");
@@ -208,7 +212,7 @@ async fn a_saved_line_knows_its_agent() {
         Some(("/p".into(), "a-1".to_owned()))
     );
     // The line about its end is there.
-    rig.chats.show_opened();
+    rig.chats.show_opened(&rig.host);
     rig.is_quiet().await;
 }
 
@@ -237,3 +241,6 @@ async fn the_review_is_found_once_the_chat_opened_it() {
     outbox.next(TurnEnd::Finished, &rig.host, INPUT, &feed);
     assert_eq!(rig.chats.review_of(&target).await, None);
 }
+
+#[path = "chat_open_asks_tests.rs"]
+mod asks;

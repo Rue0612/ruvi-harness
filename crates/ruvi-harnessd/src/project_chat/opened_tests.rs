@@ -51,6 +51,19 @@ fn no_agent_opens_once_the_user_cancelled() {
 fn a_state_comes_from_the_agent_and_then_from_how_it_ended() {
     let fx = fixture();
     let slot = fx.attach_running_agent();
+    let state = |ended, slot: Option<&AgentSlot>| {
+        let opened = Opened {
+            ended,
+            ..Opened::default()
+        };
+        let entry = Entry {
+            root: fx.repo.clone(),
+            title: TITLE.to_owned(),
+            opened,
+            goes_on: false,
+        };
+        super::state(&entry, slot)
+    };
     assert_eq!(state(None, Some(&slot)), "working", "its turn is to start");
     assert_eq!(state(Some(Ended::Done), Some(&slot)), "done");
     {
@@ -77,13 +90,93 @@ fn saved_chats_tell_which_agents_were_opened() {
     let ended = Opened {
         ended: Some(Ended::Done),
         files: 2,
+        ..Opened::default()
     };
     other[0].opened = Some(ended);
     agents.learn(&fx.repo, &other[0]);
     let listed = agents.list(&fx.sup.agents);
     let expected = json!([{ "id": ID, "repoRoot": fx.repo, "title": TITLE,
-        "state": "done", "files": 2 }]);
+        "state": "done", "files": 2, "asks": [] }]);
     assert_eq!(json!(listed), expected);
     agents.forget(&key);
     assert_eq!(agents.change(&key, |_| ()), None);
+}
+
+fn call(input: &str) -> Call {
+    Call {
+        tool: "run".to_owned(),
+        summary: String::new(),
+        input: input.to_owned(),
+    }
+}
+
+/// How the one agent is doing, and how many calls of it wait.
+fn doing(agents: &OpenedAgents, running: &AgentTable) -> (String, usize) {
+    let listed = agents.list(running);
+    let state = listed[0]["state"].as_str().unwrap().to_owned();
+    (state, listed[0]["asks"].as_array().unwrap().len())
+}
+
+#[test]
+fn a_call_waits_for_its_answer_and_then_the_agent_goes_on() {
+    let fx = fixture();
+    let running = &fx.sup.agents;
+    let key = ChatKey::new(&fx.repo, ID).unwrap();
+    let agents = OpenedAgents::default();
+    assert_eq!(agents.ask(&key, call("a")), None, "the user opened it");
+    agents.add(&key, &fx.repo, TITLE);
+    assert_eq!(agents.ask(&key, call("a")), Some(Asked::Waits));
+    assert_eq!(agents.ask(&key, call("b")), Some(Asked::Waits));
+    agents.change(&key, |opened| opened.ended = Some(Ended::Done));
+    assert_eq!(doing(&agents, running), ("waiting".to_owned(), 2));
+
+    let answer = |input, allow| agents.answer(&key, &call_hash(&call(input)), allow);
+    assert!(answer("c", true).is_err(), "nobody asked for it");
+    assert!(answer("a", true).unwrap(), "nothing makes it go on yet");
+    assert!(!answer("b", false).unwrap(), "now something does");
+    assert!(answer("a", true).is_err(), "it has its answer");
+    assert_eq!(doing(&agents, running), ("working".to_owned(), 0));
+    assert!(!agents.rests(&key));
+    assert_eq!(
+        agents.turn_starts(&key),
+        [call("a").told(true), call("b").told(false)]
+    );
+    assert_eq!(agents.ask(&key, call("a")), Some(Asked::Allowed));
+    assert_eq!(agents.ask(&key, call("a")), Some(Asked::Waits), "once");
+    assert!(agents.rests(&key));
+}
+
+#[test]
+fn a_yes_that_was_used_is_no_news_and_one_not_used_is_over() {
+    let fx = fixture();
+    let key = ChatKey::new(&fx.repo, ID).unwrap();
+    let agents = OpenedAgents::default();
+    agents.add(&key, &fx.repo, TITLE);
+    let allow = || {
+        agents.ask(&key, call("a"));
+        agents.answer(&key, &call_hash(&call("a")), true).unwrap()
+    };
+    allow();
+    // It tried again in the turn that ran.
+    assert_eq!(agents.ask(&key, call("a")), Some(Asked::Allowed));
+    assert!(!agents.has_news(&key));
+
+    allow();
+    assert_eq!(agents.turn_starts(&key).len(), 1);
+    assert_eq!(agents.turn_starts(&key), Vec::<String>::new());
+    assert_eq!(agents.ask(&key, call("a")), Some(Asked::Waits));
+}
+
+#[test]
+fn one_that_cannot_go_on_failed_and_keeps_its_answers() {
+    let fx = fixture();
+    let key = ChatKey::new(&fx.repo, ID).unwrap();
+    let agents = OpenedAgents::default();
+    agents.add(&key, &fx.repo, TITLE);
+    agents.ask(&key, call("a"));
+    agents.answer(&key, &call_hash(&call("a")), true).unwrap();
+    agents.cannot_go_on(&key);
+    let failed = ("failed".to_owned(), 0);
+    assert_eq!(doing(&agents, &fx.sup.agents), failed);
+    assert_eq!(agents.turn_starts(&key).len(), 1);
 }

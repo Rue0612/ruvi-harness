@@ -18,6 +18,7 @@ use serde_json::{Value, json};
 
 use super::tabs::{open_asking, open_chat};
 use super::{Plugin, Session, show};
+use crate::access_waits::InChat;
 use crate::agents_map::{AgentsMap, Wish};
 use crate::agents_map_cards::{MAX_TEXT, OPEN};
 use crate::ai_plan::{AiPlan, answer_of};
@@ -25,7 +26,7 @@ use crate::chat::{Chats, Start, Target};
 use crate::confirm::choose;
 use crate::outcome::Agent;
 use crate::plan_text::{PLANS_DIR, PlanTexts};
-use crate::team_list::{Access, OnTeam, Task, TaskState, Teams};
+use crate::team_list::{OnTeam, Task, TaskState, Teams};
 use crate::team_map_cards::{ACCEPT, DECIDE, GO_ON, PAUSE, READ, READ_ALL, RETRY, STOP};
 use crate::team_map_drafts::{ASK, EDIT, PLAN, REFUSE, START, UNDO};
 use crate::team_waits::TeamWaits;
@@ -250,8 +251,8 @@ impl Plugin {
             }
             return;
         }
-        if let Some(access) = self.waits.find_access(&id) {
-            return self.answer_access(access, map);
+        if let Some(asks) = self.waits.find_in_chat(&id) {
+            return self.answer_in_chat(asks, map);
         }
         if let Some(one) = self.waits.reviews().find(&id) {
             return self.open_review(one.id, map);
@@ -284,10 +285,10 @@ impl Plugin {
         }));
     }
 
-    /// Opens the chat of the agent on its request for `access`, or shows the
-    /// `map` it is on.
-    fn answer_access(&self, access: Access, map: bool) {
-        let agent = (access.repo_root, access.id);
+    /// Opens the chat of the agent on what it `asks`, or shows the `map` it
+    /// is on.
+    fn answer_in_chat(&self, asks: InChat, map: bool) {
+        let InChat { agent, about } = asks;
         if map {
             match self.waits.about(&agent) {
                 Some(about) => self.show_card(about),
@@ -307,7 +308,7 @@ impl Plugin {
         let in_chats = (self.chats.clone(), self.waits.clone());
         let host = self.host.clone();
         tokio::spawn(async move {
-            open_asking(host, in_chats, target, start, &access.request).await;
+            open_asking(host, in_chats, target, start, &about).await;
         });
     }
 
