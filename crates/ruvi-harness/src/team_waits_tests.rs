@@ -219,6 +219,47 @@ async fn two_ruvis_list_what_waits_in_the_other() {
     }
 }
 
+/// A plan that waits is of its goal, and the question about an AI is of none.
+#[test]
+fn the_others_hear_the_teams_of_this_project() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut told = running();
+    told["areas"][0]["id"] = json!("area-1");
+    told["goals"][1]["id"] = json!("goal-2");
+    told["plans"] = json!([{ "agent": "claude", "name": "Claude", "renews": "at 15:24",
+        "renewed": false, "reason": "r", "extraUsage": false, "answer": null,
+        "goals": ["goal-2"] }]);
+    let (waits, chats) = (TeamWaits::default(), Chats::default());
+    waits.lock().teams = serde_json::from_value::<Running>(told).unwrap().teams;
+    let (here, there) = (place(dir.path()), OtherRuvis::new(chats.news().clone()));
+    here.others.start(dir.path()).unwrap();
+    there.start(dir.path()).unwrap();
+    let all = list(&waits.lock().teams, Path::new("/p"));
+    waits.tell_others(&all, &[], &[], &chats, &here);
+    let heard = || there.projects(None).remove(Path::new("/p"));
+    let start = std::time::Instant::now();
+    let heard = loop {
+        if let Some(heard) = heard() {
+            break heard;
+        }
+        assert!(start.elapsed() < RETRY, "it is told");
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    assert_eq!(heard.teams[0].name, "Servers");
+    let names: Vec<_> = heard.goals.iter().map(|goal| &*goal.name).collect();
+    assert_eq!(names, ["Languages", "Hints"], "not that of `/other`");
+    let goal = |kind: Kind| {
+        let mut pending = heard.pending.iter();
+        pending.find(|w| w.kind == kind).unwrap().goal.as_deref()
+    };
+    assert_eq!(
+        (goal(Kind::Plan), goal(Kind::Limit)),
+        (Some("goal-2"), None)
+    );
+    here.others.close();
+    there.close();
+}
+
 /// Another Ruvi's news doesn't wait for the next look at a daemon that isn't
 /// there.
 #[tokio::test]
@@ -237,11 +278,14 @@ async fn without_a_daemon_the_others_are_heard_at_once() {
         text: "One to approve".to_owned(),
         place: String::new(),
         agent: None,
+        goal: None,
     };
     there.say(other_ruvis_said::Said::new(
         Some(Path::new("/q")),
-        Vec::new(),
-        vec![one],
+        other_ruvis_said::There {
+            pending: vec![one],
+            ..Default::default()
+        },
     ));
     there.start(dir.path()).unwrap();
     let sent = ruvi.take(methods::UI_PENDING, &Value::Null);

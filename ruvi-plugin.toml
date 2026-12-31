@@ -82,9 +82,10 @@ startup  = true
 [permissions]
 # What the plugin itself needs in the editor (ADR 0015). It runs no programs,
 # reaches no site and writes nothing in the project. `listen-local`: the open
-# Ruvis tell each other, over sockets in the plugin's data, what their agents do
-# and what waits for you (harness decision 0085). `open-links` lets it ask Ruvi
-# to open the page where you sign in: Ruvi shows the address and asks every time.
+# Ruvis tell each other, over sockets in the plugin's data, their teams and
+# goals, what their agents do and what waits for you (harness decisions 0085 and
+# 0143). `open-links` lets it ask Ruvi to open the page where you sign in: Ruvi
+# shows the address and asks every time.
 # `help-read` lets it read Ruvi's `:help`, the keys in effect and the commands of
 # plugins, for the agents' `ruvi_help` tool (harness decision 0078).
 request = ["ui", "review", "editor-read", "project-read", "listen-local", "open-links", "help-read"]

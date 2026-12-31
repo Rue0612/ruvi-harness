@@ -17,7 +17,7 @@ Local decisions are in [`docs/decisions/`](./docs/decisions/README.md). These [R
 | `collective` | Task capsules, memory, code graph, output compaction, standalone CLI and MCP server | No Ruvi, no LLM SDK, no Git, no parser. Can move to its own repository later |
 | `ruvi-harness-sandbox` | Requests to Ruvi's service for sandboxes, egress proxy, secret scanner, canaries, console policy | Security only |
 | `ruvi-harnessd` | The daemon, one per user: quotas, worktrees, agents, reviews, cartography | Trusted. Reads only `~/.config/ruvi/config.toml` |
-| `ruvi-harness` | The Ruvi plugin: turns `:harness` into daemon requests, and tells the other open Ruvis what its agents do ([0085](./docs/decisions/0085-open-ruvis-tell-each-other.md)) | No `exec`, `network` or `git-write` |
+| `ruvi-harness` | The Ruvi plugin: turns `:harness` into daemon requests, and tells the other open Ruvis its teams, goals and what its agents do ([0085](./docs/decisions/0085-open-ruvis-tell-each-other.md), [0143](./docs/decisions/0143-open-ruvis-tell-their-teams.md)) | No `exec`, `network` or `git-write` |
 | `ruvi-harness-indexer` | Parses Rust in a sandbox, stdin to stdout | The only crate that links `syn`. CI checks it |
 
 ```mermaid

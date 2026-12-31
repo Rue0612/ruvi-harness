@@ -124,13 +124,15 @@ impl OnMap {
         }
     }
 
-    /// What the other Ruvis are told about it.
+    /// What the other Ruvis are told about it, besides its goal and team.
     pub fn said(&self) -> other_ruvis_said::Agent {
         other_ruvis_said::Agent {
             id: self.id.clone(),
             state: self.state,
             task: self.task.clone(),
             now: self.shown_now(),
+            goal: None,
+            team: None,
         }
     }
 

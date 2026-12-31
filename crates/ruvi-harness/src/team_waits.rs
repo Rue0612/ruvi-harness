@@ -236,8 +236,8 @@ impl TeamWaits {
         rests.map(ToReview::item).collect()
     }
 
-    /// Tells the other Ruvis about the agents here and `all` that the teams
-    /// want: they don't see the chats of this one.
+    /// Tells the other Ruvis about the teams and agents here and `all` that
+    /// the teams want: they don't see the chats of this one.
     fn tell_others(
         &self,
         all: &[Waits],
@@ -248,25 +248,36 @@ impl TeamWaits {
     ) {
         let of_teams = all.iter().map(|waits| {
             let task = waits.about.task.as_ref();
-            (&waits.item, task.and_then(|task| task.agent.clone()))
+            let agent = task.and_then(|task| task.agent.clone());
+            // A plan of an AI that ran out is about no goal alone.
+            let goal = waits.plan.is_none().then(|| waits.about.goal.clone());
+            (&waits.item, agent, goal)
         });
         let of_access = access
             .iter()
-            .map(|(item, one)| (item, Some(one.agent.1.clone())));
-        let of_reviews = reviews.iter().map(|item| (item, Some(item.place.clone())));
-        let pending = of_teams
-            .chain(of_access)
-            .chain(of_reviews)
-            .filter_map(|(item, agent)| {
-                Some(other_ruvis_said::Waits {
-                    kind: Kind::named(&item.kind)?,
-                    text: item.text.clone(),
-                    place: item.place.clone(),
-                    agent,
-                })
-            });
+            .map(|(item, one)| (item, Some(one.agent.1.clone()), None));
+        let of_reviews = reviews
+            .iter()
+            .map(|item| (item, Some(item.place.clone()), None));
+        let pending =
+            of_teams
+                .chain(of_access)
+                .chain(of_reviews)
+                .filter_map(|(item, agent, goal)| {
+                    Some(other_ruvis_said::Waits {
+                        kind: Kind::named(&item.kind)?,
+                        text: item.text.clone(),
+                        place: item.place.clone(),
+                        agent,
+                        goal,
+                    })
+                });
         let (own, needs) = (place.root.as_deref(), chats.needs());
-        let said = said(own, &self.lock().agents, &needs, pending.collect());
+        let said = {
+            let state = self.lock();
+            let (agents, teams) = (&state.agents, &state.teams);
+            said(own, agents, teams, &needs, pending.collect())
+        };
         place.others.say(said);
     }
 

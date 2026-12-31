@@ -280,6 +280,12 @@ impl Task {
         self.asks.as_deref().unwrap_or_default()
     }
 
+    /// Whether it has not started.
+    pub const fn is_next(&self) -> bool {
+        let waits = matches!(self.state, TaskState::Waiting | TaskState::Next);
+        waits || (matches!(self.state, TaskState::Paused) && self.agent.is_none())
+    }
+
     /// Whether it waits for the user.
     pub const fn needs_user(&self) -> bool {
         matches!(
