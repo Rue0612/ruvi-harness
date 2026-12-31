@@ -244,11 +244,10 @@ impl Supervisor {
             .map_err(text)?;
         let dirs = (TREE_DIR, TARGET_DIR);
         let mut console = self
-            .zone_cargo(place.id, place.dir, dirs, PROOF_RUN_TIMEOUT)
+            .zone_cargo(place.id, place.dir, dirs, (PROOF_RUN_TIMEOUT, place.stop))
             .map_err(|(_, err)| err)?;
         // Nobody else has it yet, so this always changes it.
         if let Some(zone) = Arc::get_mut(&mut console.zone) {
-            zone.stop = place.stop.clone();
             zone.leases = Arc::new(PatientLeases {
                 supervisor: self.clone(),
                 stop: place.stop.clone(),

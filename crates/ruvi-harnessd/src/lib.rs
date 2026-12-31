@@ -165,6 +165,7 @@ mod supervisor_agent;
 mod supervisor_capsule;
 #[cfg(unix)]
 mod supervisor_chats;
+mod supervisor_chats_waiting;
 #[cfg(unix)]
 mod supervisor_code_map;
 mod supervisor_code_organize;
@@ -191,6 +192,7 @@ mod supervisor_plan;
 #[cfg(unix)]
 mod supervisor_project_chat;
 #[cfg(unix)]
+mod supervisor_proof_runs;
 mod supervisor_proofs;
 mod supervisor_proofs_cleanup;
 #[cfg(unix)]

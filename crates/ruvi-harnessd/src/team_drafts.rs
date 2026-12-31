@@ -223,16 +223,11 @@ impl Kept {
         }
     }
 
-    /// Whether `agent` has a task of a goal of the project at `root`.
-    fn has_task(&self, root: &Path, agent: &str) -> bool {
-        let mut goals = self.goals.values().filter(|goal| goal.repo_root == root);
-        goals.any(|goal| {
-            let mut tasks = goal.team.plan().tasks.iter();
-            tasks.any(|task| {
-                let work = goal.team.work(&task.id);
-                work.is_some_and(|w| w.its_agent() == Some(agent))
-            })
-        })
+    /// Whether `agent` has a task of a goal of the project at `root` that is
+    /// not over.
+    pub(super) fn has_task(&self, root: &Path, agent: &str) -> bool {
+        self.goals_of(root)
+            .any(|goal| !goal.is_over() && goal.team.has_agent(agent))
     }
 }
 
