@@ -13,10 +13,13 @@ use serde_json::{Value, json};
 
 use super::rules::TOLD_PROMPT;
 use super::saved_chats::{NOTE, REMEMBER_PROMPT, ask, on};
+use super::team::{SECRET, on as on_goal, plan, project};
 use super::{BACKEND, Fixture, PRIVATE_ENV, STALL_LIMIT, WAIT_PROMPT, call, start_agent};
 
 /// Prompt that makes the fake driver try to change what it reads.
 pub const CHANGE_PROMPT: &str = "change the files";
+/// Prompt that makes the fake driver answer with all it got.
+pub const HEARD_PROMPT: &str = "say what you heard";
 const FILE: &str = "README.md";
 /// Longer than the pause after which a conversation starts again.
 const PAUSE: u64 = 2 * 60 * 60;
@@ -187,6 +190,34 @@ pub fn a_cancel_ends_the_answer() {
         "it goes on"
     );
     println!("test a_cancel_ends_the_answer ... ok");
+}
+
+pub fn a_message_may_be_about_one_goal() {
+    let fx = &project();
+    let sup = fx.supervisor(&std::env::current_exe().unwrap());
+    let start = json!({ "repoPath": fx.repo, "backend": BACKEND, "plan": plan() });
+    call(&sup, "team/start", &start).unwrap();
+    on_goal(&sup, "team/stop", &json!({})).unwrap();
+    let heard = |more: &Value| {
+        let mut params = json!({ "repoPath": fx.repo, "id": PROJECT_CHAT,
+            "prompt": HEARD_PROMPT });
+        let more = more.as_object().unwrap().clone();
+        params.as_object_mut().unwrap().extend(more);
+        let turn = call(&sup, "agent/prompt", &params).unwrap();
+        turn["text"].as_str().unwrap().to_owned()
+    };
+    let about = heard(&json!({ "goal": "goal-1" }));
+    for part in [
+        "\"Answer everywhere\" is stopped",
+        "- task after (",
+        "waits for first",
+    ] {
+        assert!(about.contains(part), "{part}: {about}");
+    }
+    assert!(!about.contains(SECRET), "no test's code: {about}");
+    // The next message is about all of the project again.
+    assert_eq!(heard(&json!({})), HEARD_PROMPT);
+    println!("test a_message_may_be_about_one_goal ... ok");
 }
 
 /// `saved_chats_days = 0`.

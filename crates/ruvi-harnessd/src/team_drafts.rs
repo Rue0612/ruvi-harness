@@ -22,7 +22,7 @@ use crate::hidden_chars::show_hidden;
 /// Most plans of one agent that wait at the same time.
 const MAX_WAITING: usize = 5;
 /// The state of a draft and of its tasks.
-const DRAFT: &str = "draft";
+pub(crate) const DRAFT: &str = "draft";
 
 /// A plan that an agent proposes.
 #[derive(Debug)]

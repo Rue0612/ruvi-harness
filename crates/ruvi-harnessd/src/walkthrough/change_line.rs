@@ -1,9 +1,9 @@
 //! The second line of a node in the review map: what kind of change it is, in
-//! the color of that kind.
+//! the color of that kind, which its box has too (decision 0126).
 
 use serde_json::{Value, json};
 
-use super::{Item, SameCode, Status};
+use super::{Item, Runs, SameCode, Status, runs_by_path};
 
 /// `{count} {noun}`, with an `s` unless there is one.
 pub(super) fn counted(count: usize, noun: &str) -> String {
@@ -21,8 +21,20 @@ pub(crate) fn card(text: &str, style: &str) -> Value {
     json!({ "lines": [[span(text, style)]] })
 }
 
-/// What `item` changes, such as `+ new fn`.
-pub(super) fn change_card(item: &Item) -> Value {
+impl Status {
+    /// The theme color of the change, as `ui/flow` names it.
+    pub(crate) const fn style(self) -> &'static str {
+        match self {
+            Self::Added => "ok",
+            Self::Changed => "info",
+            Self::Removed => "risk",
+        }
+    }
+}
+
+/// What `item` changes, such as `+ new fn`. Ruvi itself marks what it `asks`
+/// about in a file whose path says that it runs on its own.
+pub(super) fn change_card(item: &Item, asks: bool) -> Value {
     let what = item.key.as_ref().map_or("file", |key| key.kind.as_str());
     let text = match item.status {
         _ if !item.also.is_empty() => "~ several changes".to_owned(),
@@ -40,7 +52,10 @@ pub(super) fn change_card(item: &Item) -> Value {
     let mut line = vec![span(&text, style)];
     // What the user must see even while the box is small, or before what the
     // agent says in it.
-    if item.runs.is_some() {
+    // Only the title of a folder's box ends like this.
+    let folder = item.title.ends_with('/');
+    let ruvi_marks = asks && !folder && runs_by_path(&item.path).is_some_and(Runs::on_its_own);
+    if item.runs.is_some() && !ruvi_marks {
         line.push(span(" · can run", "risk"));
     }
     if item.hidden {
@@ -49,7 +64,7 @@ pub(super) fn change_card(item: &Item) -> Value {
     if item.untested {
         line.push(span(" · no test", "warn"));
     }
-    json!({ "lines": [line] })
+    json!({ "style": style, "lines": [line] })
 }
 
 /// The `size` of the whole change, and how many of its files run without
