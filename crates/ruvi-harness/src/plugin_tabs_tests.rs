@@ -135,17 +135,23 @@ async fn an_old_chat_without_its_worktree_opens_without_its_agent() {
     assert!(!rig.was_asked("chat/continue"));
 }
 
-/// `:harness chat` and its key open the list of the home.
+/// `:harness chat` and its key open the list of the home, reusing the float.
 #[tokio::test]
 async fn the_command_and_the_key_list_the_chats() {
     let mut rig = Rig::new(&[], &[]).await;
-    for (name, args) in [("Harness", "chat"), ("HarnessChat", "")] {
+    for (i, (name, args)) in [("Harness", "chat"), ("HarnessChat", "")]
+        .into_iter()
+        .enumerate()
+    {
         rig.plugin.handle(&json!({ "id": 5, "method": "command/run",
             "params": { "name": name, "args": args } }));
         rig.ruvi.skip().await;
-        let view = rig
-            .take(home_methods::UI_OPEN, &json!({ "view": VIEW }))
-            .await;
+        let expected = if i == 0 {
+            home_methods::UI_OPEN
+        } else {
+            home_methods::UI_UPDATE
+        };
+        let view = rig.take(expected, &json!({ "view": VIEW })).await;
         assert_eq!(view["title"], "Chats");
     }
 }
@@ -208,15 +214,23 @@ async fn both_keys_of_the_home_list_the_chats() {
     }
     let menu = json!({ "tab": TAB, "action": home::CHATS });
     let boxed = json!({ "input": input, "action": home::CHATS });
-    for (method, params) in [
+    for (i, (method, params)) in [
         (home_methods::HOME_ACTION, menu),
         (home_methods::UI_INPUT_KEY, boxed),
-    ] {
+    ]
+    .into_iter()
+    .enumerate()
+    {
         rig.plugin
             .handle(&json!({ "method": method, "params": params }));
+        let expected = if i == 0 {
+            home_methods::UI_OPEN
+        } else {
+            home_methods::UI_UPDATE
+        };
         loop {
             let (called, view) = rig.ruvi.next(&json!({ "view": VIEW })).await;
-            if called == home_methods::UI_OPEN {
+            if called == expected {
                 assert_eq!(view["title"], "Chats");
                 break;
             }
@@ -246,4 +260,29 @@ async fn sign_in_command_opens_list_and_targeted_agent() {
     let updated = rig.take(home_methods::UI_UPDATE, &Value::Null).await;
     assert_eq!(updated["view"], 7);
     assert_eq!(updated["title"], "Set up Codex for the agents");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn notifications_command_opens_and_reuses_float() {
+    let saved = json!(ruvi_harnessd::notices::Saved::default());
+    let mut rig = Rig::new(&[], &[("notice/list", saved)]).await;
+    rig.plugin.handle(&json!({
+        "id": 12,
+        "method": "command/run",
+        "params": { "name": "Harness", "args": "notifications" }
+    }));
+    rig.ruvi.skip().await;
+    let opened = rig.take(home_methods::UI_OPEN, &json!({ "view": 9 })).await;
+    assert_eq!(opened["title"], "Notify me when");
+
+    rig.plugin.handle(&json!({
+        "id": 13,
+        "method": "command/run",
+        "params": { "name": "Harness", "args": "notifications" }
+    }));
+    rig.ruvi.skip().await;
+    let updated = rig.take(home_methods::UI_UPDATE, &Value::Null).await;
+    assert_eq!(updated["view"], 9);
+    assert_eq!(updated["title"], "Notify me when");
 }

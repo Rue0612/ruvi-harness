@@ -1,3 +1,6 @@
+use std::io::{BufRead, BufReader};
+
+use ruvi_harnessd::socket::{DEFAULT_SOCKET_NAME, DaemonSocket};
 use ruvi_harnessd::walkthrough::MAX_NODE_BODY_CHARS;
 use serde_json::json;
 
@@ -141,4 +144,34 @@ fn what_an_ai_found_stands_apart_from_what_was_checked() {
     assert_eq!(a["tags"], json!(["changed", "risk", "ai"]));
     assert_eq!(a["card"]["lines"][0][2]["text"], " · AI: maybe a problem");
     assert_eq!(shown["filters"][0]["label"], "AI found 1");
+}
+
+/// Without the map no one can read what the run finds.
+#[tokio::test]
+async fn closing_the_map_stops_its_run() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join(DEFAULT_SOCKET_NAME);
+    let listener = DaemonSocket::bind(&socket).unwrap();
+    let checks = open();
+    {
+        let mut open = lock(&checks.0);
+        let open = open.get_mut("1").unwrap();
+        open.work.target.socket = socket.into();
+        open.running = vec![Running {
+            id: MUTATE_ACTION_ID,
+            run: "r-1".to_owned(),
+        }];
+    }
+
+    checks.closed(&json!({ "flow": 1 }));
+
+    let asked = tokio::task::spawn_blocking(move || {
+        let mut line = String::new();
+        let stream = listener.accept().unwrap();
+        BufReader::new(stream).read_line(&mut line).unwrap();
+        serde_json::from_str::<Value>(&line).unwrap()
+    });
+    let asked = asked.await.unwrap();
+    assert_eq!(asked["method"], "review/proofs_stop");
+    assert_eq!(asked["params"], json!({ "run": "r-1" }));
 }

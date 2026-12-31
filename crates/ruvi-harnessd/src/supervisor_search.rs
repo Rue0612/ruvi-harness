@@ -10,7 +10,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
-use ruvi_harness_sandbox::{CanaryRegistry, ExecutionMode, ScanVerdict, SecretScanner};
+use ruvi_harness_sandbox::{
+    CanaryRegistry, ExecutionMode, ScanVerdict, SecretScanner, watch_env, watch_envrc,
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -26,7 +28,9 @@ use crate::explain::{ExplanationStore, StoredExplanation};
 use crate::git_reader::{BlobRead, GitReader, ObjectId};
 use crate::registry::RepoIdentity;
 use crate::review::hex;
-use crate::search::{Change, FileText, Finding, Piece, findings_of, one_part, pieces_of, question};
+use crate::search::{
+    Change, FileText, Finding, Piece, bytes_of, findings_of, one_part, pieces_of, question,
+};
 use crate::spend::{Metered, TurnUsage};
 use crate::supervisor::leases::turn_text;
 use crate::supervisor::{
@@ -73,6 +77,8 @@ struct Reading {
     total: usize,
     /// Parts left out because they look like they hold a secret.
     secret: usize,
+    /// What no part may hold.
+    secrets: CanaryRegistry,
 }
 
 /// Every ask of the AI gets a no: all it may use is what it was told.
@@ -139,14 +145,15 @@ impl Supervisor {
         if reading.pieces.is_empty() {
             return Ok(answer(Vec::new(), None));
         }
+        let scanner = SecretScanner::new(&reading.secrets);
         let request = self.author(&store, &req.id).and_then(|chat| chat.title);
+        let request = request.filter(|text| scanner.scan_str(text) == ScanVerdict::Clean);
         let prompt = question(&reading.pieces, request.as_deref());
         let repo = RepoIdentity::resolve(&req.repo_path).map_err(err_code(REVIEW_ERROR))?;
         let cache = ExplanationStore::new(self.collective.data_dir(), &repo.repo_id);
         let key = json!([CACHE_SCHEME, chosen.agent, chosen.model, prompt]);
         let key = hex(&Sha256::digest(key.to_string()));
-        let secrets = CanaryRegistry::new();
-        let parse = |text: &str| findings_of(text, &reading.pieces, &secrets);
+        let parse = |text: &str| findings_of(text, &reading.pieces, &reading.secrets);
         if let Some(findings) = cache.get(&key).and_then(|kept| parse(&kept.text)) {
             return Ok(answer(findings, None));
         }
@@ -181,6 +188,24 @@ impl Supervisor {
     fn author(&self, store: &WorktreeStore, id: &str) -> Option<Chat> {
         let key = ChatKey::new(store.repo_root(), id).ok()?;
         self.chats.load(&key).ok()
+    }
+
+    /// The secrets in the `.env` and the `.envrc` of the project and of the
+    /// worktree of the agent `id`, which no other AI gets. One that can't be
+    /// read stops the search.
+    fn project_secrets(&self, store: &WorktreeStore, id: &str) -> Result<CanaryRegistry, RpcError> {
+        let mut secrets = CanaryRegistry::new();
+        let worktree = store.get(id).ok().map(|agent| agent.path);
+        for dir in std::iter::once(store.repo_root().to_path_buf()).chain(worktree) {
+            let max = self.config.max_env_secrets;
+            watch_env(&dir, &mut secrets, max)
+                .and_then(|()| watch_envrc(&dir, &mut secrets, max))
+                .map_err(|err| {
+                    let why = format!("can't tell which texts are secrets: {err}");
+                    (REVIEW_ERROR, why)
+                })?;
+        }
+        Ok(secrets)
     }
 
     /// What the search `req` reads of the change.
@@ -238,12 +263,17 @@ impl Supervisor {
             files: &files,
             callers: &callers,
         });
-        let none = CanaryRegistry::new();
-        let scanner = SecretScanner::new(&none);
+        let secrets = self.project_secrets(store, &req.id)?;
+        let scanner = SecretScanner::new(&secrets);
         let found = all.len();
         let clean = all
             .into_iter()
             .filter(|piece| scanner.scan_str(&piece.text) == ScanVerdict::Clean);
+        let clean: Vec<Piece> = clean.collect();
+        let secret = found - clean.len();
+        // Checked whole and split after, so that no secret is cut in two.
+        let max_bytes = bytes_of(self.config.max_search_tokens);
+        let clean = clean.into_iter().flat_map(|piece| piece.split(max_bytes));
         let clean: Vec<Piece> = clean.collect();
         let total = clean.len();
         let mut pieces: Vec<Piece> = clean.into_iter().skip(req.from).collect();
@@ -253,7 +283,8 @@ impl Supervisor {
             pieces,
             tokens,
             total,
-            secret: found - total,
+            secret,
+            secrets,
         })
     }
 

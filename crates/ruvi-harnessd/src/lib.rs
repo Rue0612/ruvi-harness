@@ -13,8 +13,7 @@
 //! ([`connection`], [`peer`]), the process and its end ([`daemon`],
 //! [`lifetime`], [`daemon_lock`], [`file_lock`]), per-agent MCP sockets ([`agent_mcp`]), and the supervisor dispatcher ([`supervisor`]), backed by
 //! [`collective`] and [`ruvi_harness_sandbox`]. Also hosts the unified agent
-//! backend layer ([`backend`]) for native ACP, `ruvi-harness-driver`, and
-//! `TaskCapsule` / `QuotaExhausted` lifecycle coordination.
+//! backend layer ([`backend`]) for native ACP and `ruvi-harness-driver`.
 
 #![cfg_attr(not(test), warn(clippy::disallowed_methods))]
 
@@ -40,6 +39,9 @@ mod agent_images;
 pub mod agent_mcp;
 pub mod agent_mcp_service;
 #[cfg(unix)]
+pub mod agent_memory_answer;
+pub mod agent_memory_kept;
+pub mod agent_memory_propose;
 pub mod agent_memory_search;
 pub mod agent_output;
 pub mod agent_output_read;
@@ -136,8 +138,8 @@ pub mod proofs;
 pub mod quotas;
 pub mod registry;
 pub mod review;
-#[cfg(unix)]
 pub mod search;
+#[cfg(unix)]
 pub mod service_dirs;
 #[cfg(target_os = "linux")]
 pub mod services;
@@ -162,6 +164,7 @@ mod supervisor_agent;
 mod supervisor_capsule;
 #[cfg(unix)]
 mod supervisor_chats;
+mod supervisor_chats_waiting;
 #[cfg(unix)]
 mod supervisor_drafts;
 #[cfg(unix)]
@@ -185,6 +188,7 @@ mod supervisor_plan;
 #[cfg(unix)]
 mod supervisor_project_chat;
 #[cfg(unix)]
+mod supervisor_proof_runs;
 mod supervisor_proofs;
 mod supervisor_proofs_cleanup;
 #[cfg(unix)]

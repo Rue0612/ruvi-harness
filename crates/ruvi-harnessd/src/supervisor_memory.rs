@@ -3,10 +3,11 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use crate::agent_memory_search::AgentNotes;
+use crate::agent_memory_search::{AgentNotes, NotesTask};
 use crate::agent_shell_git::ShellGit;
+use crate::agent_surgical::SurgicalReads;
 use crate::agent_test_note::{AgentWork, WorkSource};
-use crate::agent_test_record::TestRecord;
+use crate::agent_test_record::{TestMemory, TestRecord};
 use crate::agent_zone_c::CommandConsole;
 use crate::agents::AgentSlot;
 use crate::supervisor::Supervisor;
@@ -36,11 +37,21 @@ impl WorkSource for WorkOfAgent {
 }
 
 impl Supervisor {
-    /// What an agent reads of the memory of the project at `root`, for the
-    /// files that `map` shows, unless the memory is off there.
-    pub(crate) fn notes_for(&self, root: &Path, map: WorktreeMap) -> Option<Arc<AgentNotes>> {
+    /// What the agent `id` has of the memory of the project at `root`, for the
+    /// files that `map` and `reads` show, unless the memory is off there.
+    pub(crate) fn notes_for(
+        &self,
+        (root, id): (&Path, &str),
+        map: WorktreeMap,
+        reads: &Arc<SurgicalReads>,
+    ) -> Option<Arc<AgentNotes>> {
         let memory = self.memories.of(root, &self.config.memory)?;
-        Some(Arc::new(AgentNotes::new(memory, Box::new(map))))
+        Some(Arc::new(AgentNotes::new(
+            memory,
+            Box::new(map),
+            Box::new(Arc::clone(reads)),
+            id.to_owned(),
+        )))
     }
 
     /// `message` as the agent of `slot` gets it, after the notes that fit it
@@ -50,24 +61,33 @@ impl Supervisor {
             return message;
         };
         let capsule = self.chats.capsule(&slot.chat);
-        notes.before(capsule.map(|capsule| capsule.task_id), message)
+        notes.before(
+            capsule.map(|capsule| NotesTask {
+                id: capsule.task_id,
+                secrets: Arc::clone(&slot.secrets),
+            }),
+            message,
+        )
     }
 
-    /// Records the test runs of the agent `id` of the project at `root`,
-    /// unless the memory is off there.
+    /// Watches the test runs of the agent `id` of the project at `root`, and
+    /// records them in its memory unless that is off.
     pub(crate) fn test_record(
         &self,
         (root, id): (&Path, &str),
         git: &Arc<ShellGit>,
         hasher: &Arc<dyn CommandConsole>,
-    ) -> Option<TestRecord> {
-        let memory = self.memories.of(root, &self.config.memory)?;
-        let work = Box::new(WorkOfAgent {
-            supervisor: self.clone(),
-            root: root.to_path_buf(),
-            id: id.to_owned(),
+    ) -> TestRecord {
+        let memory = self.memories.of(root, &self.config.memory);
+        let memory = memory.map(|memory| TestMemory {
+            memory,
+            work: Box::new(WorkOfAgent {
+                supervisor: self.clone(),
+                root: root.to_path_buf(),
+                id: id.to_owned(),
+            }),
         });
-        Some(TestRecord::new(memory, git, hasher, work))
+        TestRecord::new(git, hasher, memory)
     }
 }
 

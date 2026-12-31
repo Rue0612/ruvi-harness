@@ -211,3 +211,61 @@ fn at_most_five_problems_show_and_none_with_code() {
     assert_eq!(found.len(), 5);
     assert!(found.iter().all(|finding| finding.text == "Wrong."));
 }
+
+#[test]
+fn a_long_part_is_split_and_every_piece_says_its_lines() {
+    let new = "key = 1\n".repeat(300);
+    let empty = graph(&[]);
+    let change = |path| {
+        let files = [text(path, "", &new)];
+        let callers = BTreeMap::new();
+        pieces_of(&Change {
+            base: &empty,
+            head: &empty,
+            files: &files,
+            callers: &callers,
+        })
+    };
+    let whole = change("rustfmt.toml");
+    assert_eq!(whole.len(), 1);
+
+    let split = whole[0].clone().split(bytes_of(200));
+    assert!(split.len() > 1);
+    assert!(
+        split
+            .iter()
+            .all(|piece| one_part(std::slice::from_ref(piece), 0).1 <= 200)
+    );
+    assert!(
+        split
+            .iter()
+            .all(|piece| piece.text.starts_with("## rustfmt.toml\n"))
+    );
+    let mut next = 1;
+    for piece in &split {
+        let (first, last) = piece.lines.unwrap();
+        assert_eq!(first, next, "no line is lost");
+        next = last + 1;
+    }
+    assert_eq!(next, 301);
+    let short = split[0].clone();
+    assert_eq!(short.clone().split(bytes_of(200)), [short]);
+
+    for lock in ["Cargo.lock", "web/package-lock.json"] {
+        assert_eq!(change(lock), [], "{lock}");
+    }
+}
+
+#[test]
+fn a_huge_line_is_cut() {
+    let empty = graph(&[]);
+    let files = [text("data.json", "", &"x".repeat(100_000))];
+    let callers = BTreeMap::new();
+    let pieces = pieces_of(&Change {
+        base: &empty,
+        head: &empty,
+        files: &files,
+        callers: &callers,
+    });
+    assert!(pieces[0].text.chars().count() < 500);
+}

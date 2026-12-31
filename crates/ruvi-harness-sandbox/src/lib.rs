@@ -1,5 +1,5 @@
 //! `ruvi-harness-sandbox`: zero-trust OS sandbox and security policy crate
-//! (Ruvi ADRs 0006, 0008, 0009, and 0015).
+//! (Ruvi ADRs 0006, 0008, 0009, and 0089).
 //!
 //! Pure security crate with zero UI, daemon, or LLM logic:
 //! - [`SandboxPolicy`] / [`ResourceLimits`]: allow-list construction and
@@ -8,12 +8,14 @@
 //!   overlays, canary `.env` mounting, and hard timeout process-tree kill.
 //! - [`bounded_line`]: platform-independent bounded newline-delimited frame
 //!   reader shared across IPC and stdio boundaries.
+//! - [`slot_limit`]: platform-independent lock-free atomic slot limiter shared
+//!   across proxy and daemon connection caps.
 //! - [`mcp_bridge`]: `mcp-bridge`, the bounded stdio ↔ MCP-socket bridge an
 //!   agent in Zone A starts as its MCP server.
 //! - [`canary`]: canary token generation, `.env` honeypot substitution, and
 //!   outbound secret scanning.
-//! - [`console`]: Tier 0/1/2 console policy broker and Plan vs. Build
-//!   command enforcement.
+//! - [`console`]: fail-closed Tier 1 console policy broker and Plan vs. Build
+//!   command enforcement (decision 0089).
 //! - [`cargo_shim`]: pure classification policy of the `cargo` command shim
 //!   (build/test/lint allow-list, offline, fail-closed denies).
 //! - [`git_shim`]: pure classification policy of the Zone A `git` command shim
@@ -69,7 +71,6 @@ mod long_run;
 pub mod mcp_bridge;
 pub mod path_guard;
 mod place;
-#[cfg(unix)]
 pub mod plain_file;
 mod policy;
 pub mod private_fs;
@@ -80,6 +81,7 @@ mod running;
 mod shim_mounts;
 mod short_secret;
 mod sign_in_port;
+pub mod slot_limit;
 mod specs;
 #[cfg(unix)]
 pub mod unix_socket;
@@ -93,13 +95,10 @@ pub mod zones;
 pub use self::callback::send_answer;
 pub use self::canary::{
     CANARY_PREFIX, CanaryRegistry, MAX_ENV_FILE_BYTES, ScanVerdict, SecretScanner,
-    build_canary_env, is_sensitive_env_key, write_canary_env_file,
+    build_canary_env, is_sensitive_env_key, watch_env, write_canary_env_file,
 };
 pub use self::cargo_shim::{CargoOutputKind, CargoShimDecision, classify_cargo};
-pub use self::console::{
-    ConsoleDecision, ConsolePolicyBroker, ConsoleRequest, EscalationRequest, ExecutionMode,
-    OPAQUE_SHELL_PROGRAMS, TIER0_NATIVE_TOOLS,
-};
+pub use self::console::{ConsoleDecision, ConsolePolicyBroker, ConsoleRequest, ExecutionMode};
 pub use self::egress_proxy::{
     DEFAULT_HTTP_PORT, DEFAULT_HTTPS_PORT, DEFAULT_PROXY_SOCKET_NAME, EgressPolicy,
     KillSwitchCallback, MAX_PROXY_CONNECTIONS, MAX_PROXY_HEADER_BYTES, MAX_UPSTREAM_RESPONSE_BYTES,

@@ -24,8 +24,8 @@ pub(crate) const CHAT_METHODS: &str = "chat/";
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct ChatListParams {
-    repo_path: PathBuf,
+pub(crate) struct ChatListParams {
+    pub(crate) repo_path: PathBuf,
 }
 
 #[derive(Deserialize)]
@@ -70,6 +70,7 @@ impl Supervisor {
             "chat/reviewed" => self.handle_chat_reviewed(params),
             "chat/save" => self.handle_chat_save(params),
             "chat/list" => self.handle_chat_list(params),
+            "chat/waiting" => self.handle_chat_waiting(params),
             "chat/read" => self.handle_chat_read(params),
             "chat/place" => self.handle_chat_place(params),
             "chat/delete" => self.handle_chat_delete(params),
@@ -78,7 +79,7 @@ impl Supervisor {
         }
     }
 
-    fn chat_root(&self, repo_path: &std::path::Path) -> Result<PathBuf, RpcError> {
+    pub(crate) fn chat_root(&self, repo_path: &std::path::Path) -> Result<PathBuf, RpcError> {
         if let Some(root) = self.repo_cache.get(repo_path) {
             return Ok(root);
         }

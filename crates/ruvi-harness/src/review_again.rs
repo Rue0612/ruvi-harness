@@ -18,6 +18,7 @@ use ruvi_plugin_sdk::protocol::methods;
 use crate::review_heads::{Agent, lock};
 use crate::review_proofs::{OpenedReview, prove};
 use crate::review_rejoin::{changed_nodes, rejoin};
+use crate::review_stop::{new_run, stop, stop_if_outdated};
 use crate::review_words::{WRITING, ask};
 
 /// The checks' box while the tests run again.
@@ -36,8 +37,19 @@ struct Waiting {
     /// Whether a task joins it, and whether one tests it.
     joining: bool,
     testing: bool,
+    /// The tests that run now, and the `wanted` they are of.
+    running: Option<(String, u64)>,
     /// The nodes its last tests put on the map.
     shown: BTreeSet<String>,
+}
+
+impl Waiting {
+    /// Stops the tests that run now, which nobody waits for.
+    fn stop(&self) {
+        if let Some((run, _)) = &self.running {
+            stop(&self.opened.work.target, run);
+        }
+    }
 }
 
 #[derive(Default)]
@@ -64,6 +76,7 @@ impl Tests {
             wanted: 0,
             joining: false,
             testing: false,
+            running: None,
             shown: BTreeSet::new(),
             opened: Arc::new(opened),
         };
@@ -113,7 +126,9 @@ impl Tests {
     pub(crate) fn ended(&self, agent: Agent, review: u64, params: &Value) -> Vec<u64> {
         let agent = resolve(agent);
         let mut state = lock(&self.0);
-        state.open.remove(&review);
+        if let Some(waiting) = state.open.remove(&review) {
+            waiting.stop();
+        }
         let accepted = params["applied"]
             .as_array()
             .into_iter()
@@ -148,10 +163,15 @@ impl Tests {
     }
 
     /// Takes a `ui/flow/closed`: without its map a review's results have
-    /// nowhere to go, so it is only joined from now on.
+    /// nowhere to go, so its tests stop and it is only joined from now on.
     pub(crate) fn closed(&self, params: &Value) {
         for waiting in lock(&self.0).open.values_mut() {
-            waiting.flow.take_if(|flow| *flow == params["flow"]);
+            let gone = waiting.flow.take_if(|flow| *flow == params["flow"]);
+            if gone.is_some() && waiting.running.is_some() {
+                // Another map of it needs tests of its own.
+                waiting.wanted += 1;
+                waiting.stop();
+            }
         }
     }
 
@@ -182,6 +202,9 @@ impl Tests {
                 Ok(None) => {}
                 // Ruvi refuses to apply what is out of date.
                 Err(err) => eprintln!("ruvi-harness: review {review} was not updated: {err}"),
+            }
+            if let Some((opened, run)) = self.outdated(review) {
+                stop_if_outdated(host, &opened, &run).await;
             }
             let done = lock(&self.0).open.get_mut(&review).is_none_or(|waiting| {
                 waiting.joining = waiting.wanted != wanted;
@@ -257,12 +280,12 @@ impl Tests {
             }
             let _turn = turn.lock().await;
             // Read here: what changed while this waited is in this run.
-            let Some((opened, wanted)) = self.current(review) else {
+            let Some((opened, flow, run, wanted)) = self.begin(review) else {
                 return;
             };
-            let (nodes, groups) = prove(host, &opened).await;
+            let (nodes, groups) = prove(host, &opened, &run).await;
             // Read again: the agent may have explained the nodes since.
-            if let Some((opened, _)) = self.current(review).filter(|(_, now)| *now == wanted) {
+            if let Some(opened) = self.finished(review, wanted) {
                 let Some(gone) = self.show(review, &nodes) else {
                     return;
                 };
@@ -287,6 +310,38 @@ impl Tests {
         let (agent, shown) = (waiting.agent.clone(), !waiting.shown.is_empty());
         let turn = Arc::clone(state.turns.entry(agent).or_default());
         Some((flow, turn, shown))
+    }
+
+    /// Notes that the tests of `review` start: the review as it is now, its
+    /// map, the name of the run and which state of the files it is of.
+    /// Without a map its tests end.
+    fn begin(&self, review: u64) -> Option<(Arc<OpenedReview>, Value, String, u64)> {
+        let mut state = lock(&self.0);
+        let waiting = state.open.get_mut(&review)?;
+        let Some(flow) = waiting.flow.clone() else {
+            waiting.testing = false;
+            return None;
+        };
+        let run = new_run();
+        waiting.running = Some((run.clone(), waiting.wanted));
+        Some((Arc::clone(&waiting.opened), flow, run, waiting.wanted))
+    }
+
+    /// Notes that the tests of `review` ended: the review as it is now, unless
+    /// the files changed since `wanted`.
+    fn finished(&self, review: u64, wanted: u64) -> Option<Arc<OpenedReview>> {
+        let mut state = lock(&self.0);
+        let waiting = state.open.get_mut(&review)?;
+        waiting.running = None;
+        (waiting.wanted == wanted).then(|| Arc::clone(&waiting.opened))
+    }
+
+    /// The tests of `review` that run now and are of files from before.
+    fn outdated(&self, review: u64) -> Option<(Arc<OpenedReview>, String)> {
+        let state = lock(&self.0);
+        let waiting = state.open.get(&review)?;
+        let (run, of) = waiting.running.as_ref()?;
+        (*of != waiting.wanted).then(|| (Arc::clone(&waiting.opened), run.clone()))
     }
 
     /// The review as it is now, and which state of the files that is.

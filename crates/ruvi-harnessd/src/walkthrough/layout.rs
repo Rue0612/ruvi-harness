@@ -370,11 +370,14 @@ fn summary(level: Level, dropped: usize, facts: &Facts<'_>) -> String {
         );
     }
     if facts.blast > 0 {
+        let sure = match facts.uncertain {
+            0 => String::new(),
+            unsure => format!(", {unsure} not for sure"),
+        };
         let outside = format!(
-            "{} outside the change {} on it, {} not for sure.",
+            "{} outside the change {} on it{sure}.",
             counted(facts.blast, "symbol"),
             verb(facts.blast, "depends", "depend"),
-            facts.uncertain
         );
         add_line(&mut text, &outside);
     }

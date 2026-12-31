@@ -1,6 +1,6 @@
 //! What the AI reads: the changed lines of each symbol with a little around
-//! them, and the lines that call it. Tests, documents and code that only
-//! moved are left out.
+//! them, and the lines that call it. Tests, documents, lock files and code that
+//! only moved are left out.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -12,14 +12,24 @@ use collective::cartography::symbol::SymbolKind;
 use super::lines::{Line, Side, lines_of};
 use crate::walkthrough::access::new_access;
 use crate::walkthrough::cohort::{Cohort, file_cohort, is_risk_path, symbol_cohort};
-use crate::walkthrough::node_of;
 use crate::walkthrough::test_reach::TestReach;
+use crate::walkthrough::{clip, node_of};
 use crate::walkthrough::{file_node_id, symbol_node_id};
 
 /// Unchanged lines shown before and after the changed ones.
 const AROUND: usize = 3;
 /// Most lines shown that call one changed symbol.
 const MAX_CALLERS: usize = 3;
+/// Longest line shown, in characters.
+const MAX_LINE_CHARS: usize = 400;
+/// What the versions that a package manager chose are written in.
+const LOCK_EXTENSION: &str = ".lock";
+const LOCK_FILES: [&str; 4] = [
+    "go.sum",
+    "npm-shrinkwrap.json",
+    "package-lock.json",
+    "pnpm-lock.yaml",
+];
 const QUALNAME_SEPARATOR: &str = "::";
 
 /// Both texts of a changed file; a missing one is empty.
@@ -59,6 +69,61 @@ pub struct Piece {
     pub text: String,
 }
 
+impl Piece {
+    /// Itself, or as many pieces as it takes for none to have more than
+    /// `max_bytes`, each with its own lines. Only a line longer than that is
+    /// a piece of its own.
+    #[must_use]
+    pub fn split(self, max_bytes: usize) -> Vec<Self> {
+        if self.text.len() <= max_bytes {
+            return vec![self];
+        }
+        let (title, rows) = self.text.split_once('\n').unwrap_or(("", &self.text));
+        let mut texts: Vec<String> = Vec::new();
+        for row in rows.lines() {
+            match texts.last_mut() {
+                Some(text) if text.len() + row.len() < max_bytes => {
+                    text.push_str(row);
+                    text.push('\n');
+                }
+                _ => texts.push(format!("{title}\n{row}\n")),
+            }
+        }
+        let piece = |text: String| {
+            let numbers = || text.lines().skip(1).filter_map(number_of);
+            Self {
+                node: self.node.clone(),
+                path: self.path.clone(),
+                lines: numbers().min().zip(numbers().max()),
+                text,
+            }
+        };
+        texts.into_iter().map(piece).collect()
+    }
+}
+
+/// The row of a piece that shows `line`. A removed one has no number to answer
+/// with.
+fn row_of(line: &Line<'_>) -> String {
+    let text = clip(line.text, MAX_LINE_CHARS);
+    match line.side {
+        Side::Same => format!("{:>4}  {text}", line.number),
+        Side::Old => format!("     -{text}"),
+        Side::New => format!("{:>4} +{text}", line.number),
+    }
+}
+
+/// The number that [`row_of`] gave to `row`, if any.
+fn number_of(row: &str) -> Option<u32> {
+    row.trim_start().split_once(' ')?.0.parse().ok()
+}
+
+/// Whether `path` is a file that a package manager writes and nobody reads.
+fn is_lock_file(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    name.ends_with(LOCK_EXTENSION) || LOCK_FILES.contains(&name)
+}
+
 /// The parts of `change` to read, the riskiest first.
 #[must_use]
 pub fn pieces_of(change: &Change<'_>) -> Vec<Piece> {
@@ -71,7 +136,8 @@ pub fn pieces_of(change: &Change<'_>) -> Vec<Piece> {
         diff: &diff,
     };
     let files = change.files.iter();
-    let read = files.filter(|file| file_cohort(&file.path) != Cohort::TestsDocs);
+    let read = files
+        .filter(|file| file_cohort(&file.path) != Cohort::TestsDocs && !is_lock_file(&file.path));
     let mut found: Vec<(bool, Piece)> = read.flat_map(|file| look.at(file)).collect();
     found.sort_by_key(|(risk, _)| !risk);
     found.into_iter().map(|(_, piece)| piece).collect()
@@ -174,16 +240,8 @@ impl Look<'_> {
             None => format!("## {}\n", file.path),
         };
         for line in shown {
-            let sign = match line.side {
-                Side::Same => ' ',
-                Side::Old => '-',
-                Side::New => '+',
-            };
-            // A removed line has no number to answer with.
-            let _ = match line.side {
-                Side::Old => writeln!(text, "     {sign}{}", line.text),
-                _ => writeln!(text, "{:>4} {sign}{}", line.number, line.text),
-            };
+            text.push_str(&row_of(line));
+            text.push('\n');
         }
         let node = run
             .owner

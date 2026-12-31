@@ -15,6 +15,12 @@ pub use self::pieces::{Change, FileText, Piece, pieces_of};
 /// Bytes of code in two tokens, about: 3.5 each (`docs/reviewer-design.md` §4).
 const BYTES_IN_TWO_TOKENS: usize = 7;
 
+/// The most bytes that about `tokens` have.
+#[must_use]
+pub const fn bytes_of(tokens: usize) -> usize {
+    tokens.saturating_mul(BYTES_IN_TWO_TOKENS) / 2
+}
+
 /// How many of `pieces` one part of the search reads, and about how many
 /// tokens they are. A part has at least one, whatever its size.
 #[must_use]

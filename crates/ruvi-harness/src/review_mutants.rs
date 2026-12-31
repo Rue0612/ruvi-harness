@@ -26,7 +26,8 @@ const RISK_TAG: &str = "risk";
 /// noticed.
 pub(crate) async fn run(map: &OpenMap, work: &Reviewed) {
     map.show(|_| ()).await;
-    let (socket, params) = (work.target.socket.clone(), work.params());
+    let (socket, mut params) = (work.target.socket.clone(), work.params());
+    params["run"] = json!(map.run);
     let call = move || DaemonClient::new(socket).call(REVIEW_MUTANTS, &params);
     let answer = match tokio::task::spawn_blocking(call).await {
         Ok(Ok(answer)) => answer,

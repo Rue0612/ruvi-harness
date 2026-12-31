@@ -14,6 +14,7 @@ use crate::chat::Target;
 use crate::review_heads::lock;
 use crate::review_mutants;
 use crate::review_search::{self, Problems};
+use crate::review_stop::{new_run, stop};
 
 /// A map's boxes, by id.
 pub(crate) type Nodes = BTreeMap<String, Value>;
@@ -38,6 +39,14 @@ impl Reviewed {
     }
 }
 
+/// A check that runs.
+struct Running {
+    /// Its key.
+    id: &'static str,
+    /// Its name to the daemon, which stops its tests by it.
+    run: String,
+}
+
 /// One open map.
 pub(crate) struct Checked {
     work: Reviewed,
@@ -46,13 +55,17 @@ pub(crate) struct Checked {
     /// Its keys and its filters, as it opened.
     actions: Vec<Value>,
     filters: Vec<Value>,
-    running: Vec<&'static str>,
+    running: Vec<Running>,
     /// What the last mutation run answered.
     pub mutants: Option<Value>,
     pub problems: Problems,
 }
 
 impl Checked {
+    fn runs(&self, id: &str) -> bool {
+        self.running.iter().any(|running| running.id == id)
+    }
+
     /// The boxes that a check says something of, with it.
     fn found(&self) -> Nodes {
         let mut found = Nodes::new();
@@ -68,7 +81,7 @@ impl Checked {
         let key = |action: &Value| {
             let mut action = action.clone();
             let id = action["id"].as_str().unwrap_or_default();
-            let runs = self.running.contains(&id);
+            let runs = self.runs(id);
             let hint = match id {
                 MUTATE_ACTION_ID => review_mutants::hint(runs, self.mutants.as_ref()).to_owned(),
                 FIND_ACTION_ID => self.problems.hint(runs),
@@ -131,9 +144,14 @@ impl Checks {
         nodes.into_iter().map(with_found).collect()
     }
 
-    /// `ui/flow/closed`.
+    /// `ui/flow/closed`: the tests of a check have nowhere to show what they
+    /// find then.
     pub(crate) fn closed(&self, params: &Value) {
-        lock(&self.0).remove(&params["flow"].to_string());
+        let closed = lock(&self.0).remove(&params["flow"].to_string());
+        let Some(closed) = closed else { return };
+        for running in closed.running.iter().filter(|r| r.id == MUTATE_ACTION_ID) {
+            stop(&closed.work.target, &running.run);
+        }
     }
 
     /// `ui/flow/action`: starts the check that the key names, unless it
@@ -144,21 +162,24 @@ impl Checks {
             return;
         };
         let flow = params["flow"].clone();
+        let run = new_run();
         let work = {
             let mut open = lock(&self.0);
             let Some(open) = open.get_mut(&flow.to_string()) else {
                 return;
             };
-            if open.running.contains(&id) {
+            if open.runs(id) {
                 return;
             }
-            open.running.push(id);
+            let run = run.clone();
+            open.running.push(Running { id, run });
             open.work.clone()
         };
         let map = OpenMap {
             checks: self.clone(),
             host: host.clone(),
             flow,
+            run,
         };
         tokio::spawn(async move {
             if id == MUTATE_ACTION_ID {
@@ -166,7 +187,7 @@ impl Checks {
             } else {
                 review_search::run(&map, &work).await;
             }
-            map.show(|open| open.running.retain(|running| *running != id))
+            map.show(|open| open.running.retain(|running| running.id != id))
                 .await;
         });
     }
@@ -201,6 +222,8 @@ pub(crate) struct OpenMap {
     checks: Checks,
     pub host: Host,
     flow: Value,
+    /// The name of the check's run to the daemon.
+    pub run: String,
 }
 
 impl OpenMap {

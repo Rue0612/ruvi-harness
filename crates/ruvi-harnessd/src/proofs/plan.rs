@@ -36,6 +36,8 @@ pub enum Unprovable {
     /// The test is not in the old code's build (its module is declared by
     /// a changed source file), so there is nothing to fail.
     NotInOldCode,
+    /// Cargo built nothing, because a crate is not on this computer.
+    MissingCrate,
 }
 
 /// The `cargo test` target a test is built in.

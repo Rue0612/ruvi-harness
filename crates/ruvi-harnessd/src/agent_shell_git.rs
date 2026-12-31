@@ -10,7 +10,7 @@
 //! the environment. Whatever repository configuration remains runs inside
 //! Zone C, offline and confined, like a build script under `shell_cargo`.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use ruvi_harness_sandbox::{
@@ -66,6 +66,11 @@ impl ShellGit {
         }
     }
 
+    /// Where the agent works.
+    pub(crate) fn worktree(&self) -> &Path {
+        &self.worktree
+    }
+
     /// Classifies and runs `arguments` (`{ "args": [...] }`).
     ///
     /// # Errors
@@ -94,8 +99,6 @@ impl ShellGit {
             args: requested,
             cwd: &self.worktree,
             worktree: &self.worktree,
-            writable_paths: &[],
-            wants_network: false,
         };
         if !matches!(
             ConsolePolicyBroker.evaluate(&request),

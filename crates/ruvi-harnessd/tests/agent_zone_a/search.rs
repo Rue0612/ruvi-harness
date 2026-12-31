@@ -43,6 +43,7 @@ pub fn another_ai_gets_only_text_and_is_paid_once(fx: &Fixture) {
     let worktree = worktree_of(&sup, fx, &id);
     std::fs::create_dir_all(worktree.join("src")).unwrap();
     std::fs::write(worktree.join(LIB), NEW_LIB).unwrap();
+    std::fs::write(worktree.join("service.toml"), "key = \"plainwordsonly\"\n").unwrap();
     let agent = json!({ "repoPath": fx.repo, "id": id });
     let prepared = match call(&sup, "review/prepare", &agent) {
         Ok(prepared) => prepared,
@@ -52,11 +53,18 @@ pub fn another_ai_gets_only_text_and_is_paid_once(fx: &Fixture) {
         "repoPath": fx.repo, "id": id, "agent": BACKEND,
         "base": prepared["base"], "head": prepared["head"],
     });
+    // A secret with no form that gives it away, but the project's `.env` has it.
+    let env = fx.repo.join(".env");
+    std::fs::write(&env, "SERVICE_TOKEN=plainwordsonly\n").unwrap();
     let plan = match call(&sup, "review/search_plan", &params) {
         Ok(plan) => plan,
-        Err(why) => return skip(&sup, fx, &id, &why),
+        Err(why) => {
+            std::fs::remove_file(&env).unwrap();
+            return skip(&sup, fx, &id, &why);
+        }
     };
     assert_eq!((&plan["read"], &plan["total"]), (&json!(1), &json!(1)));
+    assert_eq!(plan["secret"], 1, "{plan}");
     assert!(plan["tokens"].as_u64().unwrap() > 0, "{plan}");
     assert_eq!(plan["agents"][0]["id"], BACKEND);
     assert_eq!(plan["agents"][0]["wrote"], true);
@@ -75,6 +83,7 @@ pub fn another_ai_gets_only_text_and_is_paid_once(fx: &Fixture) {
     assert_eq!(again["turnUsage"], Value::Null, "nothing is paid twice");
     let left = std::fs::read_dir(fx.data.join("search")).map_or(0, Iterator::count);
     assert_eq!(left, 0, "no zone stays");
+    std::fs::remove_file(&env).unwrap();
     call(&sup, "agent/stop", &agent).unwrap();
     println!("test another_ai_gets_only_text_and_is_paid_once ... ok");
 }

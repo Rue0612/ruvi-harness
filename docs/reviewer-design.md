@@ -73,10 +73,11 @@ Press `f` anywhere on the review map, or choose **Find problems with another AI*
 
 Each part is one turn, with no tools:
 - **It gets** your goal, the signals, the diff without tests, and the lines that call the changed code. It never gets the author agent's summary, which could argue for its own change.
-- **It isn't sent** a part that looks like a secret. The question and the first box say how many were left out.
+- **It isn't sent** a part with a secret: a text that looks like one, or a value that the `.env` or `.envrc` of the project or of the agent's worktree keeps secret. The question and the first box say how many were left out. When one of these files can't be read with certainty, there is no search.
+- **Nor is it sent** tests, documents, code that only moved, and lock files such as `Cargo.lock`, which nobody writes.
 - **It answers** with up to five findings: file, line and one sentence. The test of each one comes with section 5, not built yet.
 - **Before each part,** you see the estimated tokens and the hosts the agent can reach.
-- **A long change** is read in parts, the riskiest functions first. `max_search_tokens` limits each part, and `f` then goes on with what was not read.
+- **A long change** is read in parts, the riskiest functions first. `max_search_tokens` limits each part, a long piece of code is split to fit, and `f` then goes on with what was not read.
 - **It can't be stopped** once it began: it is a single turn, with a time limit.
 - **The limit** on what it reads and the single turn bound the cost. The agent's own spend cap (decision 0008) is only checked between turns.
 
