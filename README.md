@@ -149,7 +149,7 @@ Everything is in `[plugin.ruvi-harness.config]`. The daemon reads your config fi
 | `write_policy` | `"review"` | After a turn: `"review"`. `"auto_apply"` and `"direct"` are reserved and rejected at startup until wired ([decision 0001](./docs/decisions/0001-opt-in-write-policy.md)) |
 | `on_quota_exhausted` | `"ask"` | When the plan of an AI runs out: `"ask"`. `"wait"` and `"fallback"` are reserved and rejected at startup until wired |
 | `fallback_agents` | `[]` | Agent ids to try, in order, with `"fallback"` |
-| `max_global_agents` | `4` | Agents at once, in all projects |
+| `max_global_agents` | `4` | Agents at once, in all projects. One project runs at most 36, or fewer when you raise the two limits below, so that there is always room for the agents' commands ([decision 0127](./docs/decisions/0127-room-for-commands-comes-first.md)) |
 | `max_global_commands` | `4` | Builds, tests and commands you allowed that run at once, in all projects, at least 1. More wait for their turn, and reviews go first. As many added tools can be open ([decision 0123](./docs/decisions/0123-commands-wait-for-their-turn.md)) |
 | `max_global_small_commands` | `16` | The same for small commands: `git`, and reading, searching and editing files |
 | `max_disk_bytes` | `10737418240` | Disk that the agents' worktrees and builds may take, in all projects (10 GiB). Above it, the project's finished worktrees go first, and if that is not enough no agent gets a new worktree; those that run go on. ([decision 0071](./docs/decisions/0071-the-disk-limit-counts.md)) |
