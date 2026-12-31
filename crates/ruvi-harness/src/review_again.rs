@@ -388,7 +388,7 @@ impl Tests {
                 let Some(gone) = self.show(review, &nodes) else {
                     return;
                 };
-                let change = proof_change(&opened, nodes, &groups, gone);
+                let change = proof_change(&opened, &flow, nodes, &groups, gone);
                 flow_update(host, &flow, &change).await;
             }
             if self.tested(review, wanted) {

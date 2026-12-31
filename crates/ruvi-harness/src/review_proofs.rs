@@ -124,6 +124,9 @@ async fn ask(
 /// runs them again. A reason can name a test, which the agent chose, so
 /// every hidden character in it is shown.
 pub(crate) fn problems_node(lines: &[String]) -> Value {
+    let mut told = BTreeSet::new();
+    let lines = lines.iter().map(String::as_str);
+    let lines: Vec<&str> = lines.filter(|line| told.insert(*line)).collect();
     let lines = show_hidden_lines(&lines.join("\n"));
     json!({
         "id": PROOF_PROBLEMS_NODE_ID,
@@ -132,16 +135,21 @@ pub(crate) fn problems_node(lines: &[String]) -> Value {
         "kind": "risk",
         "target": { "kind": "none" },
         "tags": [PROOFS_TAG, RISK_TAG],
-        "actions": [
-            { "id": PROOF_RETRY_ACTION_ID, "label": "Retry", "key": PROOF_RETRY_KEY },
-        ],
+        "actions": [retry()],
     })
 }
 
-/// The `ui/flow/update` that shows `nodes` and takes `gone` off the map. A
+/// What runs the proofs again. Ruvi offers a node's own actions beside the
+/// code only, so the whole map offers it too.
+fn retry() -> Value {
+    json!({ "id": PROOF_RETRY_ACTION_ID, "label": "Retry the proofs", "key": PROOF_RETRY_KEY })
+}
+
+/// The `ui/flow/update` of `flow` that shows `nodes` and takes `gone` off the map. A
 /// test that the walkthrough had before any proof goes back to how it was.
 pub(crate) fn proof_change(
     opened: &OpenedReview,
+    flow: &Value,
     mut nodes: Vec<Value>,
     groups: &[Value],
     gone: BTreeSet<String>,
@@ -154,7 +162,11 @@ pub(crate) fn proof_change(
             None => remove.push(id),
         }
     }
-    let mut change = json!({ "upsertNodes": nodes });
+    let failed = nodes
+        .iter()
+        .any(|node| node["id"] == PROOF_PROBLEMS_NODE_ID);
+    let actions = opened.mutations.offering(flow, failed.then(retry));
+    let mut change = json!({ "upsertNodes": nodes, "actions": actions });
     if !remove.is_empty() {
         change["removeNodes"] = json!(remove);
     }

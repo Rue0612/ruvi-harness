@@ -116,6 +116,14 @@ fn the_reasons_show_hidden_characters() {
     );
 }
 
+/// The red run and the green one can fail for the same reason.
+#[test]
+fn a_reason_is_told_once() {
+    let [cargo, lease] = ["no cargo", "no lease"].map(str::to_owned);
+    let node = problems_node(&[cargo.clone(), lease, cargo]);
+    assert_eq!(node["body"], "no cargo\nno lease");
+}
+
 /// `Retry` on the map runs the proofs again without opening the review again.
 #[tokio::test]
 async fn retry_runs_the_proofs_again() {
@@ -159,6 +167,8 @@ async fn retry_runs_the_proofs_again() {
         first["params"]["upsertNodes"][0]["id"],
         PROOF_PROBLEMS_NODE_ID
     );
+    let on_map = &first["params"]["actions"][0];
+    assert_eq!(on_map["id"], PROOF_RETRY_ACTION_ID);
     host.complete(&json!({ "jsonrpc": "2.0", "id": first["id"], "result": null }));
 
     // Trigger Retry -> re-runs proofs and removes `proof-problems` on success.
@@ -175,6 +185,7 @@ async fn retry_runs_the_proofs_again() {
         passed["params"]["removeNodes"],
         json!([PROOF_PROBLEMS_NODE_ID])
     );
+    assert_eq!(passed["params"]["actions"], json!([]));
     host.complete(&json!({ "jsonrpc": "2.0", "id": passed["id"], "result": null }));
     served.join().unwrap();
 }

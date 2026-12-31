@@ -155,8 +155,14 @@ pub(crate) fn stale_node(opened: &OpenedReview, reason: &StaleReason) -> Value {
         "kind": "risk",
         "target": { "kind": "none" },
         "tags": [RISK_TAG],
-        "actions": [{ "id": REJOIN_ACTION_ID, "label": "Rejoin", "key": REJOIN_KEY }],
+        "actions": [rejoin_action()],
     })
+}
+
+/// What joins the review again. Ruvi offers a node's own actions beside the
+/// code only, so the whole map offers it too.
+fn rejoin_action() -> Value {
+    json!({ "id": REJOIN_ACTION_ID, "label": "Rejoin", "key": REJOIN_KEY })
 }
 
 /// Updated chat review block text when rejoining `opened` fails or holds all files.
@@ -211,7 +217,10 @@ pub(crate) async fn clear_stale_ui(host: &Host, opened: &OpenedReview, flow: Opt
         flow_update(
             host,
             flow,
-            &json!({ "removeNodes": [REJOIN_STALE_NODE_ID] }),
+            &json!({
+                "removeNodes": [REJOIN_STALE_NODE_ID],
+                "actions": opened.mutations.offering(flow, None),
+            }),
         )
         .await;
     }
@@ -248,6 +257,7 @@ pub(crate) fn nodes_patch(
     }
     if was_stale {
         patch["removeNodes"] = json!([REJOIN_STALE_NODE_ID]);
+        patch["actions"] = opened.mutations.offering(flow, None);
     }
     Some(patch)
 }
@@ -266,7 +276,9 @@ pub(crate) async fn show_stale(
     if let Some(flow) = flow {
         nodes = opened.mutations.changed(flow, nodes);
         nodes.push(stale_node(opened, reason));
-        flow_update(host, flow, &json!({ "upsertNodes": nodes })).await;
+        let actions = opened.mutations.offering(flow, Some(rejoin_action()));
+        let change = json!({ "upsertNodes": nodes, "actions": actions });
+        flow_update(host, flow, &change).await;
     } else {
         let msg = stale_warning(opened, reason);
         crate::plugin::show(host, true, Level::Warn, msg).await;

@@ -10,6 +10,7 @@ fn assert_stale_node(params: &Value) -> &str {
         .expect("rejoin-stale node present");
     assert_eq!(node["kind"], "risk");
     assert_eq!(node["actions"][0]["id"], REJOIN_ACTION_ID);
+    assert_eq!(params["actions"][0]["id"], REJOIN_ACTION_ID, "on the map");
     node["body"].as_str().unwrap()
 }
 
@@ -76,6 +77,7 @@ async fn an_all_held_rejoin_skips_proofs_surfaces_risk_and_recovers_on_rejoin() 
     fx.reply_ok(&restored);
     let cleared = fx.updated(2).await;
     assert_eq!(cleared["removeNodes"], json!([REJOIN_STALE_NODE_ID]));
+    assert_eq!(cleared["actions"], json!([]));
     assert_eq!(fx.updated(2).await["upsertNodes"][0]["title"], AGAIN_TITLE);
     fx.prove_green(2).await;
 
