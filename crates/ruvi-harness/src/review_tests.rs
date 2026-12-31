@@ -330,3 +330,114 @@ async fn other_write_policies_emit_a_visible_notice_and_open_no_review() {
     assert_eq!(served.join().unwrap(), None);
     assert_eq!(reviews.since(&target), None);
 }
+
+#[tokio::test]
+async fn deleted_file_only_turn_opens_walkthrough_with_risk_nodes() {
+    let (sock, root) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    std::fs::write(root.path().join("gone.rs"), "mine\n").unwrap();
+    let prepared = json!({
+        "base": "b".repeat(40),
+        "head": "h".repeat(40),
+        "plan": {
+            "changes": [
+                { "path": "gone.rs", "base": "y", "baseSha256": text_sha256(OLD), "delete": true },
+            ],
+            "leftOut": [],
+            "skipped": { "symlinks": 0, "submodules": 0, "unsafePaths": 0, "other": 0 },
+        },
+        "walkthrough": {
+            "title": "Walkthrough",
+            "nodes": [
+                { "id": "summary", "title": "Walkthrough", "target": { "kind": "none" } },
+                { "id": "g", "title": "gone.rs", "body": "Removed.", "target": { "kind": "review", "file": "gone.rs" } },
+            ],
+        },
+    });
+    let (saved, heads) = std::sync::mpsc::channel();
+    let served = daemon(sock.path(), REVIEW_POLICY, prepared, (1, saved));
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let (host, reviews, target) = (
+        Host::new(tx),
+        Reviews::default(),
+        target(sock.path(), root.path()),
+    );
+    let run = tokio::spawn({
+        let (host, reviews, target) = (host.clone(), reviews.clone(), target.clone());
+        async move {
+            after_turn(
+                &host,
+                &target,
+                &reviews,
+                |_, _| panic!("no review tab"),
+                false,
+            )
+            .await
+        }
+    });
+    let state = expect(&mut rx, methods::EDITOR_STATE).await;
+    answer(&host, &state, &json!({ "buffers": [] }));
+    let flow = expect(&mut rx, methods::UI_FLOW_OPEN).await;
+    let node = &flow["params"]["nodes"][1];
+    assert_eq!(node["kind"], "risk");
+    assert_eq!(node["target"], json!({ "kind": "none" }));
+    assert!(node["tags"].as_array().unwrap().contains(&json!("risk")));
+    let body = node["body"].as_str().unwrap();
+    assert!(body.contains("deleted; you changed it since"), "{body}");
+    assert!(body.contains("git merge ruvi/agent/a-1"), "{body}");
+    answer(&host, &flow, &json!({ "flow": 1 }));
+    let summary = run.await.unwrap().unwrap().unwrap();
+    assert!(summary.contains("gone.rs: deleted"), "{summary}");
+    assert_eq!(heads.recv().unwrap(), "h".repeat(40));
+    served.join().unwrap();
+}
+
+#[tokio::test]
+async fn held_only_turn_without_daemon_walkthrough_still_opens_risk_map() {
+    let (sock, root) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let prepared = json!({
+        "base": "b".repeat(40),
+        "head": "h".repeat(40),
+        "plan": {
+            "changes": [],
+            "leftOut": [{ "path": "logo.png", "reason": "binary" }],
+            "skipped": { "symlinks": 1, "submodules": 0, "unsafePaths": 0, "other": 0 },
+        },
+        "walkthrough": null,
+    });
+    let (saved, heads) = std::sync::mpsc::channel();
+    let served = daemon(sock.path(), REVIEW_POLICY, prepared, (1, saved));
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let (host, reviews, target) = (
+        Host::new(tx),
+        Reviews::default(),
+        target(sock.path(), root.path()),
+    );
+    let run = tokio::spawn({
+        let (host, reviews, target) = (host.clone(), reviews.clone(), target.clone());
+        async move {
+            after_turn(
+                &host,
+                &target,
+                &reviews,
+                |_, _| panic!("no review tab"),
+                false,
+            )
+            .await
+        }
+    });
+    let state = expect(&mut rx, methods::EDITOR_STATE).await;
+    answer(&host, &state, &json!({ "buffers": [] }));
+    let flow = expect(&mut rx, methods::UI_FLOW_OPEN).await;
+    let nodes = flow["params"]["nodes"].as_array().unwrap();
+    assert_eq!(nodes.len(), 3);
+    assert_eq!(nodes[1]["id"], "held:logo.png");
+    assert_eq!(nodes[1]["kind"], "risk");
+    assert!(nodes[1]["body"].as_str().unwrap().contains("binary"));
+    assert_eq!(nodes[2]["id"], "held:skipped");
+    assert_eq!(nodes[2]["kind"], "risk");
+    answer(&host, &flow, &json!({ "flow": 2 }));
+    let summary = run.await.unwrap().unwrap().unwrap();
+    assert!(summary.contains("logo.png: binary"), "{summary}");
+    assert_eq!(heads.recv().unwrap(), "h".repeat(40));
+    served.join().unwrap();
+}
