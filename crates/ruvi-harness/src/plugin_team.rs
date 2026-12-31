@@ -133,15 +133,15 @@ impl Doing {
                 };
             }
             DECIDE => match task {
-                Some(task) => return self.decide(task, on_task).await,
+                Some(task) => return Box::pin(self.decide(task, on_task)).await,
                 None => return,
             },
             ACCEPT => match task {
-                Some(task) => return self.mark_done(task, on_task).await,
+                Some(task) => return Box::pin(self.mark_done(task, on_task)).await,
                 None => return,
             },
             PLAN => return self.read_plan().await,
-            START => return self.start_plan().await,
+            START => return Box::pin(self.start_plan()).await,
             REFUSE => return self.refuse_plan().await,
             EDIT => return self.edit_plan().await,
             ASK => return self.ask_for_changes(&text).await,
@@ -253,6 +253,9 @@ impl Plugin {
         if let Some(access) = self.waits.find_access(&id) {
             return self.answer_access(access, map);
         }
+        if let Some(one) = self.waits.reviews().find(&id) {
+            return self.open_review(one.id, map);
+        }
         let Some(waits) = self.waits.find(&id) else {
             return self.tell_user(Level::Info, NOT_WAITING);
         };
@@ -308,10 +311,33 @@ impl Plugin {
         });
     }
 
+    /// Opens the chat of the agent `id`, which opens the review of its work,
+    /// or shows the `map`.
+    fn open_review(&self, id: String, map: bool) {
+        if map {
+            return self.open_map();
+        }
+        let Some((project_root, session)) = self.project() else {
+            return;
+        };
+        let target = Target {
+            id,
+            project_root,
+            socket: session.socket(),
+        };
+        let opened = open_chat(
+            self.host.clone(),
+            self.chats.clone(),
+            target,
+            self.chat_start(),
+        );
+        tokio::spawn(opened);
+    }
+
     /// Takes a `chat/map`: shows the map, on the card of the chat's agent
     /// when it has one.
     pub(super) fn chat_map(&self, params: Value) {
-        let Ok(ChatMapParams { tab }) = serde_json::from_value(params) else {
+        let Ok(ChatMapParams { tab, .. }) = serde_json::from_value(params) else {
             return;
         };
         let agent = self.chats.in_tab(tab.0);

@@ -329,6 +329,11 @@ impl WorktreeStore {
         changes::paths(&self.worktree_git(&worktree)?, &worktree.path)
     }
 
+    /// Whether `worktree` has files that a checkpoint would commit.
+    pub(crate) fn has_uncommitted(&self, worktree: &AgentWorktree) -> Result<bool, WorktreeError> {
+        Ok(changes::changes(&self.worktree_git(worktree)?, &worktree.path)?.dirty)
+    }
+
     /// Git run against the files of `worktree`.
     pub(crate) fn worktree_git(&self, worktree: &AgentWorktree) -> Result<Git, WorktreeError> {
         if worktree.missing {

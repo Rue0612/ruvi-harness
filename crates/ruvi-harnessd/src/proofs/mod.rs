@@ -173,6 +173,8 @@ pub enum GateResult {
     Failed,
     /// Failed, and fails without the agent's change too.
     AlreadyFailing,
+    /// Cargo built nothing, because a crate is not on this computer.
+    MissingCrate,
     /// Stopped before it exited.
     Unfinished,
 }

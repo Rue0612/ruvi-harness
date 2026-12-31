@@ -322,7 +322,7 @@ fn signed_in(
         screen.fact("Plan", &format!("{name} {}", capitalized(&clean(plan))));
     }
     if let Some(ends) = &account.ends_at {
-        screen.fact("Sign-in ends", &clean(ends));
+        screen.fact("Sign-in ends", day_of(&clean(ends)));
     }
     screen.fact("Used by", "the agents of Ruvi only");
     screen.fact("Kept by", &program);
@@ -360,6 +360,12 @@ fn short(path: &Path, columns: usize) -> String {
     }
     let (start, end) = (&parts[..PATH_START], &parts[parts.len() - PATH_END..]);
     format!("{}/…/{}", start.join("/"), end.join("/"))
+}
+
+/// The day of `moment`, a date that may have a time after it, as in
+/// `2027-06-01T00:00:00Z`.
+fn day_of(moment: &str) -> &str {
+    moment.split_once('T').map_or(moment, |(day, _)| day)
 }
 
 #[cfg(test)]

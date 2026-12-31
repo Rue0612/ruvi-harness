@@ -1,7 +1,7 @@
 //! The home against a fake Ruvi (the host channel) and a fake daemon.
 
 use std::collections::VecDeque;
-use std::io::{BufRead, BufReader, Write};
+use std::io::Write;
 use std::path::Path;
 
 use ruvi_harnessd::config::HomeConfig;
@@ -10,6 +10,7 @@ use serde_json::json;
 
 use super::*;
 use crate::other_ruvis::OtherRuvis;
+use crate::test_daemon::next_call;
 
 const TAB: u64 = 7;
 const BOX: u64 = 8;
@@ -44,15 +45,9 @@ fn daemon(dir: &Path, answers: Vec<(&'static str, Result<Value, &'static str>)>)
     let mut answers = answers;
     std::thread::spawn(move || {
         while !answers.is_empty() {
-            let stream = listener.accept().unwrap();
-            let mut line = String::new();
-            BufReader::new(stream.try_clone().unwrap())
-                .read_line(&mut line)
-                .unwrap();
-            let request: Value = serde_json::from_str(&line).unwrap();
+            let (request, mut stream, _) = next_call(&listener);
             let at = answers.iter().position(|(m, _)| request["method"] == *m);
             let (_, answer) = answers.remove(at.unwrap());
-            let mut stream = stream;
             let reply = match answer {
                 Ok(result) => json!({ "id": request["id"], "result": result }),
                 Err(message) => {
@@ -114,6 +109,7 @@ fn known() -> Vec<(&'static str, Result<Value, &'static str>)> {
         ("worktree/list", Ok(worktrees)),
         ("chat/list", Ok(json!({ "chats": [{}, {}, {}, {}] }))),
         ("access/list", Ok(json!({ "commands": [{}] }))),
+        ("memory/notes", Ok(json!({ "notes": [{}, {}] }))),
         ("agent/list", Ok(json!({ "agents": [{}, {}, {}] }))),
         ("sign_in/list", Ok(sign_ins())),
         ("notice/list", Ok(json!({ "done": false }))),
@@ -212,18 +208,21 @@ async fn it_offers_the_last_agent_and_real_counts() {
     let keys = menu.as_array().unwrap().iter().map(|line| &line["key"]);
     assert_eq!(
         keys.collect::<Vec<_>>(),
-        ["n", "m", "p", "w", "c", "r", "a", "l", "o"]
+        ["n", "m", "p", "w", "c", "r", "t", "a", "l", "o"]
     );
     assert_eq!(
         (&menu[1]["note"], &menu[3]["note"], &menu[4]["note"]),
         (&json!("3 open"), &json!("2"), &json!("4"))
     );
-    assert_eq!(menu[6]["note"], "claude · sonnet");
-    assert_eq!(menu[7]["note"], "$3.10 of $25.00");
-    assert_eq!(menu[5]["note"], "1");
-    assert_eq!(menu[8]["note"], "3 of 4 on");
-    let update = rig.shows(|u| !u["menu"][9].is_null()).await;
-    let line = &update["menu"][9];
+    assert_eq!(menu[7]["note"], "claude · sonnet");
+    assert_eq!(menu[8]["note"], "$3.10 of $25.00");
+    assert_eq!(
+        (&menu[5]["note"], &menu[6]["note"]),
+        (&json!("1"), &json!("2"))
+    );
+    assert_eq!(menu[9]["note"], "3 of 4 on");
+    let update = rig.shows(|u| !u["menu"][10].is_null()).await;
+    let line = &update["menu"][10];
     assert_eq!(
         (&line["key"], &line["note"]),
         (&json!("s"), &json!("claude · me"))

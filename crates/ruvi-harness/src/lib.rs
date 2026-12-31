@@ -42,6 +42,8 @@ mod chat_showing;
 mod chat_turn;
 #[cfg(unix)]
 mod chats_view;
+#[cfg(unix)]
+mod chats_view_rows;
 pub mod commands;
 #[cfg(unix)]
 mod commands_view;
@@ -72,6 +74,12 @@ mod models_view;
 #[cfg(unix)]
 mod news;
 #[cfg(unix)]
+mod notes;
+mod notes_edit;
+mod notes_review;
+mod notes_text;
+mod notes_view;
+mod notes_view_rows;
 mod notices;
 #[cfg(unix)]
 mod notices_view;
@@ -101,6 +109,9 @@ mod review_mutants;
 mod review_proofs;
 mod review_rejoin;
 mod review_share;
+mod review_stop;
+#[cfg(unix)]
+mod review_waits;
 #[cfg(unix)]
 mod review_wire;
 mod review_words;
@@ -114,6 +125,8 @@ mod roadmap_view;
 mod sign_in_rows;
 #[cfg(unix)]
 mod sign_in_view;
+#[cfg(unix)]
+mod singleton_float;
 #[cfg(unix)]
 mod team_asks;
 mod team_card;

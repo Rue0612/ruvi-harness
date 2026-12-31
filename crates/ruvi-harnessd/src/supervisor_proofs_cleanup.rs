@@ -18,7 +18,8 @@ use std::path::Path;
 
 use crate::supervisor::Supervisor;
 use crate::supervisor_mutants::MUTANT_DIR;
-use crate::supervisor_proofs::{HEAD_DIR, PROOFS_DIR, RED_DIR, RunSlot};
+use crate::supervisor_proof_runs::take_all;
+use crate::supervisor_proofs::{HEAD_DIR, PROOFS_DIR, RED_DIR};
 use crate::worktrees::closed::delete;
 use crate::worktrees::{WorktreeError, WorktreeStore, validate_agent_name};
 
@@ -53,9 +54,7 @@ impl Supervisor {
                 continue;
             }
             let dir = entry.path().join(PROOFS_DIR);
-            let (Some(_proofs), Some(_mutants)) =
-                (RunSlot::take(&dir), RunSlot::take(&dir.join(MUTANT_DIR)))
-            else {
+            let Some(_slots) = take_all(&dir) else {
                 continue;
             };
             if let Err(err) = remove_proofs(store, &dir) {

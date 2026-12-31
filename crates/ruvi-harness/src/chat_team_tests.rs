@@ -1,6 +1,6 @@
 //! A Plan turn whose card is answered, against a fake Ruvi and a fake daemon.
 
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, Write};
 use std::path::PathBuf;
 use std::sync::mpsc;
 
@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 
 use super::super::{Start, Target, open, tests::start};
 use super::*;
-use crate::test_daemon::Ruvi;
+use crate::test_daemon::{Ruvi, next_call};
 use ruvi_plugin_sdk::protocol::methods as home_methods;
 
 const INPUT: u64 = 3;
@@ -22,14 +22,13 @@ fn daemon(dir: &std::path::Path) -> mpsc::Receiver<Value> {
     let (tell, told) = mpsc::channel();
     std::thread::spawn(move || {
         let mut asked = false;
-        while let Ok(mut stream) = listener.accept() {
-            let mut reader = BufReader::new(stream.try_clone().unwrap());
+        loop {
+            let (request, mut stream, mut reader) = next_call(&listener);
             let mut read = || {
                 let mut line = String::new();
                 reader.read_line(&mut line).unwrap();
                 serde_json::from_str::<Value>(&line).unwrap()
             };
-            let request = read();
             assert_eq!(request["method"], "agent/prompt");
             let sent = &request["params"];
             let _ = tell.send(json!([sent["mode"], sent["prompt"]]));

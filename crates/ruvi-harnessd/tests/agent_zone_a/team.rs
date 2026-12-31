@@ -35,7 +35,7 @@ const SECRET: &str = "secret_of_the_test";
 pub const MANIFEST: &str = "[package]\nname = \"probe\"\nversion = \"0.1.0\"\nedition = \"2021\"\n";
 /// Longest any step of the team may take: some builds.
 const LONGEST: Duration = Duration::from_secs(180);
-const LOOK_EVERY: Duration = Duration::from_millis(50);
+pub const LOOK_EVERY: Duration = Duration::from_millis(50);
 
 /// Whether a team's agent got `prompt`.
 pub fn is_team_prompt(prompt: &str) -> bool {
