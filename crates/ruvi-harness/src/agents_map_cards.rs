@@ -203,6 +203,8 @@ pub struct Cards {
     pub tasks: HashMap<String, String>,
     /// What the cards with work can be in the plan.
     pub keeps: Keeps,
+    /// The cards that are folders of the timeline, in order.
+    pub folders: Vec<String>,
     /// Places picked for new cards, for the daemon to keep.
     pub born: Vec<Born>,
     /// What waits is shown for these cards.

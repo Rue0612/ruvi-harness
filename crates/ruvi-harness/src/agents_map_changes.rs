@@ -96,6 +96,7 @@ fn changes(was: &Value, now: &Value) -> Value {
         "upsertEdges": edges,
         "removeEdges": unlinked.collect::<Vec<_>>(),
         "summary": now["summary"],
+        "folders": now["folders"],
     })
 }
 
@@ -107,10 +108,10 @@ mod tests {
     fn only_what_changed_is_sent() {
         let node = |id: &str, title: &str| json!({ "id": id, "title": title });
         let edge = |to: &str, style: &str| json!({ "from": "a", "to": to, "style": style });
-        let was = json!({ "flow": 1, "summary": [],
+        let was = json!({ "flow": 1, "summary": [], "folders": [],
             "nodes": [node("a", "A"), node("b", "B"), node("c", "C")],
             "edges": [edge("b", "ok"), edge("c", "ok")] });
-        let now = json!({ "flow": 1, "summary": ["x"],
+        let now = json!({ "flow": 1, "summary": ["x"], "folders": ["a"],
             "nodes": [node("a", "A"), node("b", "new"), node("d", "D")],
             "edges": [edge("b", "warn"), edge("d", "ok")] });
         let update = changes(&was, &now);
@@ -125,5 +126,6 @@ mod tests {
         );
         assert_eq!(update["removeEdges"], json!([{ "from": "a", "to": "c" }]));
         assert_eq!(update["summary"], json!(["x"]));
+        assert_eq!(update["folders"], json!(["a"]));
     }
 }

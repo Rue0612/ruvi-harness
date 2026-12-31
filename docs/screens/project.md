@@ -42,9 +42,11 @@ A column for each status: `Waits`, `Can start`, `Working`, `Needs you` and `Done
 
 ### 4. The timeline
 
-`Now` has what someone works on and what needs you. `After` has the rest, each task after the ones it needs.
+`Now` has what someone works on and what needs you. `After` has the rest, each task after the ones it needs. When tasks have a version (`stage`), each version is a folder with how much of it is done, and only one is open. `Other` has the rest ([0134](../decisions/0134-a-folder-for-each-version.md)).
 
-![The timeline](https://raw.githubusercontent.com/Rue0612/ruvi-media/e0ee052a6d7fd40a95f2137c10ddc5eed39da858/ruvi-harness/project-tab-3/timeline.png)
+![The timeline, with the second version open](https://raw.githubusercontent.com/Rue0612/ruvi-media/973be97a58a8c4ce5794b1c6653b7b84141003d9/ruvi-harness/versions/version.png)
+
+![A version that is done lists its tasks](https://raw.githubusercontent.com/Rue0612/ruvi-media/973be97a58a8c4ce5794b1c6653b7b84141003d9/ruvi-harness/versions/done.png)
 
 ### 5. Copying the tasks of `TASKS.md`
 

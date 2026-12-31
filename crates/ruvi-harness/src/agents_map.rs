@@ -20,7 +20,7 @@ use serde_json::{Value, json};
 use tokio::sync::Notify;
 
 pub use crate::agents_map_cards::OnMap;
-use crate::agents_map_cards::{LIMIT, MODEL, MUTED, NEW, OPEN, Running, WARN, span};
+use crate::agents_map_cards::{Cards, LIMIT, MODEL, MUTED, NEW, OPEN, Running, WARN, span};
 use crate::agents_map_changes::Shown;
 use crate::chat::Chats;
 use crate::home_facts::Place;
@@ -137,8 +137,9 @@ struct FlowRef {
 }
 
 /// An update with the whole map.
-fn whole(flow: u64, nodes: &[Value], edges: &[Value], summary: &[Value]) -> Value {
-    json!({ "flow": flow, "nodes": nodes, "edges": edges, "summary": summary })
+fn whole(flow: u64, map: &Cards, summary: &[Value]) -> Value {
+    json!({ "flow": flow, "nodes": map.nodes, "edges": map.edges, "summary": summary,
+        "folders": map.folders })
 }
 
 async fn go_to_card(host: &Host, params: &Value) {
@@ -256,6 +257,7 @@ impl AgentsMap {
             "nodes": map.nodes,
             "edges": map.edges,
             "summary": map.summary,
+            "folders": map.folders,
             "active": map.first,
         });
         let FlowRef { flow } = host.request(methods::UI_FLOW_OPEN, &params).await.map_err(
@@ -264,7 +266,7 @@ impl AgentsMap {
                 _ => (Level::Error, format!("cannot open the map: {message}")),
             },
         )?;
-        let shown = Shown::new(whole(flow, &map.nodes, &map.edges, &map.summary));
+        let shown = Shown::new(whole(flow, &map, &map.summary));
         *self.lock() = Some(Open {
             flow,
             agents: map.agents,
@@ -329,8 +331,8 @@ impl AgentsMap {
         shown: &mut Shown,
     ) -> bool {
         let map = source.cards_async(running).await;
-        let summary = problem.map_or(map.summary, |problem| vec![span(problem, WARN)]);
-        let update = whole(flow, &map.nodes, &map.edges, &summary);
+        let problem = problem.map(|problem| vec![span(problem, WARN)]);
+        let update = whole(flow, &map, problem.as_ref().unwrap_or(&map.summary));
         {
             let mut open = self.lock();
             let Some(open) = open.as_mut().filter(|open| open.flow == flow) else {

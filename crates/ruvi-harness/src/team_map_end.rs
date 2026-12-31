@@ -19,6 +19,7 @@ impl Drawing<'_, '_> {
     /// The map, with its first line and the card to start on. Ruvi adds to
     /// that line how many cards wait for the user, and the names of the views.
     pub(super) fn finish(mut self, own: &Path) -> Cards {
+        self.set_folders();
         self.set_views();
         let mut parts = vec![span(&project_name(own), DEFAULT)];
         if self.left_out > 0 {

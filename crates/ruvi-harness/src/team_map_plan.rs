@@ -22,16 +22,16 @@ use crate::team_places::{Slot, unnumbered};
 const NEW_WORK: &str = "NEW";
 /// Longest label of a card, and the most tasks that one says it comes after:
 /// Ruvi refuses more (`:help plugin-api`).
-const MAX_LABEL: usize = 24;
+pub(super) const MAX_LABEL: usize = 24;
 const MAX_AFTER: usize = 16;
 
 /// A card that is a piece of work: it is on the board and the timeline too.
 pub(super) struct Work {
     /// Its place among the cards.
-    node: usize,
-    status: Status,
+    pub(super) node: usize,
+    pub(super) status: Status,
     /// The place of its task in the plan.
-    task: Option<usize>,
+    pub(super) task: Option<usize>,
 }
 
 /// What is on the map of a team besides its goals.
@@ -286,7 +286,7 @@ impl<'a> Drawing<'a, '_> {
         let plan = self.scene.plan;
         let is_done = |at: &usize| plan.rows()[*at].status == Status::Done;
         // Without room for all, those that are done are the first to go.
-        let room = super::MAX_CARDS.saturating_sub(self.map.nodes.len());
+        let room = self.room().saturating_sub(self.map.nodes.len());
         let mut left_out = tasks.len().saturating_sub(room);
         self.left_out += left_out;
         for at in (0..tasks.len()).rev() {

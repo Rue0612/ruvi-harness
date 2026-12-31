@@ -73,6 +73,7 @@ pub fn cards(scene: &Scene<'_>, places: &mut Places) -> Cards {
         waiting: BTreeSet::new(),
         worked: BTreeSet::new(),
         works: Vec::new(),
+        versions: Versions::default(),
         boarded: BTreeSet::new(),
         map: Cards {
             nodes: Vec::new(),
@@ -84,12 +85,14 @@ pub fn cards(scene: &Scene<'_>, places: &mut Places) -> Cards {
             teams: HashMap::new(),
             tasks: HashMap::new(),
             keeps: Keeps::default(),
+            folders: Vec::new(),
             born: Vec::new(),
             tidy: None,
             scopes: HashMap::new(),
         },
     };
     drawing.find_workers(own);
+    drawing.find_versions(own);
     let others: Vec<_> = roots.into_iter().collect();
     drawing.project(own, None, &others);
     for root in others {
@@ -110,6 +113,8 @@ struct Drawing<'a, 'p> {
     worked: BTreeSet<usize>,
     /// The cards of the board and the timeline.
     works: Vec<Work>,
+    /// The folders of the timeline.
+    versions: Versions<'a>,
     /// The goals that have a card there, by id.
     boarded: BTreeSet<String>,
     map: Cards,
@@ -189,7 +194,7 @@ impl<'a> Drawing<'a, '_> {
         mut card: Card,
         new: Option<&Value>,
     ) {
-        let Some(at) = at.filter(|_| self.map.nodes.len() < MAX_CARDS) else {
+        let Some(at) = at.filter(|_| self.map.nodes.len() < self.room()) else {
             self.left_out += 1;
             return;
         };
@@ -354,7 +359,7 @@ impl<'a> Drawing<'a, '_> {
 
     /// An agent of no team, with the card it always had.
     fn lone(&mut self, id: &str, agent: &OnMap, map: Option<&str>, at: Option<Slot>) {
-        let Some((column, row)) = at.filter(|_| self.map.nodes.len() < MAX_CARDS) else {
+        let Some((column, row)) = at.filter(|_| self.map.nodes.len() < self.room()) else {
             self.left_out += 1;
             return;
         };
@@ -438,6 +443,9 @@ mod end;
 #[path = "team_map_places.rs"]
 mod places;
 
+#[path = "team_map_folders.rs"]
+mod folders;
+use folders::Versions;
 #[path = "team_map_keep.rs"]
 mod keep;
 #[path = "team_map_plan.rs"]

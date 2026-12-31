@@ -20,7 +20,6 @@ Accepted, 2026-12-31. Builds on [0119](./0119-one-list-of-tasks.md) and Ruvi's [
 - The board and the timeline have only the work of this Ruvi's project.
 - An agent that ended its turn stays in `Working` until its task is done: only you say that.
 - A plan changed by hand, in its file, shows when the tab opens again.
-- `stage` of a task, such as a version, is not shown yet. It will be a folder of the timeline.
 
 **Rejected:**
 - Keeping `map` and `plan` as other names: nobody but us uses them yet, and two names for one tab need explaining.

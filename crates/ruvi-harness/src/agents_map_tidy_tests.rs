@@ -41,6 +41,17 @@ fn the_cards_of_the_projects_map_tidy_it_and_put_it_back() {
     assert_eq!(actions(&after), [vec![tidy, untidy], vec![]]);
 }
 
+/// A folder of the timeline is on no map.
+#[test]
+fn a_folder_of_the_timeline_tidies_nothing() {
+    let mut map = map(true);
+    let folder = json!({ "id": "v1", "actions": [], "card": {} });
+    map.nodes.push(folder);
+    map.folders.push("v1".to_owned());
+    keys_on(&mut map, &KeysConfig::default(), true);
+    assert_eq!(actions(&map)[2], []);
+}
+
 #[test]
 fn a_map_without_teams_has_no_such_keys() {
     let mut none = map(false);
