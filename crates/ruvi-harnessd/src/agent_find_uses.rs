@@ -6,6 +6,7 @@
 //! `collective::surgical::uses`.
 
 use std::fmt::{Debug, Write as _};
+use std::sync::Arc;
 
 use collective::cartography::graph::SymbolGraph;
 use collective::cartography::symbol::SymbolKind;
@@ -26,7 +27,7 @@ const UNINDEXED_SUFFIX: &str =
 #[derive(Clone, Debug, Default)]
 pub struct ProjectUses {
     /// Every symbol and what it names.
-    pub graph: SymbolGraph,
+    pub graph: Arc<SymbolGraph>,
     /// Rust files left out because they could not be indexed.
     pub unindexed: usize,
 }
