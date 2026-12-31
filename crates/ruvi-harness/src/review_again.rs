@@ -241,7 +241,7 @@ impl Tests {
     /// Joins `review` until it is up to date, and has it tested unless rejoin
     /// failed or left all proposed files held.
     async fn join(&self, host: &Host, review: u64) {
-        let stale = loop {
+        loop {
             let Some((opened, wanted)) = self.current(review) else {
                 return;
             };
@@ -268,19 +268,22 @@ impl Tests {
                     true
                 }
             };
-            if !stale && let Some((opened, run)) = self.outdated(review) {
-                stop_if_outdated(host, &opened, &run).await;
-            }
+            let outdated = self.outdated(review).filter(|_| !stale);
             let done = lock(&self.0).open.get_mut(&review).is_none_or(|waiting| {
                 waiting.joining = waiting.wanted != wanted;
                 !waiting.joining
             });
-            if done {
-                break stale;
+            // Before the stop: its answer may come after the next run ended,
+            // which would then be done again.
+            if done && !stale {
+                self.test(host, review);
             }
-        };
-        if !stale {
-            self.test(host, review);
+            if let Some((opened, run)) = outdated {
+                stop_if_outdated(host, &opened, &run).await;
+            }
+            if done {
+                return;
+            }
         }
     }
 

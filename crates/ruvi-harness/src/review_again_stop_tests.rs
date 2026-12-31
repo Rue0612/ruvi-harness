@@ -5,9 +5,15 @@ use super::*;
 impl Fixture {
     /// The next stop, before any other run starts.
     async fn stopped(&mut self) -> Value {
+        self.stopping().await.0
+    }
+
+    /// Like [`Self::stopped`], but the daemon answers the stop only once the
+    /// sender is dropped.
+    async fn stopping(&mut self) -> (Value, std::sync::mpsc::Sender<()>) {
         loop {
             match self.calls.recv().await.unwrap() {
-                Call::Stop(params) => return params,
+                Call::Stop(params, answer) => return (params, answer),
                 Call::Saved => {}
                 Call::Proofs(_) | Call::Words(_) => panic!("nothing was stopped"),
             }
@@ -108,5 +114,22 @@ async fn changed_files_stop_what_tests_the_old_ones() {
     going.answer.send(cut_short()).unwrap();
     fx.asked(1).await.answer.send(green()).unwrap();
     fx.updated(1).await;
+    fx.quiet().await;
+}
+
+/// The daemon may answer the stop after the next run ended, which tested the
+/// files as they are.
+#[tokio::test]
+async fn a_late_answer_to_a_stop_tests_nothing_twice() {
+    let mut fx = Fixture::new();
+    fx.open("b", 1).await;
+    let going = fx.asked(1).await;
+    fx.open_ready(&[("a", 2)]).await;
+    fx.end(2, 1);
+    let (_, answer) = fx.stopping().await;
+    going.answer.send(cut_short()).unwrap();
+    fx.prove_green(1).await;
+    fx.quiet().await;
+    drop(answer);
     fx.quiet().await;
 }
