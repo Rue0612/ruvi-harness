@@ -1,4 +1,5 @@
-//! What stands at a path that an allowed command names.
+//! What stands at a path that an allowed command names, or that the project
+//! has for the user's plan.
 //!
 //! The agent can change the worktree at any moment, also while this looks. So
 //! each part of a path is opened from the one before, and no link is followed.
@@ -59,28 +60,56 @@ pub enum FileError {
 /// # Errors
 /// It is there, but no command may name it.
 pub fn look(root: &Path, path: &str) -> Result<Named, FileError> {
-    let mut dir = openat(
-        CWD,
-        root,
-        OFlags::DIRECTORY | OFlags::CLOEXEC,
-        Mode::empty(),
-    )
-    .map_err(io::Error::from)?;
     let (parents, name) = path.rsplit_once('/').unwrap_or(("", path));
-    for part in parents.split('/').filter(|part| !part.is_empty()) {
-        match open(&dir, part, DIRECTORY)? {
-            Some(next) => dir = next,
-            None => return Ok(Named::Missing),
-        }
-    }
+    let Some(dir) = directory(root, parents)? else {
+        return Ok(Named::Missing);
+    };
     let Some(file) = open(&dir, name, ANYTHING)? else {
         return Ok(Named::Missing);
     };
-    match FileType::from_raw_mode(fstat(&file).map_err(io::Error::from)?.st_mode) {
+    match kind(&file)? {
         FileType::Directory => Ok(Named::Directory),
         FileType::RegularFile => read(file.into()).map(Named::File),
         _ => Err(FileError::NotPlain),
     }
+}
+
+/// Opens the directory at `path`, from `root`. `None` when it isn't there.
+///
+/// # Errors
+/// It goes through a link, or what the system says.
+pub fn directory(root: &Path, path: &str) -> Result<Option<OwnedFd>, FileError> {
+    let flags = OFlags::DIRECTORY | OFlags::CLOEXEC;
+    let mut dir = openat(CWD, root, flags, Mode::empty()).map_err(io::Error::from)?;
+    for part in path.split('/').filter(|part| !part.is_empty()) {
+        match open(&dir, part, DIRECTORY)? {
+            Some(next) => dir = next,
+            None => return Ok(None),
+        }
+    }
+    Ok(Some(dir))
+}
+
+/// The first bytes of the file `name` in `dir`, at most `most`. `None` when
+/// it isn't there.
+///
+/// # Errors
+/// It is a link or not a plain file, or what the system says.
+pub fn start(dir: &OwnedFd, name: &str, most: u64) -> Result<Option<Vec<u8>>, FileError> {
+    let Some(file) = open(dir, name, ANYTHING)? else {
+        return Ok(None);
+    };
+    if kind(&file)? != FileType::RegularFile {
+        return Err(FileError::NotPlain);
+    }
+    let mut bytes = Vec::new();
+    File::from(file).take(most).read_to_end(&mut bytes)?;
+    Ok(Some(bytes))
+}
+
+fn kind(file: &OwnedFd) -> Result<FileType, FileError> {
+    let stat = fstat(file).map_err(io::Error::from)?;
+    Ok(FileType::from_raw_mode(stat.st_mode))
 }
 
 /// Opens `name` in `dir`. `None` when it isn't there.

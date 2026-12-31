@@ -54,7 +54,7 @@ The window opens on the change: removed lines, added lines, and three lines arou
 | Window | Only this time, always in this project, deny | `1`, `2`, `d` |
 | Window | Back to the card, which still waits | `<Esc>` |
 
-The request is also in the [pending list](pending.md), as `permission`, and the agent's card on the [map](agents-map.md) says `Needs you`.
+The request is also in the [pending list](pending.md), as `permission`, and the agent's card on the [map](project.md) says `Needs you`.
 
 ## Colors
 

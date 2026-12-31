@@ -1,6 +1,6 @@
 # 0113. The plan as a map and a board
 
-Accepted, 2026-12-29.
+Accepted, 2026-12-29. Its tab is replaced by [0128](./0128-one-tab-for-the-project.md); the copy of `TASKS.md` stays.
 
 **Decision:** `:Harness plan` shows the plan of the project ([0107](./0107-the-plan-of-a-project.md)) in a tab.
 - **One set of cards, seen in two ways:** a map with a card for each stage, which opens its tasks, and a board with a column for each status. Ruvi draws both and goes between them with `m` and `b` (Ruvi decision 0107). An older Ruvi shows only the map.

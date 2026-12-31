@@ -57,7 +57,7 @@ impl Runs {
     }
 
     /// Whether it runs without anyone calling it by name.
-    const fn on_its_own(self) -> bool {
+    pub(super) const fn on_its_own(self) -> bool {
         !matches!(self, Self::Script)
     }
 }

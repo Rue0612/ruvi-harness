@@ -8,6 +8,7 @@ fn map(tidy: bool) -> Cards {
     let node = |map: Value| json!({ "id": "a", "actions": [], "card": { "map": map } });
     Cards {
         nodes: vec![node(Value::Null), node(json!("P1"))],
+        tasks: std::collections::HashMap::new(),
         tidy: tidy.then(Tidy::default),
         ..Cards::default()
     }
@@ -114,6 +115,7 @@ fn tidy_does_not_stall_current_thread_runtime_timers() {
             agents: std::collections::HashMap::new(),
             elsewhere: std::collections::HashMap::new(),
             teams: std::collections::HashMap::new(),
+            tasks: std::collections::HashMap::new(),
             tidy: Some(tidy_state),
             socket: socket.into(),
         });
@@ -169,6 +171,7 @@ async fn the_keys_work_again_after_a_press_that_moves_nothing() {
         agents: std::collections::HashMap::new(),
         elsewhere: std::collections::HashMap::new(),
         teams: std::collections::HashMap::new(),
+        tasks: std::collections::HashMap::new(),
         tidy: Some(Tidy::default()),
         socket: PathBuf::from("/nowhere/daemon.sock").into(),
     });
@@ -191,6 +194,7 @@ fn open_map(flow: u64, tidy: Option<Tidy>) -> crate::agents_map::Open {
         elsewhere: std::collections::HashMap::new(),
         teams: std::collections::HashMap::new(),
         tidy,
+        tasks: std::collections::HashMap::new(),
         socket: PathBuf::from("/nowhere/daemon.sock").into(),
     }
 }

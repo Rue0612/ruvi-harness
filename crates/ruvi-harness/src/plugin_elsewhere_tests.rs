@@ -49,7 +49,9 @@ async fn it_says_where_the_agent_is_and_nothing_else() {
         .take(methods::UI_FLOW_OPEN, &json!({ "flow": FLOW }))
         .await;
     let mut nodes = map["nodes"].as_array().unwrap().iter();
-    let card = nodes.find(|node| node["title"] == "c-1").unwrap();
+    let card = nodes
+        .find(|node| node["card"]["lines"][0][0]["text"] == "c-1")
+        .unwrap();
     let went = ruvi.take(methods::UI_FLOW_FOCUS, &Value::Null).await;
     assert_eq!(went, json!({ "flow": FLOW, "node": card["id"] }));
 

@@ -7,8 +7,8 @@
 //! configured agent in its own worktree, inside the Zone A
 //! sandbox; `:harness prompt {id} {text}`, `:harness cancel {id}`,
 //! `:harness stop {id}` and `:harness running` drive it, `:harness chat`
-//! lists the chats, `:harness map` shows the agents, and
-//! `:harness plan` the project's plan. In plugin mode, commands
+//! lists the chats, and `:harness project` shows the project's agents, teams
+//! and plan. In plugin mode, commands
 //! forward over `daemon.sock` to [`ruvi_harnessd`]; [`run`] remains available
 //! for direct in-process callers and tests, without agents.
 
@@ -29,14 +29,14 @@ pub const COMMAND_NAME: &str = "Harness";
 pub const NEW_COMMAND_NAME: &str = "HarnessNew";
 /// The command that lists the worktrees in a window, which a key can run.
 pub const WORKTREES_COMMAND_NAME: &str = "HarnessWorktrees";
-/// The command that opens the map of agents, which a key can run.
-pub const MAP_COMMAND_NAME: &str = "HarnessMap";
+/// The command that opens the project's tab, which a key can run.
+pub const PROJECT_COMMAND_NAME: &str = "HarnessProject";
 /// The command that lists the chats, which a key can run.
 pub const CHAT_COMMAND_NAME: &str = "HarnessChat";
 /// Title prefix of the tab that `open` shows an agent's worktree in.
 const TAB_TITLE_PREFIX: &str = "Agent";
 /// The subcommands, in the order the usage message lists them.
-const SUBCOMMANDS: &str = "map, plan, teams, sign-in, notifications, notes, commands, new, list, open, checkpoint, remove, discard, start, prompt, chat, cancel, stop, running, usage, restart";
+const SUBCOMMANDS: &str = "project, teams, sign-in, notifications, notes, commands, new, list, open, checkpoint, remove, discard, start, prompt, chat, cancel, stop, running, usage, restart";
 
 /// Asks you whether an agent may run a tool: gets the daemon's
 /// `agent/confirm` params, returns `true` to allow it once (harness ADR
@@ -61,10 +61,9 @@ const CHAT_TAKES_NO_ID: &str = "chat takes no id: it lists the chats, and Enter 
 pub enum Subcommand {
     /// Open the project's chat (harness decision `0110`).
     Home,
-    /// Open the map of the running agents (harness decision `0023`).
-    Map,
-    /// Open the plan of the project (harness decision `0113`).
-    Plan,
+    /// Open the project's tab: teams, board and timeline (harness decision
+    /// `0128`).
+    Project,
     /// Open the project's teams (harness decision `0044`).
     Teams,
     /// Open the window of sign-ins, optionally on one configured agent.
@@ -116,8 +115,7 @@ impl Subcommand {
         !matches!(
             self,
             Self::Home
-                | Self::Map
-                | Self::Plan
+                | Self::Project
                 | Self::Teams
                 | Self::SignIn(_)
                 | Self::Notifications
@@ -178,8 +176,7 @@ pub fn parse(args: &str) -> Result<Subcommand, String> {
     // keep theirs.
     match sub.to_ascii_lowercase().as_str() {
         "" => Ok(Subcommand::Home),
-        "map" if rest.is_empty() => Ok(Subcommand::Map),
-        "plan" if rest.is_empty() => Ok(Subcommand::Plan),
+        "project" if rest.is_empty() => Ok(Subcommand::Project),
         "teams" if rest.is_empty() => Ok(Subcommand::Teams),
         "sign-in" if rest.is_empty() => Ok(Subcommand::SignIn(None)),
         "sign-in" => one("an agent name").map(|agent| Subcommand::SignIn(Some(agent))),
@@ -336,8 +333,7 @@ fn run_via_client(
             prompt_outcome(id, &send_prompt(client, project_root, prompt, confirm)?)
         }
         S::Home
-        | S::Map
-        | S::Plan
+        | S::Project
         | S::Teams
         | S::SignIn(_)
         | S::Notifications
@@ -472,8 +468,7 @@ fn run_in(
             }
         }
         S::Home
-        | S::Plan
-        | S::Map
+        | S::Project
         | S::Teams
         | S::SignIn(_)
         | S::Notifications
