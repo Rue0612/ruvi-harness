@@ -12,7 +12,7 @@ use ruvi_plugin_sdk::protocol::{
 use ruvi_plugin_sdk::tokio::host::Host;
 use serde_json::{Value, json};
 
-use crate::limits_rows::{Figure, Limits, Row, Screen, Whose, limits, pick, title};
+use crate::limits_rows::{Figure, Limits, Row, Screen, Whose, current_row, limits, pick, title};
 use crate::mode::{choices, view_key};
 use crate::models_view::ask;
 use crate::singleton_float::{self, FloatState};
@@ -24,7 +24,7 @@ const CHOOSE_KEY: &str = "<CR>";
 /// What it sends to go back.
 const BACK: &str = "back";
 /// Size of the window, in percent of the screen.
-const WIDTH: u8 = 70;
+const WIDTH: u8 = 88;
 const HEIGHT: u8 = 70;
 const TITLE: &str = "Spending limits";
 
@@ -53,6 +53,8 @@ struct Open {
     limits: Limits,
     /// Whose values are listed; `None` for the list of limits.
     at: Option<Whose>,
+    /// Which figure was last edited in the current sub-view, to keep focus on it.
+    focus: Option<Figure>,
     rows: Vec<Row>,
 }
 
@@ -64,11 +66,27 @@ impl Open {
         }
     }
 
+    /// Row index of the current cap in `pick()`, preferring the last-edited figure.
+    fn current_cap_row(&self) -> Option<usize> {
+        let whose = self.at?;
+        let order = match self.focus {
+            Some(Figure::Tokens) => [Figure::Tokens, Figure::Cost],
+            _ => [Figure::Cost, Figure::Tokens],
+        };
+        order.into_iter().find_map(|figure| {
+            let target = current_row(&self.limits, whose, figure)?;
+            self.rows.iter().position(|row| *row == target)
+        })
+    }
+
     /// The window as it is now, keeping what each line does.
     fn list(&mut self) -> View {
         let Screen { lines, rows } = self.screen();
         let selectable = choices(&rows, |row| *row == Row::Text);
         self.rows = rows;
+        let cursor = self
+            .current_cap_row()
+            .or_else(|| self.rows.iter().position(|row| *row != Row::Text));
         let mut keys = vec![view_key(CHOOSE_KEY, CHOOSE, "choose")];
         if self.at.is_some() {
             keys.push(view_key(&self.back, BACK, "back"));
@@ -80,6 +98,7 @@ impl Open {
             width: Some(WIDTH),
             height: Some(HEIGHT),
             list: true,
+            cursor,
             selectable: Some(selectable),
             keys,
             ..View::default()
@@ -148,6 +167,7 @@ impl LimitsView {
             agent,
             limits,
             at: None,
+            focus: None,
             rows: Vec::new(),
         };
         if let Some((view, cols)) = singleton_float::show(&self.open, host, open).await {
@@ -198,12 +218,18 @@ impl LimitsView {
         let shown = open.as_mut().filter(|o| o.view == view)?;
         let row = line.and_then(|line| shown.rows.get(line)).copied();
         match (action.as_str(), row) {
-            (CHOOSE, Some(Row::Open(whose))) => shown.at = Some(whose),
+            (CHOOSE, Some(Row::Open(whose))) => {
+                shown.at = Some(whose);
+                shown.focus = None;
+            }
             (CHOOSE, Some(Row::Pick(figure, cap))) => {
                 let whose = shown.at?;
                 return Some(Set { whose, figure, cap });
             }
-            (BACK, _) if shown.at.is_some() => shown.at = None,
+            (BACK, _) if shown.at.is_some() => {
+                shown.at = None;
+                shown.focus = None;
+            }
             _ => return None,
         }
         let update = UiUpdateParams {
@@ -236,7 +262,7 @@ impl LimitsView {
         };
         let update = self.lock().as_mut().map(|open| {
             open.limits = limits;
-            open.at = None;
+            open.focus = Some(set.figure);
             UiUpdateParams {
                 view: ViewId(open.view),
                 content: open.list(),
