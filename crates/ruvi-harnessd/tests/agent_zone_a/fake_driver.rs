@@ -21,7 +21,7 @@ use super::accepted::{is_accepted_prompt, read_code};
 use super::access;
 use super::chat::CHAT_PROMPT;
 use super::contracts::{is_shared_prompt, work_on_shared};
-use super::draft::{PROPOSE_PROMPT, propose};
+use super::draft::{self, PROPOSE_PROMPT, propose};
 use super::explain::EXPLAIN_ANSWER;
 use super::fixed_files::{TAMPER_PROMPT, tamper};
 use super::forms::{self, is_form_prompt, talk};
@@ -209,7 +209,8 @@ fn answer(msg: &Value, opened: &Value) -> String {
     match msg["params"]["prompt"].as_str() {
         Some(GIT_PROMPT) => look(),
         Some(TAMPER_PROMPT) => tamper(),
-        Some(PROPOSE_PROMPT) => propose(),
+        Some(PROPOSE_PROMPT | draft::TEAM_PLAN_PROMPT) => propose(),
+        Some(prompt) if prompt.contains(draft::WOKEN_PROMPT_START) => draft::mend(),
         Some(CHANGE_PROMPT) => change(tool_answer),
         Some(REMEMBER_PROMPT) => remember(opened),
         Some(TOLD_PROMPT) => told(opened),

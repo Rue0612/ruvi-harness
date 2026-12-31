@@ -13,7 +13,7 @@ Daemon, three zones, quotas, worktrees, driver agents, tool permission dialog, `
 - [ ] B. One team: a plan with owned pieces, contracts and tests that you approve; an agent for each ready piece; a shared map. Built and reachable, but off by default (`teams`) until a whole team is tried with a real model. Missing: on the map, pausing or stopping one agent, giving its piece to another and writing to all of them
 - [ ] Benchmark: one agent, uncoordinated agents, a queue and one orchestrator in charge; each role
 - [ ] C. Direct talk in fixed forms; accepted work reaches running agents. Done: both. Missing: the *settle* form for two agents that disagree. In a small comparison (eight conflicts) the fixed rule was enough: the owner of the function in the plan goes first. So it needs no judge
-- [ ] D. Several teams: queue for busy files, background joins, limits, roles, an orchestrator on call for each. Benchmark with and without it. Done: goals take turns on the same code, a warning when two goals fail together, a token limit per goal, teams for areas of the code, stopping a goal. Missing: the tester role (drawn, not approved), the reviewer role, the orchestrator and the benchmark
+- [ ] D. Several teams: queue for busy files, background joins, limits, roles, an orchestrator on call for each. Benchmark with and without it. Done: goals take turns on the same code, a warning when two goals fail together, a token limit per goal, teams for areas of the code, stopping a goal. The orchestrator is the project's chat: it plans teams and proposes a fix for a stuck task. Missing: the tester role (drawn, not approved), the reviewer role and the benchmark
 - [ ] E. Teams across two projects: both new versions tested together, provider merges first. On the map such a team has a folder of its own. How it works is not approved yet
 - [ ] After the Collective: send a message to an agent in the middle of its turn. Until then it waits for the turn to finish ([decision 0027](./docs/decisions/0027-messages-wait-for-the-turn.md))
 
@@ -35,7 +35,7 @@ Daemon, three zones, quotas, worktrees, driver agents, tool permission dialog, `
   2. The project chat that answers and renews its conversation. Done
   3. Agents opened from it, one line each ([decision 0117](./docs/decisions/0117-the-projects-chat-opens-agents.md)). Done
   4. Their questions in the chat ([decision 0118](./docs/decisions/0118-an-opened-agent-waits-for-your-yes.md)). Done
-  5. Team plans. **In progress**
+  5. Team plans, and the orchestrator that wakes when one of its tasks gets stuck ([decision 0139](./docs/decisions/0139-the-projects-chat-plans-teams.md)). Done
   6. Notes
   7. Measuring
 - [ ] One screen with everything that waits for you in a project or a team: you mark each answer and send the marked ones together. Approved

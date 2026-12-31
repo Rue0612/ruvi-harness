@@ -140,3 +140,19 @@ fn the_agent_hears_the_user() {
     assert!(told.starts_with("Change your draft plan goal-5: put both in one task\n"));
     assert!(told.contains("only `draft` set to `goal-5`"));
 }
+
+/// The AI of the project's chat writes no code, so the user's words have all
+/// that the agent it opens has to do.
+#[test]
+fn one_agent_of_the_projects_chat_gets_all_of_the_plan() {
+    let plan: Plan = serde_json::from_value(plan()).unwrap();
+    let told = for_one_agent(&plan);
+    assert!(told.starts_with(OPEN_ONE), "{told}");
+    assert!(told.contains(&plan.goal), "{told}");
+    for task in &plan.tasks {
+        assert!(told.contains(&format!("- {}: {}", task.id, task.goal)));
+        assert!(!told.contains(&task.test.code), "no agent sees its test");
+    }
+    assert_eq!(its_chat(PROJECT_CHAT), "The project's chat");
+    assert_eq!(its_chat("c-1"), "The chat with c-1");
+}

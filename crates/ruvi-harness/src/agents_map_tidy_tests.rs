@@ -47,17 +47,16 @@ fn a_map_without_teams_has_no_such_keys() {
     assert_eq!(actions(&none), [vec![], vec![]]);
 }
 
-#[test]
-fn tidy_does_not_stall_current_thread_runtime_timers() {
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn tidy_does_not_stall_current_thread_runtime_timers() {
     use std::io::{BufRead, BufReader, Write};
-    use std::sync::Arc;
-    use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-    use std::time::{Duration, Instant};
 
     use ruvi_harnessd::socket::{DEFAULT_SOCKET_NAME, DaemonSocket};
     use tokio::sync::mpsc;
 
     use crate::agents_map::Open;
+    use crate::agents_map::tests::{SHORT, busiest};
     use crate::team_together::Board;
 
     let mut board = Board::default();
@@ -101,61 +100,21 @@ fn tidy_does_not_stall_current_thread_runtime_timers() {
         }
     });
 
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_io()
-        .enable_time()
-        .build()
-        .unwrap();
-    runtime.block_on(async {
-        let (tx, _rx) = mpsc::unbounded_channel();
-        let host = Host::new(tx);
-        let agents_map = AgentsMap::default();
-        *agents_map.lock() = Some(Open {
-            flow: 1,
-            scopes: std::collections::HashMap::new(),
-            agents: std::collections::HashMap::new(),
-            elsewhere: std::collections::HashMap::new(),
-            teams: std::collections::HashMap::new(),
-            tasks: std::collections::HashMap::new(),
-            tidy: Some(tidy_state),
-            socket: socket.into(),
-        });
-
-        let stop = Arc::new(AtomicBool::new(false));
-        let ticks = Arc::new(AtomicUsize::new(0));
-        let max_gap_ms = Arc::new(AtomicU64::new(0));
-        let ticker = {
-            let stop = Arc::clone(&stop);
-            let ticks = Arc::clone(&ticks);
-            let max_gap_ms = Arc::clone(&max_gap_ms);
-            tokio::spawn(async move {
-                let mut interval = tokio::time::interval(Duration::from_millis(10));
-                interval.tick().await;
-                let mut last = Instant::now();
-                while !stop.load(Ordering::Relaxed) {
-                    interval.tick().await;
-                    let gap = u64::try_from(last.elapsed().as_millis()).unwrap_or(u64::MAX);
-                    max_gap_ms.fetch_max(gap, Ordering::Relaxed);
-                    ticks.fetch_add(1, Ordering::Relaxed);
-                    last = Instant::now();
-                }
-            })
-        };
-
-        agents_map.tidy(&host).await;
-        stop.store(true, Ordering::Relaxed);
-        ticker.await.unwrap();
-
-        assert!(
-            ticks.load(Ordering::Relaxed) >= 3,
-            "10 ms timer should keep firing while tidy runs off the runtime thread"
-        );
-        assert!(
-            max_gap_ms.load(Ordering::Relaxed) < 100,
-            "event loop stalled for {} ms during tidy",
-            max_gap_ms.load(Ordering::Relaxed)
-        );
+    let (tx, _rx) = mpsc::unbounded_channel();
+    let host = Host::new(tx);
+    let agents_map = AgentsMap::default();
+    *agents_map.lock() = Some(Open {
+        flow: 1,
+        scopes: std::collections::HashMap::new(),
+        agents: std::collections::HashMap::new(),
+        elsewhere: std::collections::HashMap::new(),
+        teams: std::collections::HashMap::new(),
+        tasks: std::collections::HashMap::new(),
+        tidy: Some(tidy_state),
+        socket: socket.into(),
     });
+    let most = busiest(agents_map.tidy(&host)).await;
+    assert!(most < SHORT, "the event loop was busy for {most:?}");
 }
 
 /// A map that is tidy already is not drawn again, so its keys have to go on

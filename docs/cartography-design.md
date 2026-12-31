@@ -4,7 +4,7 @@ Decided, 2026-12-17, and built. A local index of symbols, their links and their 
 
 ## 1. Parsing
 
-**`syn` `=3.0.10`, in a sandboxed helper, never in the daemon.** Repository source is hostile, and `syn` has no nesting limit and uses `unsafe`.
+**`syn` `=3.0.12`, in a sandboxed helper, never in the daemon.** Repository source is hostile, and `syn` has no nesting limit and uses `unsafe`.
 
 - Features: `full`, `parsing`, `printing`, `visit-mut`. `proc-macro2` adds `span-locations`, for line numbers. No new crate in `Cargo.lock`.
 - `syn` doesn't recover from errors. A file that doesn't parse is skipped and keeps its last good map.
@@ -74,7 +74,7 @@ The harness starts no language server. The plugin reads Ruvi's `editor/diagnosti
 1. Remove every `doc` attribute, at any depth. Comments are already gone.
 2. Turn the item into tokens with `quote::ToTokens`.
 3. Walk them: `Ident` `0x01, u32le(len), name`. `Punct` `0x02, char as u32le`, then `0x00` (`Alone`) or `0x01` (`Joint`). `Literal` `0x03, u32le(len), text`. `Group` `0x04, delimiter`, its tokens, `0x05`.
-4. Add the prefix `b"ruvi-symbol-hash\0ast1\0syn-3.0.10\0"` and hash with SHA-256.
+4. Add the prefix `b"ruvi-symbol-hash\0ast1\0syn-3.0.10\0"` and hash with SHA-256. The tag names the release that `ast1` was made with, and stays while a newer pinned release gives the same hashes.
 5. Write `sha256-ast1:<64 lowercase hex>`.
 
 Format, comments and docs don't change the hash. Any other token does. A rename or a move is a new symbol.
@@ -119,7 +119,7 @@ In memory only, for each repository, keyed by `(scheme, syn version, blob id)`, 
 
 ## 7. New crates
 
-`syn` `=3.0.10` and `proc-macro2` in the helper, `sha2` in `collective`. All were in `Cargo.lock` already.
+`syn` `=3.0.12` and `proc-macro2` in the helper, `sha2` in `collective`. All were in `Cargo.lock` already.
 
 ## 8. Languages
 

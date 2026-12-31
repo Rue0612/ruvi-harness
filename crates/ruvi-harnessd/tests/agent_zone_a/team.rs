@@ -27,7 +27,7 @@ const REVIEW_PROMPT: &str = "review: add a comment";
 /// that never is.
 pub const FIRST: &str = "first";
 const AFTER: &str = "after";
-const NEVER: &str = "never";
+pub const NEVER: &str = "never";
 /// Where the fake agent keeps which task it has.
 const TASK_FILE: &str = "task-name";
 /// A token only the tests' code has.

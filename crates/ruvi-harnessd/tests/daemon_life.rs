@@ -4,6 +4,7 @@
 
 use std::fs;
 use std::io::Read;
+use std::os::unix::net::UnixStream;
 use std::time::{Duration, Instant};
 
 use ruvi_harness_sandbox::SERVICES_ENV;
@@ -43,6 +44,8 @@ fn a_crash_does_not_keep_the_next_daemon_out() {
     let mut crashed = home.start(&[]);
     crashed.process.kill().unwrap();
     crashed.process.wait().unwrap();
+    // It may die after it opened a connection and before it said what for.
+    drop(UnixStream::connect(&home.service.path).unwrap());
     let next = home.start(&[]);
     assert_eq!(next.call("daemon/ping")["error"], Value::Null);
 }
