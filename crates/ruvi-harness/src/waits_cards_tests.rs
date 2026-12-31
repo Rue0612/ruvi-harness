@@ -20,8 +20,10 @@ fn request(id: &str, ask: Ask) -> Request {
         id: id.to_owned(),
         agent: "c-4".to_owned(),
         place: "Core · c-4 · steps".to_owned(),
-        ask,
-        answer: ("team/allow", json!({})),
+        what: What::Call {
+            ask,
+            answer: ("team/allow", json!({})),
+        },
     }
 }
 
@@ -102,8 +104,8 @@ fn a_request_is_whole_with_its_reason_and_nothing_chosen() {
 fn an_answer_is_a_mark_until_it_is_sent() {
     let all = all(vec![ask(&json!({})), ask(&json!({})), ask(&json!({}))]);
     let mut answers = Answers::new();
-    answers.insert("0".to_owned(), Answer::Marked(true));
-    answers.insert("1".to_owned(), Answer::Marked(false));
+    answers.insert("0".to_owned(), Answer::Marked(Choice::Allow));
+    answers.insert("1".to_owned(), Answer::Marked(Choice::Deny));
     let shown = draw(&all, &answers, Some(COLS));
     let lines = text(&shown);
     assert_eq!(lines[0], "Answer here  2 of 3 answered, nothing sent yet");
@@ -112,15 +114,15 @@ fn an_answer_is_a_mark_until_it_is_sent() {
     assert_eq!(waits, [false, false, true, true]);
     assert_eq!(key(&shown, SEND).unwrap().desc, "send 2");
 
-    answers.insert("0".to_owned(), Answer::Sending(true));
-    answers.insert("1".to_owned(), Answer::Sent(false));
+    answers.insert("0".to_owned(), Answer::Sending(Choice::Allow));
+    answers.insert("1".to_owned(), Answer::Sent(Choice::Deny));
     let why = "it doesn't wait any more".to_owned();
     answers.insert("2".to_owned(), Answer::Failed(why));
     let shown = draw(&all, &answers, Some(COLS));
     let lines = text(&shown);
     assert_eq!(lines[0], "Answer here  0 of 1 answered, nothing sent yet");
-    assert_eq!(lines[5], "Sending: allow once");
-    assert_eq!(lines[11], "Sent: deny");
+    assert_eq!(lines[5], "Sending: Allow once");
+    assert_eq!(lines[11], "Sent: Deny");
     assert_eq!(
         lines[17],
         "Your answer did not arrive: it doesn't wait any more"
@@ -211,4 +213,61 @@ fn it_covers_the_map_with_few_lines_too() {
     let view = draw(&Everything::default(), &Answers::new(), None);
     assert_eq!(view.kind, ViewKind::PanelRight);
     assert_eq!((view.width, view.height), (Some(100), Some(100)));
+}
+
+fn wants(command: Option<&str>) -> Everything {
+    let access = json!({ "id": "c-4", "repoRoot": "/p", "request": "r-1",
+        "why": "Count\u{202e} it.", "command": command });
+    let mut all = all(Vec::new());
+    all.requests = vec![Request {
+        id: "r".to_owned(),
+        agent: "c-4".to_owned(),
+        place: "Core · c-4".to_owned(),
+        what: What::Access(serde_json::from_value(access).unwrap()),
+    }];
+    all
+}
+
+fn marked(always: bool) -> Answers {
+    let command = Choice::Command(Allowed {
+        command: "./count.sh".to_owned(),
+        seen: "s".to_owned(),
+        always,
+    });
+    Answers::from([("r".to_owned(), Answer::Marked(command))])
+}
+
+#[test]
+fn who_asks_for_a_command_is_a_card_where_you_write_it() {
+    let all = wants(None);
+    let view = draw(&all, &Answers::new(), Some(COLS));
+    let lines = text(&view);
+    assert!(lines[1].starts_with("Asks for access"));
+    assert_eq!(lines[2], r"c-4 says: “Count\u202e it.”");
+    assert_eq!(lines[3], "Your answer:  w Write the command   d Deny");
+    assert!(
+        key(&view, ALLOW).is_none(),
+        "there is no command to allow yet"
+    );
+    assert_eq!(key(&view, WRITE).unwrap().key, "w");
+    assert!(key(&view, CHANGE).is_none());
+
+    let view = draw(&all, &marked(false), Some(COLS));
+    let lines = text(&view);
+    assert_eq!(lines[3].trim(), "You wrote: ./count.sh");
+    assert_eq!(lines[4], "✓ Only this time");
+    assert!(!view.cards[0].waits);
+    let lines = text(&draw(&all, &marked(true), Some(COLS)));
+    assert_eq!(lines[4], "✓ Always in this project");
+}
+
+#[test]
+fn a_command_that_changed_is_a_card_that_opens_the_change() {
+    let view = draw(&wants(Some("./gen.sh")), &Answers::new(), Some(COLS));
+    let lines = text(&view);
+    assert!(lines[1].starts_with("A command you allowed has changed"));
+    assert!(lines.iter().any(|line| line.trim() == "./gen.sh"));
+    assert!(lines.contains(&"Your answer:  s See the change   d Deny".to_owned()));
+    assert_eq!(key(&view, CHANGE).unwrap().key, "s");
+    assert!(key(&view, WRITE).is_none() && key(&view, ALLOW).is_none());
 }

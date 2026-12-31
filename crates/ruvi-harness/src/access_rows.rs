@@ -15,8 +15,8 @@ use crate::team_list::Access;
 /// Says whose the words are, so that they never read as the harness's own.
 pub const ITS_WORDS: &str = "Written by the agent. It is only text, nothing runs it:";
 /// Over a command that stopped, since a file of it is another one now.
-const HAS_CHANGED: &str = "A command you allowed has changed";
-const NOT_AS_ALLOWED: &str = "A file it names is not as it was when you allowed it.";
+pub const HAS_CHANGED: &str = "A command you allowed has changed";
+pub const NOT_AS_ALLOWED: &str = "A file it names is not as it was when you allowed it.";
 /// How a tab shows, which Ruvi would write as a code.
 const TAB: &str = "→   ";
 const LIMITS: &str = "Runs with no network and can only change the agent's worktree.";

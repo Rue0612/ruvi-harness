@@ -39,7 +39,7 @@ Daemon, three zones, quotas, worktrees, driver agents, tool permission dialog, `
 - [ ] One screen with everything that waits for you in a project or a team: you mark each answer and send the marked ones together. Approved
   1. The agent's reason comes with its call ([decision 0131](./docs/decisions/0131-the-reason-of-a-call.md)). Done
   2. The screen, with the calls that wait ([decision 0137](./docs/decisions/0137-one-window-for-everything-that-waits.md)). Done
-  3. Requests for access, with the command you write
+  3. Requests for access, with the command you write. Done
   4. Questions of a chat that you opened
 - [ ] Agents read the same code again less often, with a free measurement of where the tokens go that can be run again
 

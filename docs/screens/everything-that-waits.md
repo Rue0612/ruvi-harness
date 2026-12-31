@@ -15,34 +15,44 @@ To answer several agents in one place, without opening each chat. It opens with 
 | Title | The project or team, and how many things need you |
 | `Answer here` | How many requests have an answer that is not sent yet |
 | Card of a request | What it asks, and at the right its team, agent and task; the agent's reason as a quote, or `gave no reason`; the whole request in a box; your answer |
-| `Open one after the other` | A line for each thing that is answered somewhere else: `Access`, `Command` (one you allowed that changed), `Review`, `Plan`, `Stuck`, `Limit` and `Chat` |
+| Card of an agent that asks for access | Its reason as a quote; the command you wrote for it, in a box; your answer |
+| Card of a command you allowed that has changed | The command in a box; your answer |
+| `Open one after the other` | A line for each thing that is answered somewhere else: `Review`, `Plan`, `Stuck`, `Limit` and `Chat` |
 | Last line | The keys. `S` is there only when an answer is marked |
 
 ## States
 
 ### 1. Nothing is answered
 
-![Three requests with no answer](https://raw.githubusercontent.com/Rue0612/ruvi-media/c8ce53cd58989838078b631aaf33e897a49caff2/ruvi-harness/all-that-waits-window/open.png)
+![Four requests with no answer](https://raw.githubusercontent.com/Rue0612/ruvi-media/57d8732a09eee932740deaf2b9cd985bba22b8c6/ruvi-harness/all-that-waits-command/open.png)
 
-### 2. Two answers are marked, and nothing left
+### 2. Write the command
 
-![One allowed and one denied, not sent](https://raw.githubusercontent.com/Rue0612/ruvi-media/c8ce53cd58989838078b631aaf33e897a49caff2/ruvi-harness/all-that-waits-window/marked.png)
+`w` opens the same two windows as a request for access in a chat ([access.md](access.md)): you write the command, then you see it alone and say how long it is allowed. The answer is marked, not sent.
 
-### 3. An answer did not arrive
+![The field for the command, over the window](https://raw.githubusercontent.com/Rue0612/ruvi-media/57d8732a09eee932740deaf2b9cd985bba22b8c6/ruvi-harness/all-that-waits-command/write.png)
+
+![The command alone, and what to do with it](https://raw.githubusercontent.com/Rue0612/ruvi-media/57d8732a09eee932740deaf2b9cd985bba22b8c6/ruvi-harness/all-that-waits-command/allow.png)
+
+### 3. Two answers are marked, and nothing left
+
+![A command that you wrote and a call, both allowed and not sent](https://raw.githubusercontent.com/Rue0612/ruvi-media/57d8732a09eee932740deaf2b9cd985bba22b8c6/ruvi-harness/all-that-waits-command/marked.png)
+
+### 4. An answer did not arrive
 
 The others left the window. This one waits again.
 
-![A request with the reason of the failure](https://raw.githubusercontent.com/Rue0612/ruvi-media/c8ce53cd58989838078b631aaf33e897a49caff2/ruvi-harness/all-that-waits-window/failed.png)
+![A request with the reason of the failure](https://raw.githubusercontent.com/Rue0612/ruvi-media/57d8732a09eee932740deaf2b9cd985bba22b8c6/ruvi-harness/all-that-waits-command/failed.png)
 
-### 4. Too long to show
+### 5. Too long to show
 
 It can only be denied.
 
-![A request that can't be allowed](https://raw.githubusercontent.com/Rue0612/ruvi-media/c8ce53cd58989838078b631aaf33e897a49caff2/ruvi-harness/all-that-waits-window/too-long.png)
+![A request that can't be allowed](https://raw.githubusercontent.com/Rue0612/ruvi-media/57d8732a09eee932740deaf2b9cd985bba22b8c6/ruvi-harness/all-that-waits-command/too-long.png)
 
-### 5. One team
+### 6. One team
 
-![What waits in one team](https://raw.githubusercontent.com/Rue0612/ruvi-media/c8ce53cd58989838078b631aaf33e897a49caff2/ruvi-harness/all-that-waits-window/team.png)
+![What waits in one team](https://raw.githubusercontent.com/Rue0612/ruvi-media/57d8732a09eee932740deaf2b9cd985bba22b8c6/ruvi-harness/all-that-waits-command/team.png)
 
 With nothing left it says `Nothing waits for you here.`
 
@@ -53,6 +63,8 @@ With nothing left it says `Nothing waits for you here.`
 | Open the window | `p` on the map | `all_waits` |
 | Next card, the one before | `j`, `k` | Ruvi |
 | Mark to allow once, mark to deny. Again: take the mark off | `y`, `d` | `allow_call`, `deny_call` |
+| Write the command for an agent that asks for access | `w` | `write_command` |
+| See what changed in a command you allowed | `s` | `show_change` |
 | Send the marked answers | `S` | `send_answers` |
 | Open its chat, review or plan. The marks are forgotten | `<CR>` | Ruvi |
 | Close, and forget the marks | `q` | Ruvi |
@@ -78,5 +90,4 @@ A window with cards, a box in each card and a key line.
 
 ## Not built yet
 
-- Writing the command of a request for access here.
 - The questions of a chat that you opened, with the minutes left before they become a no.

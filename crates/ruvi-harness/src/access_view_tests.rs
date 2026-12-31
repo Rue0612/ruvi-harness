@@ -11,6 +11,14 @@ use crate::test_daemon::{Ruvi, fake_calls};
 const VIEW: u64 = 5;
 const COMMAND: &str = "./gen.sh --all";
 
+fn allowed(always: bool) -> Allowed {
+    Allowed {
+        command: COMMAND.to_owned(),
+        seen: "abc".to_owned(),
+        always,
+    }
+}
+
 type Asked = Arc<Mutex<Vec<Value>>>;
 
 fn daemon(dir: &Path, takes_it: bool) -> Asked {
@@ -28,9 +36,14 @@ fn answers(asked: &Asked) -> Vec<Value> {
 }
 
 async fn open(dir: &Path, ruvi: &mut Ruvi) -> (AccessView, JoinHandle<Answer>) {
+    open_that(dir, ruvi, Sends::Now).await
+}
+
+async fn open_that(dir: &Path, ruvi: &mut Ruvi, sends: Sends) -> (AccessView, JoinHandle<Answer>) {
     let view = AccessView::default();
     let (shown, host, socket) = (view.clone(), ruvi.host.clone(), dir.join("daemon.sock"));
-    let asking = tokio::spawn(async move { shown.ask(&host, socket.into(), access()).await });
+    let asking =
+        tokio::spawn(async move { shown.ask(&host, socket.into(), access(), sends).await });
     let opened = ruvi.take(methods::UI_OPEN, &json!({ "view": VIEW })).await;
     assert_eq!(opened["field"]["label"], LABEL);
     while view.lock().is_none() {
@@ -68,7 +81,7 @@ async fn the_daemon_gets_what_the_user_wrote_and_read() {
     assert!(view.key(&ruvi.host, &key("once", 0)));
     ruvi.take(methods::UI_UPDATE, &Value::Null).await;
     ruvi.take(methods::UI_CLOSE, &Value::Null).await;
-    assert_eq!(asking.await.unwrap(), Answer::Always(COMMAND.to_owned()));
+    assert_eq!(asking.await.unwrap(), Answer::Allowed(allowed(true)));
     let allow = json!({ "command": COMMAND, "seen": "abc", "always": true });
     let told = json!({
         "repoPath": "/p", "id": "claude-1", "request": "request-1", "allow": allow
@@ -131,7 +144,8 @@ async fn denying_sends_a_no() {
 async fn open_changed(dir: &Path, ruvi: &mut Ruvi) -> (AccessView, JoinHandle<Answer>, Value) {
     let view = AccessView::default();
     let (shown, host, socket) = (view.clone(), ruvi.host.clone(), dir.join("daemon.sock"));
-    let asking = tokio::spawn(async move { shown.ask(&host, socket.into(), changed()).await });
+    let asking =
+        tokio::spawn(async move { shown.ask(&host, socket.into(), changed(), Sends::Now).await });
     let opened = ruvi.take(methods::UI_OPEN, &json!({ "view": VIEW })).await;
     assert_eq!(opened.get("field"), None, "there is nothing to write");
     assert_eq!(opened["keys"], json!([]));
@@ -158,7 +172,7 @@ async fn a_command_that_changed_is_shown_at_once() {
     view.key(&ruvi.host, &key("always", line));
     ruvi.take(methods::UI_UPDATE, &Value::Null).await;
     ruvi.take(methods::UI_CLOSE, &Value::Null).await;
-    assert_eq!(asking.await.unwrap(), Answer::Always(COMMAND.to_owned()));
+    assert_eq!(asking.await.unwrap(), Answer::Allowed(allowed(true)));
     let allow = json!({ "command": COMMAND, "seen": "abc", "always": true });
     assert_eq!(answers(&asked)[0]["allow"], allow);
 }
@@ -183,4 +197,24 @@ async fn a_change_that_cant_be_shown_can_only_be_denied() {
     ruvi.take(methods::UI_CLOSE, &Value::Null).await;
     assert_eq!(asking.await.unwrap(), Answer::Denied);
     assert_eq!(answers(&asked)[0]["allow"], Value::Null);
+}
+
+/// Whoever opened the window sends what was chosen in it.
+#[tokio::test]
+async fn an_answer_for_later_is_told_to_nobody() {
+    let dir = tempfile::tempdir().unwrap();
+    let asked = daemon(dir.path(), true);
+    for (action, answer) in [
+        ("once", Answer::Allowed(allowed(false))),
+        ("deny", Answer::Denied),
+    ] {
+        let mut ruvi = Ruvi::new();
+        let (view, asking) = open_that(dir.path(), &mut ruvi, Sends::Later).await;
+        write(&view, &mut ruvi).await;
+        view.key(&ruvi.host, &key(action, 0));
+        ruvi.take(methods::UI_UPDATE, &Value::Null).await;
+        ruvi.take(methods::UI_CLOSE, &Value::Null).await;
+        assert_eq!(asking.await.unwrap(), answer);
+    }
+    assert_eq!(answers(&asked), [] as [Value; 0]);
 }
