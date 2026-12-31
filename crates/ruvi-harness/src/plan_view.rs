@@ -80,6 +80,11 @@ impl PlanView {
         teams.mark(&self.lock().read);
     }
 
+    /// Whether the user read the page with `hash`.
+    pub fn is_read(&self, hash: &str) -> bool {
+        self.lock().read.contains(hash)
+    }
+
     /// Opens `plan`, of the goal `name`, on the page of `task`.
     pub async fn show(
         &self,

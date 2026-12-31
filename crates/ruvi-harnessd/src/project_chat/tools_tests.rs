@@ -40,7 +40,7 @@ fn ask(tools: &ProjectChatTools, method: &str, params: &Value) -> Value {
 }
 
 #[test]
-fn it_reads_and_only_opens_agents() {
+fn it_reads_opens_agents_and_proposes_plans() {
     let fx = fixture();
     let chat = ChatKey::new(&fx.repo, PROJECT_CHAT).unwrap();
     let tools = ProjectChatTools::new(Arc::new(Everything), fx.sup.clone(), fx.repo.clone(), chat);
@@ -59,6 +59,7 @@ fn it_reads_and_only_opens_agents() {
             "repo_map",
             "list_files",
             "search_text",
+            "propose_team",
             "ruvi_help",
             "memory_search",
             own[0],

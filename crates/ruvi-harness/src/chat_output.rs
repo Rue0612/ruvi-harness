@@ -12,7 +12,7 @@ use ruvi_harnessd::agent_output::{
     CHUNK_LIMIT_BYTES, TURN_OUTPUT_LIMIT_BYTES, floor_char_boundary,
 };
 use ruvi_harnessd::backend::permission::cut_chars;
-use ruvi_harnessd::project_chat::opened::OPENED_OUTPUT;
+use ruvi_harnessd::project_chat::opened::{OPENED_OUTPUT, WOKE_OUTPUT};
 use ruvi_harnessd::project_chat::{PROJECT_CHAT, TITLE};
 use ruvi_harnessd::spend_format::{TurnSpendSummary, format_turn_spend};
 use serde::Deserialize;
@@ -183,6 +183,10 @@ impl TurnOutput {
         if kind == OPENED_OUTPUT {
             // Few and short, and the chat has to show each.
             return Some(vec![opened(raw)?]);
+        }
+        if kind == WOKE_OUTPUT {
+            let why = cut_chars(&one_line(raw), LINE_CHARS);
+            return Some(vec![ChatOut::Block(ChatBlockKind::Notice, why)]);
         }
         if self.limited {
             return None;

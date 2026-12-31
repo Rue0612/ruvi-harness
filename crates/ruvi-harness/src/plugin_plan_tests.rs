@@ -194,3 +194,19 @@ async fn start_plan_falls_back_to_startup_defaults_when_limit_list_fails() {
     let message = asked["message"].as_str().unwrap();
     assert!(message.contains(&expected), "{message}");
 }
+
+/// The AI of the project's chat writes no code, so the user's words have all
+/// that the agent it opens has to do.
+#[test]
+fn one_agent_of_the_projects_chat_gets_all_of_the_plan() {
+    let plan: Plan = serde_json::from_value(plan()).unwrap();
+    let told = for_one_agent(&plan);
+    assert!(told.starts_with(OPEN_ONE), "{told}");
+    assert!(told.contains(&plan.goal), "{told}");
+    for task in &plan.tasks {
+        assert!(told.contains(&format!("- {}: {}", task.id, task.goal)));
+        assert!(!told.contains(&task.test.code), "no agent sees its test");
+    }
+    assert_eq!(its_chat(PROJECT_CHAT), "The project's chat");
+    assert_eq!(its_chat("c-1"), "The chat with c-1");
+}

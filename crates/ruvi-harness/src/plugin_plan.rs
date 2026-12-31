@@ -4,6 +4,7 @@
 
 use std::fmt::Write as _;
 
+use ruvi_harnessd::project_chat::PROJECT_CHAT;
 use ruvi_harnessd::spend_format::{format_tokens, format_usd};
 use ruvi_plugin_sdk::protocol::Level;
 use serde_json::json;
@@ -24,6 +25,10 @@ use crate::team_map_drafts::{REFUSE, START};
 const ALONE: &str = "alone";
 /// What that agent is told, in the user's name: they picked it.
 const DO_IT_ALONE: &str = "One agent, no team: do all the work of your plan yourself.";
+/// The same, for the project's chat: its AI writes no code, so it opens the
+/// agent, which gets this message.
+const OPEN_ONE: &str = "One agent, no team: open one agent with `open_agent` that does all of \
+                        this plan. I read it and said yes to it:";
 /// Told when the plan is another one now.
 const CHANGED: &str = "the plan changed meanwhile; read it again";
 
@@ -35,6 +40,39 @@ fn wants(id: &str, words: &str) -> String {
          Read it first, since I may have edited it: `propose_team` with only `draft` set to \
          `{id}`. Then send the whole new text in `plan`, with the same `draft`."
     )
+}
+
+/// How the user knows the chat of the agent `id`.
+fn its_chat(id: &str) -> String {
+    if id == PROJECT_CHAT {
+        "The project's chat".to_owned()
+    } else {
+        format!("The chat with {id}")
+    }
+}
+
+/// How the user knows the agent `id`.
+fn agent_name(id: &str) -> &str {
+    if id == PROJECT_CHAT {
+        "the project's chat"
+    } else {
+        id
+    }
+}
+
+/// What the project's chat is told, with all that its agent has to do.
+fn for_one_agent(plan: &Plan) -> String {
+    let mut text = format!("{OPEN_ONE}\n\n{}\n", plan.goal);
+    for rule in &plan.conventions {
+        let _ = write!(text, "\nRule: {rule}");
+    }
+    for task in &plan.tasks {
+        let _ = write!(text, "\n- {}: {}", task.id, task.goal);
+        if !task.owns.is_empty() {
+            let _ = write!(text, " (changes {})", task.owns.join(", "));
+        }
+    }
+    text
 }
 
 impl Doing {
@@ -55,6 +93,10 @@ impl Doing {
         };
         let task = self.about.task.as_ref().map(|task| task.id.as_str());
         let about = (self.about.name.clone(), task);
+        self.show_pages(plan, about).await;
+    }
+
+    pub(super) async fn show_pages(&self, plan: Plan, about: (String, Option<&str>)) {
         let keys = self.config.keys.clone();
         let pages = &self.map.plans;
         pages.show(&self.host, &self.chats, plan, about, keys).await;
@@ -162,13 +204,14 @@ impl Doing {
                 let called = self.call("team/approve", named).await;
                 self.tell(called).await;
             }
-            Some(ALONE) => self.alone(draft).await,
+            Some(ALONE) => self.alone(draft, &plan).await,
             _ => {}
         }
     }
 
     /// The plan goes, and the agent that wrote it does the work in its chat.
-    async fn alone(self, draft: Draft) {
+    /// The project's chat opens an agent for it.
+    async fn alone(self, draft: Draft, plan: &Plan) {
         let target = self.writer(&draft);
         let (host, chats, start) = (self.host.clone(), self.chats.clone(), self.start.clone());
         open_chat(host, chats, target.clone(), start).await;
@@ -180,9 +223,13 @@ impl Doing {
         if let Err(problem) = self.call("team/refuse", named).await {
             return self.warn(problem).await;
         }
-        let words = format!("{DO_IT_ALONE} ({})", self.about.goal);
-        self.chats
-            .say(&self.host, &target, words, Some(Mode::Build));
+        let (words, mode) = if target.is_project() {
+            (for_one_agent(plan), None)
+        } else {
+            let words = format!("{DO_IT_ALONE} ({})", self.about.goal);
+            (words, Some(Mode::Build))
+        };
+        self.chats.say(&self.host, &target, words, mode);
     }
 
     pub(super) async fn refuse_plan(self) {
@@ -192,8 +239,9 @@ impl Doing {
         let question = question(
             "Refuse this plan?",
             &format!(
-                "{}\n\nIt leaves the map, and nothing starts. The chat with {} stays.",
-                self.about.name, draft.by
+                "{}\n\nIt leaves the map, and nothing starts. {} stays.",
+                self.about.name,
+                its_chat(&draft.by)
             ),
             &[(NOTHING, "Not now"), (REFUSE, "Refuse the plan")],
         );
@@ -227,7 +275,8 @@ impl Doing {
             self.map.focus(&self.host).await;
         }
         if self.chats.say(&self.host, &target, message, None) {
-            let told = format!("asked {}; the plan changes here when it is done", draft.by);
+            let who = agent_name(&draft.by);
+            let told = format!("asked {who}; the plan changes here when it is done");
             show(&self.host, true, Level::Info, told).await;
         }
     }

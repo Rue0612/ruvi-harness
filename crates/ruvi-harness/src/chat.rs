@@ -490,7 +490,7 @@ use asks::InTeam;
 pub use asks::{STEP, TEAM_ALLOW, one_line, team_place};
 pub use locate::{is_running, locate};
 use locate::{open_file, tell};
-pub use open_agents::AGENT_ALLOW;
+pub use open_agents::{AGENT_ALLOW, PlanLine};
 
 #[cfg(test)]
 #[path = "chat_tests.rs"]
