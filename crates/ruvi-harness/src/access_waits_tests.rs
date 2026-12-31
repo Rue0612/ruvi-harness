@@ -15,18 +15,37 @@ fn each_request_of_the_project_is_listed_and_found() {
         "access": [access("/p", "c-5"), access("/p", "c-1"), access("/other", "c-1")],
     }))
     .unwrap();
-    let all = listed(&teams, Path::new("/p"));
+    let opened = OpenedAgents::default();
+    opened.set(
+        serde_json::from_value(json!([
+            { "id": "c-7", "repoRoot": "/p", "state": "waiting", "files": 0,
+                "asks": [{ "tool": "Bash", "summary": "ls", "input": "{}", "hash": "h" }] },
+            { "id": "c-8", "repoRoot": "/other", "state": "waiting", "files": 0,
+                "asks": [{ "tool": "Bash", "hash": "h" }] },
+        ]))
+        .unwrap(),
+    );
+    let all = listed(&teams, &opened, Path::new("/p"));
     let shown: Vec<_> = all
         .iter()
         .map(|(item, _)| (&*item.kind, &*item.text, &*item.place))
         .collect();
     let said = "Asks for access: a b";
-    assert_eq!(shown, [(KIND, said, "Servers › c-5"), (KIND, said, "c-1")]);
-    for (item, access) in &all {
-        assert_eq!(find(&teams, &item.id).as_ref(), Some(access));
-    }
-    assert_eq!(find(&teams, "request-1"), None);
-    let mut stopped = all[0].1.clone();
+    let call = (KIND, "Allow Bash? ls", "c-7");
+    assert_eq!(
+        shown,
+        [(KIND, said, "Servers › c-5"), (KIND, said, "c-1"), call]
+    );
+    let about: Vec<_> = all
+        .iter()
+        .map(|(_, asks)| (&*asks.agent.1, &*asks.about))
+        .collect();
+    assert_eq!(
+        about,
+        [("c-5", "request-1"), ("c-1", "request-1"), ("c-7", "h")]
+    );
+    assert_ne!(all[0].0.id, all[1].0.id);
+    let mut stopped = teams.access[0].clone();
     stopped.command = Some("./gen.sh".to_owned());
     assert_eq!(text(&stopped), "Changed: ./gen.sh");
 }

@@ -283,11 +283,12 @@ impl Supervisor {
             .map_err(err_code(AGENT_ERROR))
     }
 
-    /// What the agent hears before anything else: the rules, when its
-    /// conversation starts, and what happened to a chat that goes on.
+    /// What the agent hears before anything else: how to ask and the rules,
+    /// when its conversation starts, and what happened to a chat that goes on.
     fn told_at_start(&self, start: &Start<'_>) -> Result<Option<String>, RpcError> {
         let mut told = Vec::new();
         if start.is_new_talk() {
+            told.push(agent_rules::SAY_WHY.to_owned());
             told.extend(self.rules(start.store, start.saved)?);
         }
         if let Some(reads) = &start.reads {
@@ -455,7 +456,7 @@ fn chat_of(info: &AgentInfo, resume: Option<&Chat>) -> Chat {
         works_for: resume.map_or_else(WorksFor::default, |chat| chat.works_for),
         plan_task: resume.and_then(|chat| chat.plan_task.clone()),
         talk: resume.map_or_else(Talk::default, |chat| chat.talk),
-        opened: resume.and_then(|chat| chat.opened),
+        opened: resume.and_then(|chat| chat.opened.clone()),
     }
 }
 

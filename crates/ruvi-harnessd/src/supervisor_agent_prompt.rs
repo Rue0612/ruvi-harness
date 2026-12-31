@@ -42,6 +42,10 @@ pub(crate) struct AgentPromptParams {
     /// the turn.
     #[serde(default)]
     pub(crate) marked: Vec<MarkedMessage>,
+    /// The id of the goal the message is about, only in the project's chat
+    /// (decision `0130`). Without one it is about the whole project.
+    #[serde(default)]
+    pub(crate) goal: Option<String>,
     /// Image files the user sends with the message.
     #[serde(default)]
     pub(crate) images: Vec<PathBuf>,
