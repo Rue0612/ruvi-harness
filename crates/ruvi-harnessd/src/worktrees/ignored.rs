@@ -13,6 +13,7 @@ use ruvi_harness_sandbox::plain_file;
 
 use super::{WorktreeError, WorktreeStore};
 use crate::computer;
+use crate::git::run_in_time;
 use crate::service_dirs::SERVICE_DATA_ENV;
 
 /// The setting that names a file with more ignore rules.
@@ -50,7 +51,11 @@ impl WorktreeStore {
     pub(super) fn ignore_file(&self) -> Result<Option<PathBuf>, WorktreeError> {
         let service = in_a_sandbox();
         let git = self.repo();
-        if git.run(&["config", "--get", EXCLUDES_FILE]).is_ok() {
+        let is_named = match git.run(&["config", "--get", EXCLUDES_FILE]) {
+            Err(err) if err.is_late() => return Err(err.into()),
+            found => found.is_ok(),
+        };
+        if is_named {
             let named = git.run(&["config", "--type=path", "--get", EXCLUDES_FILE])?;
             if named.is_empty() {
                 // For git too, that is no file.
@@ -112,12 +117,11 @@ fn seen(file: PathBuf) -> Result<PathBuf, WorktreeError> {
 /// Asked for in the project at `repo_root`, since their configuration can depend
 /// on where it is.
 fn global_ignore_file(repo_root: &Path) -> Result<Option<PathBuf>, WorktreeError> {
-    let listed = computer::program("git")?
-        .arg("-C")
-        .arg(repo_root)
-        .args(["config", "--show-scope", "--includes", "--type=path", "-z"])
-        .args(["--get-all", EXCLUDES_FILE])
-        .output()?;
+    let args = ["config", "--show-scope", "--includes", "--type=path", "-z"];
+    let args = [&args[..], &["--get-all", EXCLUDES_FILE]].concat();
+    let mut git = computer::program("git")?;
+    git.arg("-C").arg(repo_root).args(&args);
+    let listed = run_in_time(&mut git, &args, None)?;
     match listed.status.code() {
         Some(0) => {
             if let Some(named) = last_of_the_user(&listed.stdout) {

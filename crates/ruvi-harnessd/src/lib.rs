@@ -45,6 +45,7 @@ pub mod agent_memory_propose;
 pub mod agent_memory_search;
 pub mod agent_output;
 pub mod agent_output_read;
+mod agent_reason;
 pub mod agent_rules;
 pub mod agent_shell_cargo;
 pub mod agent_shell_cargo_zone;
@@ -108,6 +109,7 @@ pub mod file_lock;
 pub mod git;
 pub mod git_config;
 pub mod git_reader;
+mod git_run;
 pub mod hidden_chars;
 pub mod join;
 #[cfg(unix)]
@@ -185,6 +187,8 @@ mod supervisor_models;
 mod supervisor_mutants;
 #[cfg(unix)]
 mod supervisor_open_agent;
+#[cfg(unix)]
+mod supervisor_opened_ask;
 #[cfg(unix)]
 mod supervisor_plan;
 #[cfg(unix)]

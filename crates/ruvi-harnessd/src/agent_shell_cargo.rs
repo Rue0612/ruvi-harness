@@ -16,7 +16,7 @@ use collective::compact::libtest::compact_test_output;
 use collective::compact::stopped::{error_lines, misses_crate};
 use ruvi_harness_sandbox::{
     CargoOutputKind, CargoShimDecision, ConsoleDecision, ConsolePolicyBroker, ConsoleRequest,
-    ExecutionMode, RunStop, classify_cargo,
+    ExecutionMode, MAX_ZONE_C_OUTPUT_BYTES, RunStop, classify_cargo,
 };
 use serde_json::{Value, json};
 
@@ -213,6 +213,9 @@ pub(crate) const MISSING_CRATE: &str = "a crate is not downloaded, and commands 
 pub(crate) fn stopped_without_crate(run: &ConsoleRun) -> bool {
     run.exit_code.is_some_and(|code| code != 0)
         && run.stdout.trim().is_empty()
+        // The end of a longer one is cut, and that is where Cargo says why it
+        // stopped.
+        && run.stderr.len() < MAX_ZONE_C_OUTPUT_BYTES
         && misses_crate(&run.stderr)
 }
 

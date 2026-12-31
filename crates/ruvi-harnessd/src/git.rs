@@ -3,20 +3,23 @@
 //! Every call disables repository hooks and `core.fsmonitor`, never enters
 //! submodules, reads no global config, never prompts, and returns git's trimmed stdout or a [`GitError`]
 //! with its stderr. A repository whose own config names a program gets no
-//! call at all (see [`crate::git_config`]). Calls that touch an agent's worktree name its git
+//! call at all (see [`crate::git_config`]). A call that does not end in time is
+//! stopped (see `git_run.rs`). Calls that touch an agent's worktree name its git
 //! directory and work tree explicitly (see [`Git::in_worktree`]): the `.git`
 //! file inside a worktree is written by the agent, so it is never trusted to
 //! say where the repository is.
 
 use std::ffi::OsString;
-use std::io::{self, Write as _};
+use std::io;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::process::{Command, Output};
 
 pub use ruvi_harness_sandbox::NO_GLOBAL_CONFIG;
 
 use crate::computer;
 use crate::git_config::{LIST_ARGS, ProgramSetting, program_setting};
+use crate::git_run;
+pub use crate::git_run::Late;
 
 /// `core.hooksPath` while the harness runs git: repository hooks never run.
 const NO_HOOKS: &str = "core.hooksPath=/dev/null";
@@ -68,9 +71,25 @@ pub enum GitError {
         /// What git printed on stderr, or why it could not run.
         message: String,
     },
+    /// Git did not end in time, so it was stopped, and answered nothing.
+    #[error("git {command} was stopped: {why}")]
+    Late {
+        /// The git command.
+        command: String,
+        /// What it did wrong.
+        why: Late,
+    },
     /// Git was not started, because the repository's config names a program.
     #[error(transparent)]
     Refused(#[from] ProgramSetting),
+}
+
+impl GitError {
+    /// Whether git was stopped before it could answer. A call that asks
+    /// something with its exit status has no answer then, not even a no.
+    pub(crate) const fn is_late(&self) -> bool {
+        matches!(self, Self::Late { .. })
+    }
 }
 
 /// Where a git command runs.
@@ -207,7 +226,7 @@ impl Git {
             command.envs(index.iter().map(|index| (INDEX_ENV, index)));
         }
         command.envs(env.iter().copied());
-        output_with(&mut command, input).map_err(|e| could_not_run(args, &e))
+        run_in_time(&mut command, args, input)
     }
 
     /// Runs `git <args>` with extra environment variables; returns its
@@ -277,6 +296,21 @@ impl Git {
     }
 }
 
+/// Runs `command`, a git with `args`, to its end, with `input` as its
+/// standard input when given. One that does not end in time is stopped.
+pub(crate) fn run_in_time(
+    command: &mut Command,
+    args: &[&str],
+    input: Option<&str>,
+) -> Result<Output, GitError> {
+    git_run::run(command, input, limits())
+        .map_err(|e| could_not_run(args, &e))?
+        .map_err(|why| GitError::Late {
+            command: args.first().copied().unwrap_or_default().to_owned(),
+            why,
+        })
+}
+
 fn could_not_run(args: &[&str], why: &io::Error) -> GitError {
     GitError::Failed {
         command: args.first().copied().unwrap_or_default().to_owned(),
@@ -292,22 +326,17 @@ fn failure(args: &[&str], output: &Output) -> GitError {
     }
 }
 
-/// Runs `command` to its end, with `input` as its standard input when given.
-fn output_with(command: &mut Command, input: Option<&str>) -> io::Result<Output> {
-    let Some(input) = input else {
-        return command.output();
-    };
-    let mut child = command
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()?;
-    if let Some(mut stdin) = child.stdin.take() {
-        // A command that stopped early says why on stderr.
-        let _ = stdin.write_all(input.as_bytes());
-    }
-    child.wait_with_output()
+/// How long each call may take.
+#[cfg(not(test))]
+fn limits() -> git_run::Limits {
+    git_run::LIMITS
 }
+
+#[cfg(test)]
+use tests::limits;
+#[cfg(test)]
+#[path = "git_tests.rs"]
+pub(crate) mod tests;
 
 #[cfg(test)]
 pub(crate) mod trace {
