@@ -24,6 +24,7 @@ use crate::models_rows::Choice;
 use crate::models_view::{Asked, For, ModelsView, Who, ask};
 use crate::notes_view::{NOTES, NotesView};
 use crate::notices_view::{NOTICES, NoticesView};
+use crate::roadmap_keep::KeepView;
 use crate::team_waits::TeamWaits;
 use crate::waits_view::WaitsView;
 
@@ -38,6 +39,8 @@ pub(super) struct Windows {
     pub(super) waits: WaitsView,
     /// The notes that the project keeps.
     pub(super) notes: NotesView,
+    /// Where work goes in the plan.
+    pub(super) keep: KeepView,
 }
 
 impl Plugin {
@@ -93,6 +96,7 @@ impl Plugin {
         self.windows.limits.closed(params);
         self.windows.notices.closed(params);
         self.windows.waits.closed(params);
+        self.windows.keep.closed(params);
         self.commands_closed(params);
         self.teams.view_closed(params);
         self.code_map.view_closed(params);
@@ -138,6 +142,9 @@ impl Plugin {
         }
         if let Some(pressed) = self.windows.waits.key(&self.host, &params) {
             return self.waits_pressed(pressed);
+        }
+        if let Some(picked) = self.windows.keep.key(&self.host, &params) {
+            return self.save_in_plan(picked);
         }
         let commands = &self.windows.commands;
         if self.windows.notes.key(&self.host, &params) {

@@ -344,7 +344,7 @@ impl Plugin {
     }
 
     /// Takes a `chat/map`: shows the map, on the card of the chat's agent
-    /// when it has one, or of the agent whose line is selected.
+    /// when it has one, or of the agent whose line is selected (decision `0133`).
     pub(super) fn chat_map(&self, params: Value) {
         let Ok(ChatMapParams { tab, block }) = serde_json::from_value(params) else {
             return;
@@ -352,16 +352,16 @@ impl Plugin {
         if let Some(line) = block.and_then(|block| self.chats.plan_at(tab.0, block)) {
             return self.show_plan(line);
         }
-        if let Some((root, id)) = block.and_then(|block| self.chats.agent_at(tab.0, block)) {
-            let root = root.canonicalize().unwrap_or(root);
-            self.show_map(|map, host| async move { map.go_to_agent(&host, &root, &id).await });
-            return;
+        let line = block.and_then(|block| self.chats.agent_at(tab.0, block));
+        let its = self.chats.in_tab(tab.0).filter(|_| line.is_none());
+        if let Some(about) = its.as_ref().and_then(|agent| self.waits.about(agent)) {
+            return self.show_card(about);
         }
-        let agent = self.chats.in_tab(tab.0);
-        match agent.and_then(|agent| self.waits.about(&agent)) {
-            Some(about) => self.show_card(about),
-            None => self.open_project_map(),
-        }
+        let Some((root, id)) = line.or(its) else {
+            return self.open_project_map();
+        };
+        let root = root.canonicalize().unwrap_or(root);
+        self.show_map(|map, host| async move { map.go_to_agent(&host, &root, &id).await });
     }
 
     fn show_card(&self, about: OnTeam) {

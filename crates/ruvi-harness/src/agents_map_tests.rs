@@ -41,6 +41,16 @@ fn daemon(dir: &Path, answers: Vec<(Value, Value)>) {
                 let _ = writeln!(stream, "{answer}");
                 continue;
             }
+            if request["method"] == "roadmap/decisions" {
+                let one = json!({ "number": "0001", "title": "One", "path": "docs/decisions/0001-one.md" });
+                let answer = json!({ "decisions": [one], "more": 0 });
+                let _ = writeln!(
+                    stream,
+                    "{}",
+                    json!({ "id": request["id"], "result": answer })
+                );
+                continue;
+            }
             let Some((seen, answer)) = iter.next() else {
                 held.push(stream);
                 continue;
@@ -154,6 +164,11 @@ async fn the_map_follows_the_daemon_until_it_closes() {
     let read = json!({ "flow": FLOW, "node": task["id"], "action": READ_TASK });
     let text = Chosen::Read("Fix it".to_owned());
     assert_eq!(rig.map.action(&read), Some(text));
+
+    let one = nodes.iter().find(|node| node["title"] == "One").unwrap();
+    let open = json!({ "flow": FLOW, "node": one["id"], "action": OPEN });
+    let file = Chosen::File("/p/docs/decisions/0001-one.md".into());
+    assert_eq!(rig.map.action(&open), Some(file));
 
     // Asking again goes to the open one.
     let again = rig.open();

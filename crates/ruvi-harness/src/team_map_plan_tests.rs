@@ -8,6 +8,7 @@ use serde_json::Value;
 use super::*;
 use crate::agents_map_cards::Cards;
 use crate::roadmap_cards::IMPORT;
+use crate::roadmap_keep::{KEEP, Worker};
 use crate::team_list::Teams;
 use crate::team_map::{Scene, cards};
 use crate::team_places::Places;
@@ -229,4 +230,49 @@ fn a_task_without_an_id_never_has_the_card_of_another() {
     ]);
     let map = draw(&plan, &teams(&[]), &[]);
     assert_ne!(titled(&map, "Do T1")["id"], titled(&map, "Do T2")["id"]);
+}
+
+fn keeps(node: &Value) -> Option<&str> {
+    let actions = node["actions"].as_array().unwrap();
+    let keep = actions.iter().find(|action| action["id"] == KEEP)?;
+    assert_eq!(keep["key"], "K");
+    keep["label"].as_str()
+}
+
+#[test]
+fn only_a_card_that_someone_works_on_changes_its_task() {
+    let plan = plan(&[
+        task("T1", "doing", json!({})),
+        task("T2", "free", json!({})),
+        task("T3", "done", json!({})),
+    ]);
+    let agents = [
+        agent("c-1", "working", Some("id-T1")),
+        agent("c-2", "working", None),
+    ];
+    let goals = teams(&[goal("g", "running", &["ui"], None)]);
+    let map = draw(&plan, &goals, &agents);
+    assert_eq!(keeps(titled(&map, "Do T1")), Some("change its task"));
+    assert_eq!(keeps(titled(&map, "Said to c-2")), Some("keep in the plan"));
+    assert_eq!(keeps(titled(&map, "Do T2")), None);
+
+    let its = |title: &str| {
+        let id = titled(&map, title)["id"].as_str().unwrap();
+        &map.keeps.works[id]
+    };
+    assert_eq!(its("Do T1").task.as_deref(), Some("id-T1"));
+    let new = its("Said to c-2");
+    assert_eq!(new.worker, Worker::Agent("c-2".to_owned()));
+    assert_eq!(new.name.as_deref(), Some("Said to c-2"));
+    assert_eq!(new.team, None);
+    let team = its("Goal g");
+    assert_eq!(team.worker, Worker::Goal("g".to_owned()));
+    assert_eq!(
+        team.team.as_deref(),
+        Some("ui"),
+        "it is the goal's only team"
+    );
+
+    let free: Vec<_> = map.keeps.free.iter().map(|task| &*task.id).collect();
+    assert_eq!(free, ["id-T2"], "nobody works on it, and it is not done");
 }

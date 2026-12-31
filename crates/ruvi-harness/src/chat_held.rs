@@ -45,7 +45,10 @@ impl Chats {
         let (after, reached) = match held {
             Held::SignedOut(reached) => (self.sign_in_again(host, place, reached).await, reached),
             Held::Lost => (self.ask_to_start_over(host, place).await, Reached::Start),
-            Held::PlanIsOut(reached) => (self.ask_about_plan(host, place, reached).await, reached),
+            Held::PlanIsOut(reached) => (
+                Box::pin(self.ask_about_plan(host, place, reached)).await,
+                reached,
+            ),
         };
         let next = match reached {
             Reached::Start => sent,
