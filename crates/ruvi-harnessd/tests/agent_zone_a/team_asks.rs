@@ -21,6 +21,8 @@ pub const TOOL: &str = "Bash";
 /// Its input. The driver counts how often it ran it.
 pub const COMMAND: &str = "echo ran >> runs";
 pub const RUNS: &str = "runs";
+/// What the driver's agent writes right before it.
+pub const REASON: &str = "To see if it runs.";
 /// Where the agent keeps what its calls answered.
 pub const HEARD: &str = "heard";
 
@@ -47,6 +49,7 @@ pub fn is_the_call(asks: &Value) {
     assert_eq!(asks[0]["tool"], TOOL);
     let input = json!({ "command": COMMAND }).to_string();
     assert_eq!(asks[0]["input"], input);
+    assert_eq!(asks[0]["reason"], REASON);
 }
 
 /// Does the task as told. Runs in the driver: `ask` asks for the command, and

@@ -36,6 +36,9 @@ Daemon, three zones, quotas, worktrees, driver agents, tool permission dialog, `
   5. Team plans
   6. Notes
   7. Measuring
+- [ ] One screen with everything that waits for you in a project or a team: you mark each answer and send the marked ones together. Approved
+  1. The agent's reason comes with its call ([decision 0131](./docs/decisions/0131-the-reason-of-a-call.md)). Done
+  2. The screen
 - [ ] Agents read the same code again less often, with a free measurement of where the tokens go that can be run again
 
 - [x] Plan mode shows the agent the editing tools and refuses each use, instead of leaving them out. Rule 10 of `AGENTS.md` says so ([decision 0104](./docs/decisions/0104-plan-mode-has-the-same-tools.md))

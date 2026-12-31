@@ -15,6 +15,11 @@ pub const MAX_OWN_RULES_BYTES: usize = 32 * 1024;
 /// file by itself.
 pub const MAX_PROJECT_RULES_BYTES: u64 = 32 * 1024;
 
+/// Tells an agent to give the reasons that the user reads beside its
+/// questions (decision `0131`).
+pub const SAY_WHY: &str = "Right before a call that may need the user's yes, say in one sentence \
+    what it is for: the user reads it beside the question.";
+
 const END: &str = "The rules end here.";
 
 /// What the agent is told, or `None` without any rules. Each text comes
