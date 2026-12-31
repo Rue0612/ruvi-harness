@@ -7,7 +7,7 @@
 //! `review/propose`. Diverged files go through the daemon's confined 3-way
 //! `review/join`; clean joins are proposed (with dual-edited Rust symbols
 //! marked in the description and walkthrough), and conflicts stay on the
-//! agent's branch for `git merge`. A file the agent deleted is proposed as a
+//! agent's branch. A file the agent deleted is proposed as a
 //! deletion while the user's copy is the one the agent started from.
 
 use std::collections::HashMap;
@@ -30,11 +30,11 @@ use serde_json::{Value, json};
 use crate::chat::Target;
 use crate::review_delete::GOES;
 pub use crate::review_heads::Reviews;
+use crate::review_held::held_walkthrough;
 use crate::review_io;
 use crate::review_proofs::OpenedReview;
 pub(crate) use crate::review_wire::{
     Change, Current, JoinFileResult, JoinResponse, OpenBuffer, Opened, Plan, Prepared, Review,
-    held_walkthrough,
 };
 #[cfg(test)]
 pub(crate) use crate::review_wire::{

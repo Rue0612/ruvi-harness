@@ -386,7 +386,7 @@ async fn deleted_file_only_turn_opens_walkthrough_with_risk_nodes() {
     assert!(node["tags"].as_array().unwrap().contains(&json!("risk")));
     let body = node["body"].as_str().unwrap();
     assert!(body.contains("deleted; you changed it since"), "{body}");
-    assert!(body.contains("git merge ruvi/agent/a-1"), "{body}");
+    assert!(body.contains("`:harness open a-1`"), "{body}");
     answer(&host, &flow, &json!({ "flow": 1 }));
     let summary = run.await.unwrap().unwrap().unwrap();
     assert!(summary.contains("gone.rs: deleted"), "{summary}");
@@ -402,7 +402,7 @@ async fn held_only_turn_without_daemon_walkthrough_still_opens_risk_map() {
         "head": "h".repeat(40),
         "plan": {
             "changes": [],
-            "leftOut": [{ "path": "logo.png", "reason": "binary" }],
+            "leftOut": [{ "path": "logo\u{202e}.png", "reason": "binary" }],
             "skipped": { "symlinks": 1, "submodules": 0, "unsafePaths": 0, "other": 0 },
         },
         "walkthrough": null,
@@ -433,14 +433,14 @@ async fn held_only_turn_without_daemon_walkthrough_still_opens_risk_map() {
     let flow = expect(&mut rx, methods::UI_FLOW_OPEN).await;
     let nodes = flow["params"]["nodes"].as_array().unwrap();
     assert_eq!(nodes.len(), 3);
-    assert_eq!(nodes[1]["id"], "held:logo.png");
+    assert_eq!(nodes[1]["title"], "logo\\u202e.png");
     assert_eq!(nodes[1]["kind"], "risk");
     assert!(nodes[1]["body"].as_str().unwrap().contains("binary"));
-    assert_eq!(nodes[2]["id"], "held:skipped");
+    assert_eq!(nodes[2]["id"], "skipped");
     assert_eq!(nodes[2]["kind"], "risk");
     answer(&host, &flow, &json!({ "flow": 2 }));
     let summary = run.await.unwrap().unwrap().unwrap();
-    assert!(summary.contains("logo.png: binary"), "{summary}");
+    assert!(summary.contains("logo\u{202e}.png: binary"), "{summary}");
     assert_eq!(heads.recv().unwrap(), "h".repeat(40));
     served.join().unwrap();
 }

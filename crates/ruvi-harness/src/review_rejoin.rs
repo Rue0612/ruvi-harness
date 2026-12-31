@@ -4,6 +4,7 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
+use ruvi_harnessd::hidden_chars::show_hidden;
 use ruvi_harnessd::walkthrough::{MAX_NODE_BODY_CHARS, clip};
 use ruvi_harnessd::worktrees::BRANCH_PREFIX;
 use ruvi_plugin_sdk::tokio::host::Host;
@@ -13,6 +14,7 @@ use ruvi_plugin_sdk::protocol::{Level, STALE_VERSION, methods};
 
 use crate::review::{assemble_review, nodes_of, point_into};
 use crate::review_proofs::OpenedReview;
+use crate::review_wire::worktree;
 
 /// How often a join starts over because the user was typing in the file.
 const MAX_TRIES: usize = 3;
@@ -131,11 +133,12 @@ pub(crate) fn stale_node(opened: &OpenedReview, reason: &StaleReason) -> Value {
                 .iter()
                 .map(|(path, why)| format!("{path} ({why})"))
                 .collect();
+            let place = worktree(&branch);
             let detail = if held.is_empty() {
-                format!("All proposed files are now held on {branch} for git merge.")
+                format!("All proposed files now stay in {place}.")
             } else {
                 format!(
-                    "All proposed files are now held on {branch} for git merge: {}.",
+                    "All proposed files now stay in {place}: {}.",
                     held.join(", ")
                 )
             };
@@ -148,7 +151,7 @@ pub(crate) fn stale_node(opened: &OpenedReview, reason: &StaleReason) -> Value {
     json!({
         "id": REJOIN_STALE_NODE_ID,
         "title": title,
-        "body": clip(&body, MAX_NODE_BODY_CHARS),
+        "body": clip(&show_hidden(&body), MAX_NODE_BODY_CHARS),
         "kind": "risk",
         "target": { "kind": "none" },
         "tags": [RISK_TAG],

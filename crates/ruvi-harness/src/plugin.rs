@@ -279,7 +279,7 @@ impl Plugin {
             #[cfg(unix)]
             methods::UI_FIELD_SUBMIT => self.field_submit(&params),
             #[cfg(unix)]
-            methods::UI_CLOSED => self.view_closed(params),
+            methods::UI_CLOSED => self.view_closed(&params),
             #[cfg(unix)]
             methods::UI_RESIZED => self.view_resized(&params),
             #[cfg(unix)]

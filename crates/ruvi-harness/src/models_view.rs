@@ -3,7 +3,7 @@
 //! keeps the choices.
 
 use crate::daemon::Daemon;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use crate::daemon::DaemonClient;
 use ruvi_harnessd::config::KeysConfig;
@@ -11,7 +11,7 @@ use ruvi_plugin_sdk::tokio::host::Host;
 use serde_json::{Value, json};
 
 use ruvi_plugin_sdk::protocol::{
-    Level, UiKeyParams, UiResizedParams, UiUpdateParams, View, ViewId, ViewKind, ViewRef, methods,
+    Level, UiKeyParams, UiUpdateParams, View, ViewId, ViewKind, methods,
 };
 
 use crate::agents_map::OnModel;
@@ -203,8 +203,7 @@ fn needs_probe(choices: &Choices) -> bool {
 
 impl ModelsView {
     fn lock(&self) -> MutexGuard<'_, Option<Open>> {
-        // A panic while holding the lock leaves the state usable.
-        self.open.lock().unwrap_or_else(PoisonError::into_inner)
+        singleton_float::lock(&self.open)
     }
 
     /// Opens the window: on the roles, or on `one` agent's own models.
@@ -242,7 +241,7 @@ impl ModelsView {
             rows: Vec::new(),
         };
         if let Some((view, cols)) = singleton_float::show(&self.open, host, open).await {
-            self.lay_out(host, view.0, cols);
+            singleton_float::lay_out(&self.open, host, view, cols);
         }
         if probing && let Some(view) = self.lock().as_ref().map(|o| o.view) {
             let (this, host) = (self.clone(), host.clone());
@@ -313,7 +312,7 @@ impl ModelsView {
                 };
                 *open = None;
                 let host = host.clone();
-                tokio::spawn(async move { close(&host, view).await });
+                tokio::spawn(async move { singleton_float::close(&host, ViewId(view)).await });
                 return Some(asked);
             }
             (BACK, row) if shown.one.is_none() => match (shown.at, row) {
@@ -368,52 +367,13 @@ impl ModelsView {
 
     /// Takes a `ui/resized`.
     pub fn resized(&self, host: &Host, params: &Value) {
-        if let Ok(params) = serde_json::from_value::<UiResizedParams>(params.clone()) {
-            self.lay_out(host, params.view.0, params.cols);
-        }
-    }
-
-    /// Draws the window again for `cols` columns, when `view` is its own and
-    /// that changes a line.
-    fn lay_out(&self, host: &Host, view: u64, cols: u16) {
-        let update = {
-            let mut open = self.lock();
-            let Some(shown) = open.as_mut().filter(|o| o.view == view) else {
-                return;
-            };
-            let before = shown.screen().lines;
-            shown.cols = Some(cols);
-            if shown.screen().lines == before {
-                return;
-            }
-            let content = View {
-                // It stays where the user moved it.
-                cursor: None,
-                ..shown.list()
-            };
-            UiUpdateParams {
-                view: ViewId(view),
-                content,
-            }
-        };
-        let host = host.clone();
-        tokio::spawn(async move {
-            let _ = host.request::<_, Value>(methods::UI_UPDATE, &update).await;
-        });
+        singleton_float::resized(&self.open, host, params);
     }
 
     /// Takes a `ui/closed`.
     pub fn closed(&self, params: &Value) {
-        if let Ok(ViewRef { view: ViewId(view) }) = serde_json::from_value(params.clone()) {
-            self.lock().take_if(|o| o.view == view);
-        }
+        singleton_float::closed(&self.open, params);
     }
-}
-
-async fn close(host: &Host, view: u64) {
-    let _ = host
-        .request::<_, Value>(methods::UI_CLOSE, &ViewRef { view: ViewId(view) })
-        .await;
 }
 
 async fn tell(host: &Host, level: Level, message: String) {
