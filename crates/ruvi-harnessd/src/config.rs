@@ -161,7 +161,7 @@ pub struct HarnessConfig {
     /// Most changed functions one mutation run breaks. Each costs a build.
     pub max_mutated_functions: usize,
     /// About how many tokens of a change one search for problems reads
-    /// (harness decision `0109`).
+    /// (harness decision `0135`).
     pub max_search_tokens: usize,
     /// Most sensitive values a worktree's `.env` may have. Above it the agent
     /// is not started, as the secret check's memory grows with each one.

@@ -1,6 +1,6 @@
 # Reviewer design
 
-Decided, 2026-12-23 ([decision 0010](./decisions/0010-reviewer-proves-findings.md), and [0109](./decisions/0109-keys-that-look-for-problems.md) for how it looks). Built: the signals of §1, except the rows marked "later", the pairing of §2, and §3 to §5.
+Decided, 2026-12-23 ([decision 0010](./decisions/0010-reviewer-proves-findings.md), and [0135](./decisions/0135-keys-that-look-for-problems.md) for how it looks). Built: the signals of §1, except the rows marked "later", the pairing of §2, and §3 to §5.
 
 ## 1. Signals, at 0 tokens
 

@@ -1,6 +1,6 @@
 //! `review/search_plan` and `review/search`: another AI looks for problems
 //! in an agent's work, only when the user asks (`docs/reviewer-design.md`
-//! §4, decisions 0010 and 0109).
+//! §4, decisions 0010 and 0135).
 //!
 //! **Safest:** the code can carry instructions, so the AI gets text and
 //! nothing else: a new session in an empty zone, with no worktree and no
