@@ -6,7 +6,7 @@ Pictures: Ruvi at `e7c1936a`, 100×28 cells, with a scripted test agent and an i
 
 ## What it is for
 
-To see at a glance who works on what, what needs you, what can start now and what waits for what, and to get to it. It opens with `:Harness project`, `<leader>hm`, `m` in the start screen's menu or `m` in a chat.
+To see at a glance who works on what, what needs you, what can start now and what waits for what, and to get to it. It opens with `:Harness project`, `<leader>hm`, `m` in the start screen's menu or `m` in a chat, which goes to the card of its agent ([0133](../decisions/0133-any-chat-goes-to-its-card.md)).
 
 ## Layout
 
