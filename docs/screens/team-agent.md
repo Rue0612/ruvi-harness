@@ -2,7 +2,7 @@
 
 What you do with one agent of a goal, and what you write to all of them ([0099](../decisions/0099-what-you-do-with-one-agent-of-a-team.md)).
 
-Pictures: Ruvi 0.3.3, default theme, 100×28 cells, with a scripted test agent.
+Pictures: Ruvi 0.5.0, default theme, 100×28 cells, with a scripted test agent.
 
 ## What it is for
 
@@ -14,25 +14,25 @@ To steer a goal without stopping it. It is the menu (`a`) of an agent's card on 
 
 What concerns the agent comes first, then its goal in a section with the goal's name.
 
-![The menu of an agent at work](https://raw.githubusercontent.com/Rue0612/ruvi-media/7049d03df25dfb06b256aad4c29a063b1f3889b4/ruvi-harness/team-agent/menu.png)
+![The menu of an agent at work](https://raw.githubusercontent.com/Rue0612/ruvi-media/28b96f497b34b0b5d81fdb072d39678631f7a62b/ruvi-harness/team-agent-caution/menu.png)
 
 ### 2. Paused
 
 While its turn runs, the card says `Pauses when its turn ends`. After that the word is `paused`. The menu says `Go on` in the place of `Pause`.
 
-![A paused agent](https://raw.githubusercontent.com/Rue0612/ruvi-media/7049d03df25dfb06b256aad4c29a063b1f3889b4/ruvi-harness/team-agent/paused.png)
+![A paused agent](https://raw.githubusercontent.com/Rue0612/ruvi-media/28b96f497b34b0b5d81fdb072d39678631f7a62b/ruvi-harness/team-agent-caution/paused.png)
 
 ### 3. The question before an agent ends
 
 For `Stop` and for `Give the task to a new agent`. "Not now" is selected at first.
 
-![A new agent in its place](https://raw.githubusercontent.com/Rue0612/ruvi-media/7049d03df25dfb06b256aad4c29a063b1f3889b4/ruvi-harness/team-agent/replace.png)
+![A new agent in its place](https://raw.githubusercontent.com/Rue0612/ruvi-media/28b96f497b34b0b5d81fdb072d39678631f7a62b/ruvi-harness/team-agent-caution/replace.png)
 
 ### 4. Writing to all
 
 A box beside the card. `<CR>` sends it, `<Esc>` closes it.
 
-![Writing to every agent](https://raw.githubusercontent.com/Rue0612/ruvi-media/7049d03df25dfb06b256aad4c29a063b1f3889b4/ruvi-harness/team-agent/write.png)
+![Writing to every agent](https://raw.githubusercontent.com/Rue0612/ruvi-media/28b96f497b34b0b5d81fdb072d39678631f7a62b/ruvi-harness/team-agent-caution/write.png)
 
 ## Actions
 
