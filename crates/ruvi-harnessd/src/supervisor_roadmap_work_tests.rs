@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 
 use crate::chats::WorksFor;
 use crate::project_chat::PROJECT_CHAT;
+use crate::project_chat::opened::Ended;
 use crate::supervisor::INVALID_PARAMS;
 use crate::team_goals::NewGoal;
 use crate::test_agent::{Fixture, ID, fixture};
@@ -156,6 +157,31 @@ fn a_task_whose_work_cannot_be_linked_does_not_enter_the_plan() {
     let ask = json!({ "worker": { "goal": goal }, "name": "Dates" });
     assert_eq!(fx.call("roadmap/keep", &ask).unwrap_err(), INVALID_PARAMS);
     assert_eq!(plan(&fx)["tasks"].as_array().unwrap().len(), ids.len());
+}
+
+/// The project's chat opened it (decision `0117`): both are kept in one file.
+#[test]
+fn a_task_and_the_line_of_an_opened_agent_leave_each_other_alone() {
+    let fx = fixture();
+    let ids = written(&fx);
+    let slot = fx.attach_running_agent();
+    let agents = &fx.sup.project_chats.agents;
+    agents.add(&slot.chat, &fx.repo, "part");
+    let ends = || fx.sup.note_opened(&slot, &Err((-1, "x".to_owned())));
+    let link = |task: &str| {
+        let ask = json!({ "worker": agent(), "task": task });
+        fx.call("roadmap/link", &ask).unwrap();
+    };
+    let kept = || {
+        let chat = fx.sup.chats.load(&slot.chat).unwrap();
+        (chat.opened.and_then(|its| its.ended), chat.plan_task)
+    };
+    link(&ids[0]);
+    ends();
+    assert_eq!(kept(), (Some(Ended::Failed), Some(ids[0].clone())));
+    link(&ids[1]);
+    assert_eq!(kept(), (Some(Ended::Failed), Some(ids[1].clone())));
+    assert_eq!(agents.list(&fx.sup.agents).len(), 1);
 }
 
 /// The saved chat and goal bring it back after the daemon starts again.

@@ -335,11 +335,16 @@ impl Plugin {
     }
 
     /// Takes a `chat/map`: shows the map, on the card of the chat's agent
-    /// when it has one.
+    /// when it has one, or of the agent whose line is selected.
     pub(super) fn chat_map(&self, params: Value) {
-        let Ok(ChatMapParams { tab, .. }) = serde_json::from_value(params) else {
+        let Ok(ChatMapParams { tab, block }) = serde_json::from_value(params) else {
             return;
         };
+        if let Some((root, id)) = block.and_then(|block| self.chats.agent_at(tab.0, block)) {
+            let root = root.canonicalize().unwrap_or(root);
+            self.show_map(|map, host| async move { map.go_to_agent(&host, &root, &id).await });
+            return;
+        }
         let agent = self.chats.in_tab(tab.0);
         match agent.and_then(|agent| self.waits.about(&agent)) {
             Some(about) => self.show_card(about),

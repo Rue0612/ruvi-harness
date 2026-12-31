@@ -24,6 +24,7 @@ use crate::agent_zone_c::{
     CommandConsole, CommandSetup, ConsoleRun, ShellAnswer, ZoneCCommand, answer_with, first_lines,
     string_args,
 };
+use crate::quotas::LeaseKind;
 
 /// Tool name: run one read-only `git` command.
 pub const TOOL_SHELL_GIT: &str = "shell_git";
@@ -150,6 +151,7 @@ impl CommandConsole for ZoneCGit {
             fixed: &[],
             env: GIT_ENV,
             timeout: DEFAULT_CONSOLE_TIMEOUT,
+            place: LeaseKind::Small,
         };
         self.zone.run(&setup, args)
     }

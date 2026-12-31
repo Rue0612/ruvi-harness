@@ -94,6 +94,7 @@ impl Supervisor {
         peer: Option<&mut dyn PeerAsk>,
     ) -> RpcResult {
         let turn = self.run_turn(slot, req, peer);
+        self.note_opened(slot, &turn);
         self.close_if_idle(slot);
         let out = turn?;
         let turn_usage = out.usage.summary();

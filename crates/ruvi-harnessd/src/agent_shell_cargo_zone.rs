@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::agent_zone_c::{CommandConsole, CommandSetup, ConsoleRun, ZoneCCommand};
+use crate::quotas::LeaseKind;
 
 /// The program Zone C runs, resolved from the daemon's `PATH`.
 const CARGO_PROGRAM: &str = "cargo";
@@ -71,6 +72,7 @@ impl ZoneCCargo {
             fixed: &[],
             env: &env,
             timeout: self.timeout,
+            place: LeaseKind::Command,
         };
         self.zone.run(&setup, args)
     }

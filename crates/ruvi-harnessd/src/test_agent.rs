@@ -90,6 +90,7 @@ pub fn fixture_with_config(config: HarnessConfig) -> Fixture {
         works_for: WorksFor::default(),
         plan_task: None,
         talk: Talk::default(),
+        opened: None,
     };
     sup.chats
         .store(&sup.chats.hold(&key).unwrap(), &chat)
@@ -181,7 +182,11 @@ impl Fixture {
             notes: self.notes.clone(),
             accepted: Arc::new(AcceptedCode::new(Box::new(NoopTools))),
             stats: Arc::new(AgentStats::disabled()),
-            activity: Activity::new(Arc::new(Changes::default()), Some(TITLE.to_owned())),
+            activity: Activity::new(
+                Arc::new(Changes::default()),
+                Some(TITLE.to_owned()),
+                Arc::default(),
+            ),
             chat: key,
             plan_task: Mutex::default(),
             secrets,

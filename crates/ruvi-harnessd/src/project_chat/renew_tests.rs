@@ -23,6 +23,7 @@ fn chat(ago: u64, talk: Talk) -> Chat {
         works_for: WorksFor::default(),
         plan_task: None,
         talk,
+        opened: None,
     }
 }
 

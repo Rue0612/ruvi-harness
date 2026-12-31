@@ -56,6 +56,7 @@ impl Fixture {
             works_for: WorksFor::default(),
             plan_task: None,
             talk: Talk::default(),
+            opened: None,
         };
         let hold = sup.chats.hold(&key).unwrap();
         sup.chats.store(&hold, &chat).unwrap();

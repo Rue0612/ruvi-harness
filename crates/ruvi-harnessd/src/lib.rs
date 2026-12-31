@@ -116,6 +116,7 @@ mod kept_turn;
 mod last_agent;
 pub mod lifetime;
 pub mod limits;
+pub mod line;
 #[cfg(unix)]
 mod log;
 mod model_probe;
@@ -159,6 +160,7 @@ pub mod supervisor;
 mod supervisor_accepted;
 mod supervisor_access;
 mod supervisor_agent;
+mod supervisor_agent_prompt;
 mod supervisor_capsule;
 #[cfg(unix)]
 mod supervisor_chats;
@@ -181,6 +183,8 @@ mod supervisor_memory;
 mod supervisor_models;
 #[cfg(unix)]
 mod supervisor_mutants;
+#[cfg(unix)]
+mod supervisor_open_agent;
 #[cfg(unix)]
 mod supervisor_plan;
 #[cfg(unix)]
@@ -246,5 +250,6 @@ mod team_judge;
 mod test_agent;
 pub mod tool_plugins;
 pub mod trusted_config;
+pub mod turn_waits;
 pub mod walkthrough;
 pub mod worktrees;
