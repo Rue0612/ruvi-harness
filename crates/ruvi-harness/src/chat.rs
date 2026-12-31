@@ -171,6 +171,11 @@ impl Chats {
             .collect()
     }
 
+    /// The agents with an open review in this Ruvi.
+    pub fn in_review(&self) -> Vec<Agent> {
+        self.outcomes.in_review()
+    }
+
     /// The open chat with the agent in `worktree`.
     pub fn with(&self, worktree: &Path) -> Option<Feed> {
         let chats = self.lock();

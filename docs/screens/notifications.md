@@ -18,7 +18,7 @@ It says how many are on.
 
 ### 2. The window
 
-![What you are told of](https://raw.githubusercontent.com/Rue0612/ruvi-media/522ccb41d523bad5d93240ee72ab7b01d7391d9c/ruvi-harness/notifications/window.png)
+![What you are told of](https://raw.githubusercontent.com/Rue0612/ruvi-media/ca62c63929a1da6e3cef564f469e08ec0803e1c7/ruvi-harness/stitch-20261230/window-depois.png)
 
 A narrow window leaves out what each line is about.
 

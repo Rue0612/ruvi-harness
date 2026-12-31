@@ -167,6 +167,10 @@ fn an_agent_with_a_task_proposes_nothing() {
     goals.change(&id, |goal| goal.team.start("x", "a-1").unwrap());
     let refused = goals.propose(&text("a-1", &plan(&["x"])), None);
     assert_eq!(refused, Err(DraftError::HasTask));
+
+    // Its chat may go on after the user stopped the team.
+    goals.change(&id, crate::team_goals::Goal::stop);
+    goals.propose(&text("a-1", &plan(&["x"])), None).unwrap();
 }
 
 #[test]

@@ -197,6 +197,13 @@ impl Outcomes {
         reasons.chain(reviews).collect()
     }
 
+    /// The agents with an open review.
+    pub fn in_review(&self) -> Vec<Agent> {
+        let state = self.lock();
+        let open = state.open.values();
+        open.map(|shown| shown.agent.clone()).collect()
+    }
+
     /// Takes a `review/resolved`: shows how the review ended in its chat and
     /// keeps the rejection reasons for the agent. Other reviews are ignored.
     /// Returns the agent when the user accepted all of it.
@@ -292,7 +299,11 @@ const DELETED: &str = "deleted (it is in the trash)";
 
 /// What the user kept of the review, one line per file.
 fn summary(resolved: &Resolved, root: &Path) -> String {
-    if resolved.applied.is_empty() {
+    let files = &resolved.applied;
+    if files
+        .iter()
+        .all(|file| !file.deleted && file.accepted_hunks + file.rejected_hunks == 0)
+    {
         return format!("Review {} closed, nothing applied", resolved.review);
     }
     let mut text = format!("Review {} ended: {}", resolved.review, resolved.decision);
