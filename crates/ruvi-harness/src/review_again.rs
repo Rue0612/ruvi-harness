@@ -16,10 +16,7 @@ use tokio::sync::Mutex as Turn;
 use crate::review_heads::{Agent, lock};
 #[cfg(test)]
 use crate::review_proofs::AGAIN_TITLE;
-use crate::review_proofs::{
-    OpenedReview, PROOF_LOG_ACTION_ID, PROOF_RETRY_ACTION_ID, ProofResult, again_node,
-    open_log_view, proof_change, prove,
-};
+use crate::review_proofs::{OpenedReview, PROOF_RETRY_ACTION_ID, again_node, proof_change, prove};
 use crate::review_rejoin::{
     REJOIN_ACTION_ID, RejoinOutcome, StaleReason, apply_opened_change, clear_stale_ui, flow_update,
     nodes_patch, rejoin, replace_opened, show_stale,
@@ -44,8 +41,6 @@ struct Waiting {
     running: Option<(String, u64)>,
     /// The nodes its last tests put on the map.
     shown: BTreeSet<String>,
-    /// Unclipped proof error lines from the most recent proof run.
-    proof_errors: Vec<String>,
 }
 
 impl Waiting {
@@ -95,7 +90,6 @@ impl Tests {
             stale: false,
             running: None,
             shown: BTreeSet::new(),
-            proof_errors: Vec::new(),
             opened: Arc::new(opened),
         };
         let review = waiting.opened.review;
@@ -209,22 +203,15 @@ impl Tests {
         }
     }
 
-    /// Takes a `ui/flow/action` of an open review's walkthrough: Rejoin,
-    /// View proof log, or Retry proofs.
+    /// Takes a `ui/flow/action` of an open review's walkthrough: Rejoin
+    /// or Retry proofs.
     pub(crate) fn action(&self, host: &Host, params: &Value) {
         let flow = &params["flow"];
         match params["action"].as_str() {
             Some(REJOIN_ACTION_ID) => {
-                if let Some((review, _)) = self.flow_state(flow) {
+                if let Some(review) = self.review_of(flow) {
                     self.again(host, &[review]);
                 }
-            }
-            Some(PROOF_LOG_ACTION_ID) => {
-                let Some((review, errors)) = self.flow_state(flow) else {
-                    return;
-                };
-                let host = host.clone();
-                tokio::spawn(async move { open_log_view(&host, review, &errors).await });
             }
             Some(PROOF_RETRY_ACTION_ID) => {
                 let review = lock(&self.0)
@@ -243,13 +230,12 @@ impl Tests {
         }
     }
 
-    fn flow_state(&self, flow: &Value) -> Option<(u64, Vec<String>)> {
+    /// The review whose map is `flow`.
+    fn review_of(&self, flow: &Value) -> Option<u64> {
         let state = lock(&self.0);
-        state
-            .open
-            .iter()
-            .find(|(_, w)| w.flow.as_ref() == Some(flow))
-            .map(|(&id, w)| (id, w.proof_errors.clone()))
+        let mut open = state.open.iter();
+        open.find(|(_, w)| w.flow.as_ref() == Some(flow))
+            .map(|(&id, _)| id)
     }
 
     /// Joins `review` until it is up to date, and has it tested unless rejoin
@@ -396,14 +382,10 @@ impl Tests {
             let Some((opened, flow, run, wanted)) = self.begin(review) else {
                 return;
             };
-            let ProofResult {
-                nodes,
-                groups,
-                errors,
-            } = prove(host, &opened, &run).await;
+            let (nodes, groups) = prove(host, &opened, &run).await;
             // Read again: the agent may have explained the nodes since.
             if let Some(opened) = self.finished(review, wanted) {
-                let Some(gone) = self.show(review, &nodes, errors) else {
+                let Some(gone) = self.show(review, &nodes) else {
                     return;
                 };
                 let change = proof_change(&opened, nodes, &groups, gone);
@@ -462,12 +444,11 @@ impl Tests {
         Some((Arc::clone(&waiting.opened), waiting.wanted))
     }
 
-    /// Notes that `nodes` are on the map now, stores full `errors`, and returns
-    /// the ids of the nodes the run before put there and this one did not.
-    fn show(&self, review: u64, nodes: &[Value], errors: Vec<String>) -> Option<BTreeSet<String>> {
+    /// Notes that `nodes` are on the map now, and returns the ids of the ones
+    /// the run before put there and this one did not.
+    fn show(&self, review: u64, nodes: &[Value]) -> Option<BTreeSet<String>> {
         let mut state = lock(&self.0);
         let waiting = state.open.get_mut(&review)?;
-        waiting.proof_errors = errors;
         let now: BTreeSet<String> = nodes
             .iter()
             .filter_map(|node| node["id"].as_str().map(str::to_owned))

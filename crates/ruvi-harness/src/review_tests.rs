@@ -31,6 +31,13 @@ fn on_disk(text: &str) -> Current {
     }
 }
 
+/// Adds a file as [`assemble_review`] does. Answers whether it waits for the
+/// daemon to join it.
+fn add(review: &mut Review, change: Change, current: Current) -> bool {
+    let diverged = review.classify_change(Path::new(ROOT), change, current);
+    diverged.is_some()
+}
+
 #[test]
 fn end_of_counts_lines_and_chars() {
     assert_eq!(end_of(""), Position { line: 0, col: 0 });
@@ -41,7 +48,7 @@ fn end_of_counts_lines_and_chars() {
 #[test]
 fn an_unchanged_file_on_disk_is_replaced_whole() {
     let mut review = Review::default();
-    review.add(Path::new(ROOT), write("a.rs", Some(OLD), NEW), on_disk(OLD));
+    add(&mut review, write("a.rs", Some(OLD), NEW), on_disk(OLD));
     assert_eq!(
         review.proposed,
         vec![json!({
@@ -59,7 +66,7 @@ fn an_open_buffer_is_targeted_with_its_version() {
         text: OLD.to_owned(),
         buffer: Some((BUFFER, VERSION)),
     };
-    review.add(Path::new(ROOT), write("a.rs", Some(OLD), NEW), current);
+    add(&mut review, write("a.rs", Some(OLD), NEW), current);
     assert_eq!(review.proposed[0]["buffer"], BUFFER);
     assert_eq!(review.proposed[0]["version"], VERSION);
     assert!(review.proposed[0].get("path").is_none());
@@ -68,26 +75,24 @@ fn an_open_buffer_is_targeted_with_its_version() {
 #[test]
 fn a_new_file_is_proposed_only_while_the_user_has_none() {
     let mut review = Review::default();
-    review.add(Path::new(ROOT), write("n.rs", None, NEW), Current::Missing);
-    review.add(Path::new(ROOT), write("m.rs", None, NEW), on_disk("mine\n"));
+    add(&mut review, write("n.rs", None, NEW), Current::Missing);
+    let mine = on_disk("mine\n");
+    assert!(add(&mut review, write("m.rs", None, NEW), mine));
     assert_eq!(review.proposed.len(), 1);
     assert_eq!(
         review.proposed[0]["edits"][0]["end"],
         json!({ "line": 0, "col": 0 })
     );
-    assert_eq!(
-        review.held,
-        vec![("m.rs".to_owned(), "changed on both sides".to_owned())]
-    );
+    assert_eq!(review.held, Vec::<(String, String)>::new());
 }
 
 #[test]
-fn the_users_own_changes_are_held() {
+fn the_users_own_changes_are_joined_and_what_cant_be_read_is_held() {
     let mut review = Review::default();
-    let root = Path::new(ROOT);
-    review.add(root, write("a.rs", Some(OLD), NEW), on_disk("edited\n"));
-    review.add(root, write("b.rs", Some(OLD), NEW), Current::Missing);
-    review.add(root, write("c.rs", Some(OLD), NEW), Current::Unreadable);
+    let change = |path| write(path, Some(OLD), NEW);
+    assert!(add(&mut review, change("a.rs"), on_disk("edited\n")));
+    assert!(add(&mut review, change("b.rs"), Current::Missing));
+    assert!(!add(&mut review, change("c.rs"), Current::Unreadable));
     review.left_out(vec![LeftOut {
         path: "logo.png".to_owned(),
         reason: "binary".to_owned(),
@@ -100,8 +105,6 @@ fn the_users_own_changes_are_held() {
     assert_eq!(
         review.summary("ruvi/agent/a-1", &skipped).unwrap(),
         "Not in the review. Copy them by hand from the worktree (`:harness open a-1`):\n\
-         - a.rs: changed on both sides\n\
-         - b.rs: changed on both sides\n\
          - c.rs: changed on both sides\n\
          - logo.png: binary\n\
          - 1 entries git does not review here (symlinks, submodules, unsafe paths)"
@@ -111,7 +114,7 @@ fn the_users_own_changes_are_held() {
 #[test]
 fn a_review_without_held_files_has_no_summary() {
     let mut review = Review::default();
-    review.add(Path::new(ROOT), write("a.rs", Some(OLD), NEW), on_disk(OLD));
+    add(&mut review, write("a.rs", Some(OLD), NEW), on_disk(OLD));
     assert_eq!(review.summary("b", &Skipped::default()), None);
 }
 
@@ -126,7 +129,7 @@ fn the_review_says_which_file_is_the_test_that_judged_the_work() {
     };
     assert_eq!(work.summary(&review), None, "you have it already");
     let test = write("tests/a.rs", None, NEW);
-    review.add(Path::new(ROOT), test, Current::Missing);
+    add(&mut review, test, Current::Missing);
     assert_eq!(
         work.summary(&review).unwrap(),
         "tests/a.rs is the test of the plan that judged this work. The agent did not write it."
@@ -138,7 +141,7 @@ fn files_past_the_budget_are_held() {
     let mut review = Review::default();
     let big = "x".repeat(PROPOSE_BUDGET_BYTES / 2);
     for path in ["a", "b", "c"] {
-        review.add(Path::new(ROOT), write(path, None, &big), Current::Missing);
+        add(&mut review, write(path, None, &big), Current::Missing);
     }
     assert_eq!(review.proposed.len(), 1);
     assert_eq!(review.held.len(), 2);

@@ -191,6 +191,12 @@ fn parse(answer: Value) -> Result<Choices, String> {
     serde_json::from_value(answer).map_err(|err| err.to_string())
 }
 
+/// The lines that can be chosen, and what each does.
+fn can_choose(rows: &[Row]) -> impl Iterator<Item = (usize, &Row)> {
+    let rows = rows.iter().enumerate();
+    rows.filter(|(_, row)| **row != Row::Text)
+}
+
 fn needs_probe(choices: &Choices) -> bool {
     choices.agents.iter().any(|agent| agent.models.is_empty())
 }
@@ -247,24 +253,37 @@ impl ModelsView {
     /// Probes uncached drivers in the background and refreshes `view` if it is
     /// still open.
     async fn refresh(&self, host: &Host, socket: &Daemon, view: u64) {
-        let probed = ask(socket, "model/list", json!({ "ask": true }))
-            .await
-            .and_then(parse);
+        let probed = ask(socket, "model/list", json!({ "ask": true })).await;
+        let (choices, problem) = match probed.and_then(parse) {
+            Ok(choices) => (Some(choices), None),
+            Err(problem) => (None, Some(problem)),
+        };
         let update = {
             let mut open = self.lock();
             let Some(shown) = open.as_mut().filter(|o| o.view == view) else {
                 return;
             };
             shown.probing = false;
-            if let Ok(choices) = probed {
+            if let Some(choices) = choices {
                 shown.choices = choices;
+            }
+            let before = std::mem::take(&mut shown.rows);
+            let mut content = shown.list();
+            // The user may have moved while the agents were asked. Only when
+            // another choice is on that line now does the cursor go to the
+            // one in use.
+            if can_choose(&before).eq(can_choose(&shown.rows)) {
+                content.cursor = None;
             }
             UiUpdateParams {
                 view: ViewId(view),
-                content: shown.list(),
+                content,
             }
         };
         let _ = host.request::<_, Value>(methods::UI_UPDATE, &update).await;
+        if let Some(problem) = problem {
+            tell(host, Level::Warn, problem).await;
+        }
     }
 
     /// Takes a `ui/key` of this window. `None` when it isn't its own, or
@@ -367,9 +386,14 @@ impl ModelsView {
             if shown.screen().lines == before {
                 return;
             }
+            let content = View {
+                // It stays where the user moved it.
+                cursor: None,
+                ..shown.list()
+            };
             UiUpdateParams {
                 view: ViewId(view),
-                content: shown.list(),
+                content,
             }
         };
         let host = host.clone();

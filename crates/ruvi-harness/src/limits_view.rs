@@ -24,7 +24,7 @@ const CHOOSE_KEY: &str = "<CR>";
 /// What it sends to go back.
 const BACK: &str = "back";
 /// Size of the window, in percent of the screen.
-const WIDTH: u8 = 88;
+const WIDTH: u8 = 70;
 const HEIGHT: u8 = 70;
 const TITLE: &str = "Spending limits";
 
@@ -195,9 +195,14 @@ impl LimitsView {
             if shown.screen().lines == before {
                 return;
             }
+            let content = View {
+                // It stays where the user moved it.
+                cursor: None,
+                ..shown.list()
+            };
             UiUpdateParams {
                 view: ViewId(view),
-                content: shown.list(),
+                content,
             }
         };
         let host = host.clone();

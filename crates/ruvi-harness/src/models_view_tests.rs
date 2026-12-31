@@ -268,6 +268,27 @@ async fn showing_twice_reuses_the_existing_float() {
     second.await.unwrap();
 }
 
+/// The roles stay on their lines when the answer comes, so the cursor stays
+/// where the user moved it. An agent that couldn't be asked is told.
+#[tokio::test]
+async fn a_refresh_leaves_the_cursor_and_tells_a_problem() {
+    let dir = tempfile::tempdir().unwrap();
+    serve(dir.path().join("daemon.sock"), move |req| {
+        if req["params"]["ask"].as_bool() == Some(true) {
+            let error = json!({ "code": -1, "message": "no answer" });
+            Some(json!({ "id": req["id"], "error": error }))
+        } else {
+            Some(json!({ "id": req["id"], "result": cold_list() }))
+        }
+    });
+    let mut ruvi = Ruvi::new();
+    open(dir.path(), &mut ruvi, None).await;
+    let refreshed = ruvi.take(host_methods::UI_UPDATE, &Value::Null).await;
+    assert_eq!(cursor(&refreshed), None);
+    let told = ruvi.take(host_methods::UI_NOTIFY, &Value::Null).await;
+    assert!(told["message"].as_str().unwrap().contains("no answer"));
+}
+
 /// Closing the float ignores late background probe results and never sends
 /// `UI_UPDATE` for the closed `ViewId`.
 #[tokio::test]

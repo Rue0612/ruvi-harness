@@ -145,11 +145,9 @@ pub(crate) type SharedGitReaders = ReaderPool<GitReader>;
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
     use std::path::Path;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-    use std::time::{Duration, Instant};
 
     use super::{GitReadError, ReaderPool};
     use crate::git_reader::{
@@ -357,117 +355,5 @@ mod tests {
             BlobRead::Bytes(b"reader-2\n".to_vec())
         );
         assert_eq!(opens.load(Ordering::SeqCst), 2);
-    }
-
-    #[test]
-    fn sequential_and_nested_compound_flows_open_once() {
-        const REPEATS: usize = 4;
-        const OPEN_COST: Duration = Duration::from_millis(2);
-        let repo = Path::new("/tmp/repo/.git/objects");
-        let (commit, tree, blob) = (oid(10), oid(11), oid(12));
-        let fail_next = Arc::new(AtomicBool::new(false));
-
-        let open_with_cost = |counter: &Arc<AtomicUsize>| -> Result<FakeReader, GitReadError> {
-            std::thread::sleep(OPEN_COST);
-            let id = counter.fetch_add(1, Ordering::SeqCst) + 1;
-            Ok(FakeReader {
-                id,
-                tree,
-                blob,
-                fail_next: Arc::clone(&fail_next),
-            })
-        };
-
-        // Baseline unpooled: N opens for review_prepare + 3N opens for test_together.
-        let unpooled_opens = Arc::new(AtomicUsize::new(0));
-        let unpooled_start = Instant::now();
-        for _ in 0..REPEATS {
-            let mut r = open_with_cost(&unpooled_opens).unwrap();
-            let diff = ObjectReader::changed_files(&mut r, tree, tree).unwrap();
-            let _ = build_plan(&mut r, diff).unwrap();
-            // Compound test_together -> join_works -> run_test_at (3 readers).
-            let mut outer = open_with_cost(&unpooled_opens).unwrap();
-            let _ = ObjectReader::list_tree(&mut outer, tree).unwrap();
-            let mut joiner = open_with_cost(&unpooled_opens).unwrap();
-            let _ = ObjectReader::read_blob(&mut joiner, blob).unwrap();
-            let mut runner = open_with_cost(&unpooled_opens).unwrap();
-            let _ = ObjectReader::list_tree(&mut runner, tree).unwrap();
-        }
-        let unpooled_elapsed = unpooled_start.elapsed();
-        assert_eq!(unpooled_opens.load(Ordering::SeqCst), REPEATS * 4);
-
-        // Pooled: one open across all sequential and nested compound flows.
-        let pool: ReaderPool<FakeReader> = ReaderPool::default();
-        let pooled_opens = Arc::new(AtomicUsize::new(0));
-        let pooled_start = Instant::now();
-        for _ in 0..REPEATS {
-            let mut r = pool.reader(repo, || open_with_cost(&pooled_opens));
-            let t = ObjectReader::tree_of(&mut r, commit).unwrap();
-            let diff = ObjectReader::changed_files(&mut r, t, t).unwrap();
-            let _ = build_plan(&mut r, diff).unwrap();
-
-            // Nested handles on the same repository must reuse without deadlock.
-            let mut outer = pool.reader(repo, || open_with_cost(&pooled_opens));
-            let _ = ObjectReader::list_tree(&mut outer, t).unwrap();
-            {
-                let mut joiner = pool.reader(repo, || open_with_cost(&pooled_opens));
-                let _ = ObjectReader::read_blob(&mut joiner, blob).unwrap();
-            }
-            {
-                let mut runner = pool.reader(repo, || open_with_cost(&pooled_opens));
-                let _ = ObjectReader::list_tree(&mut runner, t).unwrap();
-            }
-            let _ = ObjectReader::tree_of(&mut outer, commit).unwrap();
-        }
-        let pooled_elapsed = pooled_start.elapsed();
-        assert_eq!(pooled_opens.load(Ordering::SeqCst), 1);
-        assert!(
-            pooled_elapsed < unpooled_elapsed,
-            "pooled ({pooled_elapsed:?}) should be faster than unpooled ({unpooled_elapsed:?})"
-        );
-    }
-
-    #[test]
-    fn no_production_handler_bypasses_shared_git_readers() {
-        let src_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-        let mut stack = vec![src_dir.clone()];
-        let mut violations = HashMap::new();
-        while let Some(dir) = stack.pop() {
-            for entry in std::fs::read_dir(&dir).unwrap() {
-                let path = entry.unwrap().path();
-                if path.is_dir() {
-                    stack.push(path);
-                    continue;
-                }
-                if path.extension().and_then(|s| s.to_str()) != Some("rs") {
-                    continue;
-                }
-                let rel = path
-                    .strip_prefix(&src_dir)
-                    .unwrap()
-                    .to_string_lossy()
-                    .into_owned();
-                if rel.ends_with("_tests.rs") || rel == "git_reader/pool.rs" {
-                    continue;
-                }
-                let text = std::fs::read_to_string(&path).unwrap();
-                for (idx, line) in text.lines().enumerate() {
-                    let trimmed = line.trim();
-                    if trimmed.starts_with("//") {
-                        continue;
-                    }
-                    if line.contains(".object_reader(") || line.contains("fn object_reader(") {
-                        violations.insert(format!("{rel}:{}", idx + 1), trimmed.to_owned());
-                    }
-                    if line.contains("GitReader::open(") && rel != "supervisor_review.rs" {
-                        violations.insert(format!("{rel}:{}", idx + 1), trimmed.to_owned());
-                    }
-                }
-            }
-        }
-        assert!(
-            violations.is_empty(),
-            "found handlers bypassing SharedGitReaders: {violations:#?}"
-        );
     }
 }

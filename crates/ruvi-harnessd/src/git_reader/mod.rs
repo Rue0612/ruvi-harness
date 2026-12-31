@@ -171,14 +171,13 @@ impl GitReader {
 
     /// The tree of `commit`.
     pub fn tree_of(&mut self, commit: ObjectId) -> Result<ObjectId, GitReadError> {
-        let header = self.with_batch(|batch| batch.info(Query::TreeOf(commit)))?;
-        match header {
+        self.with_batch(|batch| match batch.info(Query::TreeOf(commit))? {
             Some(header) if header.kind == KIND_TREE => Ok(header.id),
             _ => Err(GitReadError::NotFound {
                 id: commit,
                 expected: "commit",
             }),
-        }
+        })
     }
 
     /// The bytes of `blob`, unless it is larger than [`MAX_BLOB_BYTES`].
@@ -274,11 +273,29 @@ impl GitReader {
         )
     }
 
-    /// Runs `read` on the batch process, starting it when needed; drops it
-    /// after any error so the next read starts a fresh one.
+    /// Runs `read` on the batch process, starting it when needed.
+    ///
+    /// The process keeps the directories it started with. When the project
+    /// was cloned again in the same place, it finds nothing there, so an
+    /// object that an older process lacks is looked up once more in a new one.
     fn with_batch<T>(
         &mut self,
-        read: impl FnOnce(&mut BatchProcess) -> Result<T, GitReadError>,
+        read: impl Fn(&mut BatchProcess) -> Result<T, GitReadError>,
+    ) -> Result<T, GitReadError> {
+        let is_older = self.batch.is_some();
+        let result = self.try_batch(&read);
+        if is_older && matches!(result, Err(GitReadError::NotFound { .. })) {
+            self.batch = None;
+            return self.try_batch(&read);
+        }
+        result
+    }
+
+    /// Runs `read` once; drops the process after any error but a missing
+    /// object, so the next read starts a fresh one.
+    fn try_batch<T>(
+        &mut self,
+        read: impl Fn(&mut BatchProcess) -> Result<T, GitReadError>,
     ) -> Result<T, GitReadError> {
         let mut batch = match self.batch.take() {
             Some(batch) => batch,

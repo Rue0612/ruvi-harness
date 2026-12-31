@@ -109,6 +109,38 @@ fn bytes(read: BlobRead) -> Vec<u8> {
     }
 }
 
+/// A reader stays open between requests, also after the thread that opened it
+/// ended. A project cloned again in the same place is found then.
+#[test]
+fn an_open_reader_finds_a_project_cloned_again() {
+    let repo = Repo::new();
+    repo.write("src/lib.rs", LIB_RS.as_bytes());
+    let first = repo.commit("first");
+    let shims = tempfile::tempdir().expect("temp dir");
+    let Some(mut reader) = open(&repo, shims.path()) else {
+        return;
+    };
+    let mut reader = std::thread::spawn(move || {
+        reader.tree_of(first).expect("first");
+        reader
+    })
+    .join()
+    .expect("the thread that opened it");
+    reader.tree_of(first).expect("first, from another thread");
+
+    fs::remove_dir_all(repo.path().join(".git")).expect("remove");
+    repo.git(&["init", "-q", "-b", "main"]);
+    repo.write("src/lib.rs", REPLACED_RS.as_bytes());
+    let second = repo.commit("second");
+    reader.tree_of(second).expect("second");
+    let blob = reader.read_blob(repo.id("HEAD:src/lib.rs")).expect("blob");
+    assert_eq!(bytes(blob), REPLACED_RS.as_bytes());
+    assert!(matches!(
+        reader.tree_of(first),
+        Err(GitReadError::NotFound { .. })
+    ));
+}
+
 /// Commit → tree, the recursive listing (symlinks skipped, executables
 /// flagged), blob bytes, the size cap, a missing blob that leaves the batch
 /// process usable, and the tree diff between two commits.

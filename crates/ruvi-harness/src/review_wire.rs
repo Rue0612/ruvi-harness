@@ -172,6 +172,7 @@ impl Before {
         }
     }
 }
+
 /// What one turn's review holds, built file by file.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Review {
@@ -195,34 +196,6 @@ pub(crate) struct Review {
 }
 
 impl Review {
-    /// Adds the written file `change`: proposed when the user's `current` text is still the
-    /// base text and the review has room, held otherwise.
-    #[cfg(test)]
-    pub fn add(&mut self, root: &Path, change: Change, current: Current) {
-        let Change {
-            path,
-            base_sha256,
-            text,
-            delete: _,
-        } = change;
-        let Some(text) = text else {
-            self.hold(path, "left out");
-            return;
-        };
-        self.befores.push(Before::new(&path, &current));
-        let (old, buffer) = match (base_sha256, current) {
-            (None, Current::Missing) => (String::new(), None),
-            (Some(base), Current::Text { text, buffer }) if text_sha256(&text) == base => {
-                (text, buffer)
-            }
-            _ => {
-                self.hold(path, "changed on both sides");
-                return;
-            }
-        };
-        self.push_proposal(root, path, &old, buffer, &text, Vec::new());
-    }
-
     /// Classifies a written file `change` against `current` with a single
     /// SHA-256 hash: adds clean changes directly to the review, holds
     /// unreadable/missing-text files, and returns diverged files for
