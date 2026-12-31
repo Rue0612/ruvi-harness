@@ -11,7 +11,7 @@ use ruvi_harnessd::config::KeysConfig;
 use serde_json::{Value, json};
 
 use crate::agents_map_cards::{DEFAULT, INFO, MAX_TEXT, MUTED, OK, SEPARATOR, WARN, count, span};
-use crate::roadmap_cards::{Plan, Status};
+use crate::roadmap_cards::{IMPORT, Plan, Status};
 use crate::team_list::{Area, Goal, GoalState, Task, TaskState};
 use crate::team_map_clashes::clash_line;
 use crate::team_map_drafts::{PLAN, draft_actions, draft_goal_lines};
@@ -122,6 +122,11 @@ pub fn project_card(
         lines,
         actions: Vec::new(),
     }
+}
+
+/// What copies the tasks of `TASKS.md` to the plan.
+pub fn copy_tasks(keys: &KeysConfig) -> Value {
+    action(IMPORT, "copy TASKS.md", &keys.copy_tasks)
 }
 
 /// How many of `all` tasks are `done`, as a bar.

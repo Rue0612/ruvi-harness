@@ -15,9 +15,11 @@ use crate::agents_map_cards::{
     Cards, DEFAULT, MUTED, OnMap, agent_card, card_id, project_name, span,
 };
 use crate::outcome::Agent;
-use crate::roadmap_cards::{IMPORT, Plan, Status};
+use crate::roadmap_cards::{Plan, Status};
 use crate::team_list::{Area, Goal, GoalState, OnTeam, Task, Teams, uses};
-use crate::team_map_cards::{ACCENT, ALL_TEAMS, Card, MAX_LINES, action, goal_card, project_card};
+use crate::team_map_cards::{
+    ACCENT, ALL_TEAMS, Card, MAX_LINES, action, copy_tasks, goal_card, project_card,
+};
 use crate::team_map_tasks::small_goal_card;
 use crate::team_places::{Places, Slot, number_of, slot, unnumbered};
 
@@ -343,8 +345,7 @@ impl<'a> Drawing<'a, '_> {
         // After the others, so that `<CR>` stays what it was.
         if let Some(actions) = node.and_then(|node| node["actions"].as_array_mut()) {
             actions.push(action(ALL_TEAMS, "all teams", key));
-            let key = &self.scene.keys.copy_tasks;
-            actions.push(action(IMPORT, "copy TASKS.md", key));
+            actions.push(copy_tasks(self.scene.keys));
         }
     }
 

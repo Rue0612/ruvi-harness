@@ -7,6 +7,7 @@ use serde_json::Value;
 
 use super::*;
 use crate::agents_map_cards::Cards;
+use crate::roadmap_cards::IMPORT;
 use crate::team_list::Teams;
 use crate::team_map::{Scene, cards};
 use crate::team_places::Places;
@@ -124,12 +125,18 @@ fn work_outside_the_plan_is_new_only_when_there_is_a_plan() {
     let goals = teams(&[goal("g", "running", &["ui"], None)]);
     let some = plan(&[task("T1", "free", json!({}))]);
     let map = draw(&some, &goals, &work);
+    let offers = |map: &Cards| {
+        let actions = titled(map, "Said to c-1")["actions"].as_array().unwrap();
+        actions.iter().any(|action| action["id"] == IMPORT)
+    };
+    assert!(!offers(&map));
     assert_eq!(titled(&map, "Said to c-1")["card"]["label"], "NEW");
     let label = titled(&map, "Goal g")["card"]["label"].clone();
     assert_eq!(label, "NEW GOAL");
     let map = draw(&Plan::default(), &goals, &work);
     assert_eq!(titled(&map, "Said to c-1")["card"]["label"], "");
     assert_eq!(board(&map).len(), 2, "the board shows them all the same");
+    assert!(offers(&map), "a plan to start from");
 }
 
 /// Also when its task left the plan.

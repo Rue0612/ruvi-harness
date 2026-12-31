@@ -28,33 +28,33 @@ A task that an agent or a goal works on has no other card. At most 512 cards; th
 
 ### 1. Teams
 
-![The project among its teams and agents](https://raw.githubusercontent.com/Rue0612/ruvi-media/6c8c3b6e69def5a343650e233c2c1ff102943d95/ruvi-harness/project-tab/teams.png)
+![The project among its teams and agents](https://raw.githubusercontent.com/Rue0612/ruvi-media/e0ee052a6d7fd40a95f2137c10ddc5eed39da858/ruvi-harness/project-tab-3/teams.png)
 
 ### 2. Inside a team
 
-![The tasks and agents of a team](https://raw.githubusercontent.com/Rue0612/ruvi-media/6c8c3b6e69def5a343650e233c2c1ff102943d95/ruvi-harness/project-tab/team.png)
+![The tasks and agents of a team](https://raw.githubusercontent.com/Rue0612/ruvi-media/e0ee052a6d7fd40a95f2137c10ddc5eed39da858/ruvi-harness/project-tab-3/team.png)
 
 ### 3. The board
 
 A column for each status: `Waits`, `Can start`, `Working`, `Needs you` and `Done`, each in the color of its status. A narrow window has the last ones at the side, counted on the first line. An agent that ended its turn stays in `Working` until its task is done.
 
-![The board](https://raw.githubusercontent.com/Rue0612/ruvi-media/6c8c3b6e69def5a343650e233c2c1ff102943d95/ruvi-harness/project-tab/board.png)
+![The board](https://raw.githubusercontent.com/Rue0612/ruvi-media/e0ee052a6d7fd40a95f2137c10ddc5eed39da858/ruvi-harness/project-tab-3/board.png)
 
 ### 4. The timeline
 
 `Now` has what someone works on and what needs you. `After` has the rest, each task after the ones it needs.
 
-![The timeline](https://raw.githubusercontent.com/Rue0612/ruvi-media/6c8c3b6e69def5a343650e233c2c1ff102943d95/ruvi-harness/project-tab/timeline.png)
+![The timeline](https://raw.githubusercontent.com/Rue0612/ruvi-media/e0ee052a6d7fd40a95f2137c10ddc5eed39da858/ruvi-harness/project-tab-3/timeline.png)
 
 ### 5. Copying the tasks of `TASKS.md`
 
-`c` on the project's card offers the tasks of the project's `TASKS.md` that the plan doesn't have ([0111](../decisions/0111-tasks-from-a-markdown-list.md)). Nothing is added without a yes.
+`c` on the project's card, or on any card while the plan is empty, offers the tasks of the project's `TASKS.md` that the plan doesn't have ([0111](../decisions/0111-tasks-from-a-markdown-list.md)). Nothing is added without a yes.
 
 ![The question before the copy](https://raw.githubusercontent.com/Rue0612/ruvi-media/2f00baf7ee0a3427eceb61cfc9697f1d58abff41/ruvi-harness/project-plan/question.png)
 
 ### 6. Without a plan
 
-![The agents of a project without a plan, in the default theme](https://raw.githubusercontent.com/Rue0612/ruvi-media/6c8c3b6e69def5a343650e233c2c1ff102943d95/ruvi-harness/project-tab/no-plan.png)
+![The agents of a project without a plan, in the default theme](https://raw.githubusercontent.com/Rue0612/ruvi-media/e0ee052a6d7fd40a95f2137c10ddc5eed39da858/ruvi-harness/project-tab-3/no-plan.png)
 
 ## Actions
 
@@ -68,7 +68,7 @@ A column for each status: `Waits`, `Can start`, `Working`, `Needs you` and `Done
 | The card's menu | `a` | Ruvi |
 | New agent | `n` | `new_agent` |
 | All the teams, on the project's card | `t` | `all_teams` |
-| Copy the tasks of `TASKS.md`, on the project's card | `c` | `copy_tasks` |
+| Copy the tasks of `TASKS.md`, on the project's card, or on any while the plan is empty | `c` | `copy_tasks` |
 | Change its model, change its limit | `M`, `L` | `map_model`, `map_limit` |
 | Tidy the map, put it back | `T`, `U` | `tidy_map`, `untidy_map` |
 | Back to the chat you were in | `m` | Ruvi |

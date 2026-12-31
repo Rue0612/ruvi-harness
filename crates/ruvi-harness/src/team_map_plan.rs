@@ -13,7 +13,9 @@ use crate::agents_map_cards::{MUTED, OnMap, WARN, card_id, span};
 use crate::roadmap_cards::{Plan, READ_TASK, Status};
 use crate::roadmap_places::places;
 use crate::team_list::{Area, Goal, GoalState, uses};
-use crate::team_map_cards::{ACCENT, Besides, Card, FOLDER, action, need_you, tasks_bar};
+use crate::team_map_cards::{
+    ACCENT, Besides, Card, FOLDER, action, copy_tasks, need_you, tasks_bar,
+};
 use crate::team_places::{Slot, unnumbered};
 
 /// The label of work that is not in the plan.
@@ -350,10 +352,13 @@ impl<'a> Drawing<'a, '_> {
                 .unwrap_or_default()
                 .to_owned();
             let Some(task) = task else {
-                // Without a plan, everything would be new.
                 if !plan.rows().is_empty() {
                     let label = format!("{NEW_WORK} {kind}");
                     node["card"]["label"] = json!(label.trim_end());
+                } else if let Some(actions) = node["actions"].as_array_mut() {
+                    // Without a plan everything would be new, and the board
+                    // has no other card that offers one.
+                    actions.push(copy_tasks(self.scene.keys));
                 }
                 continue;
             };
