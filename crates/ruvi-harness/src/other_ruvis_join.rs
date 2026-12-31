@@ -1,5 +1,5 @@
 //! What the other Ruvis say, on this one's map and in its pending list, and
-//! what this one says to them (harness decision `0085`). An agent of another
+//! what this one says to them (harness decisions `0085` and `0143`). An agent of another
 //! project is only shown here: what one does with it happens in its Ruvi.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -11,8 +11,9 @@ use ruvi_plugin_sdk::protocol::UiPendingItem;
 
 use crate::agents_map_cards::{OnMap, Running, SEPARATOR, State, project_name};
 use crate::chat::one_line;
-use crate::other_ruvis_said::{Kind, MOST_THINGS, Said, There, Waits};
+use crate::other_ruvis_said::{Goal, GoalIs, Kind, MOST_THINGS, Said, Team, There, Waits};
 use crate::outcome;
+use crate::team_list::{self, GoalState, Task, Teams};
 
 /// What the other Ruvis say, by project.
 pub type Others = BTreeMap<PathBuf, There>;
@@ -105,16 +106,74 @@ pub fn pending(others: &Others) -> Vec<(UiPendingItem, Elsewhere)> {
     list
 }
 
-/// What this Ruvi says about its project `own`: the agents there, what they
-/// need in its chats, and what its teams want.
+/// The teams and the goals of the project `own`.
+fn teams_of(own: &Path, teams: &Teams) -> (Vec<Team>, Vec<Goal>) {
+    let areas = teams.areas.iter().filter(|area| area.repo_root == own);
+    let areas = areas.map(|area| Team {
+        id: area.id.clone(),
+        name: area.name.clone(),
+    });
+    let mut goals: Vec<_> = teams.goals.iter().filter(|g| g.repo_root == own).collect();
+    // The finished ones go first when there are too many.
+    let mut too_many = goals.len().saturating_sub(MOST_THINGS);
+    goals.retain(|goal| {
+        let goes = too_many > 0 && goal.is_over();
+        too_many -= usize::from(goes);
+        !goes
+    });
+    (areas.collect(), goals.into_iter().map(said_goal).collect())
+}
+
+fn said_goal(goal: &team_list::Goal) -> Goal {
+    let next = goal.tasks.iter().filter(|task| task.is_next());
+    let state = match goal.state {
+        GoalState::Draft => GoalIs::Draft,
+        // As its card says of one that only a newer daemon knows.
+        GoalState::Waiting | GoalState::Other => GoalIs::Waiting,
+        GoalState::Running => GoalIs::Running,
+        GoalState::Paused => GoalIs::Paused,
+        GoalState::Stopped => GoalIs::Stopped,
+        GoalState::Done => GoalIs::Done,
+    };
+    Goal {
+        id: goal.id.clone(),
+        name: goal.name.clone(),
+        state,
+        done: goal.done,
+        next: next.count(),
+        total: goal.total(),
+        teams: goal.areas.iter().map(|area| area.id.clone()).collect(),
+    }
+}
+
+/// The goal in the project `own` that `agent` works on, and its team there
+/// when that is known.
+fn work_of(own: &Path, teams: &Teams, agent: &str) -> (Option<String>, Option<String>) {
+    let does = |task: &&Task| task.agent.as_deref() == Some(agent);
+    let mut goals = teams.goals.iter().filter(|goal| goal.repo_root == own);
+    let found = goals.find_map(|goal| Some((goal, goal.tasks.iter().find(does)?)));
+    let Some((goal, task)) = found else {
+        return (None, None);
+    };
+    let only = goal.areas.first().filter(|_| goal.areas.len() == 1);
+    let team = task.area.clone().or_else(|| Some(only?.id.clone()));
+    (Some(goal.id.clone()), team)
+}
+
+/// What this Ruvi says about its project `own`: its teams and goals, the
+/// agents there, what they need in its chats, and what its teams want.
 pub fn said(
     own: Option<&Path>,
     agents: &[OnMap],
+    teams: &Teams,
     needs: &HashMap<outcome::Agent, String>,
     mut pending: Vec<Waits>,
 ) -> Said {
+    let Some(root) = own else {
+        return Said::new(None, There::default());
+    };
     let owed = |agent: &OnMap| needs.get(&(agent.repo_root.clone(), agent.id.clone()));
-    let here = agents.iter().filter(|a| Some(&*a.repo_root) == own);
+    let here = agents.iter().filter(|a| a.repo_root == root);
     // Those that wait first, when there are too many.
     let (mut chosen, others): (Vec<_>, Vec<_>) =
         here.partition(|agent| agent.waits() || owed(agent).is_some());
@@ -125,6 +184,7 @@ pub fn said(
     for agent in chosen {
         let owed = owed(agent);
         let mut said = agent.said();
+        (said.goal, said.team) = work_of(root, teams, &said.id);
         let kind = if said.state == State::Waiting {
             Some(Kind::Permission)
         } else if owed.is_some() {
@@ -139,11 +199,23 @@ pub fn said(
                 text: said.now.clone().unwrap_or_default(),
                 place: said.id.clone(),
                 agent: Some(said.id.clone()),
+                goal: None,
             });
         }
         all.push(said);
     }
-    Said::new(own, all, pending)
+    for waits in pending.iter_mut().filter(|waits| waits.goal.is_none()) {
+        let agent = waits.agent.as_deref();
+        waits.goal = agent.and_then(|agent| work_of(root, teams, agent).0);
+    }
+    let (teams, goals) = teams_of(root, teams);
+    let what = There {
+        teams,
+        goals,
+        agents: all,
+        pending,
+    };
+    Said::new(own, what)
 }
 
 #[cfg(test)]
