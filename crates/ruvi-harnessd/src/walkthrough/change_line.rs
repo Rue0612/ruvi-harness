@@ -21,6 +21,17 @@ pub(crate) fn card(text: &str, style: &str) -> Value {
     json!({ "lines": [[span(text, style)]] })
 }
 
+impl Status {
+    /// The theme color of the change, as `ui/flow` names it.
+    pub(crate) const fn style(self) -> &'static str {
+        match self {
+            Self::Added => "ok",
+            Self::Changed => "info",
+            Self::Removed => "risk",
+        }
+    }
+}
+
 /// What `item` changes, such as `+ new fn`. Ruvi itself marks what it `asks`
 /// about in a file that runs on its own.
 pub(super) fn change_card(item: &Item, asks: bool) -> Value {
@@ -41,7 +52,9 @@ pub(super) fn change_card(item: &Item, asks: bool) -> Value {
     let mut line = vec![span(&text, style)];
     // What the user must see even while the box is small, or before what the
     // agent says in it.
-    let ruvi_marks = |runs: Runs| asks && !item.folder && runs.on_its_own();
+    // Only the title of a folder's box ends like this.
+    let folder = item.title.ends_with('/');
+    let ruvi_marks = |runs: Runs| asks && !folder && runs.on_its_own();
     if item.runs.is_some_and(|runs| !ruvi_marks(runs)) {
         line.push(span(" · can run", "risk"));
     }

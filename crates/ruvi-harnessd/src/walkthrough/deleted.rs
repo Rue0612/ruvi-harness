@@ -124,7 +124,6 @@ pub(super) fn item(input: &WalkthroughInput<'_>, turn: &Turn<'_>, file: &Changed
         untested: false,
         same: None,
         hidden: false,
-        folder: false,
         runs: None,
         lines: None,
         node: None,

@@ -73,15 +73,6 @@ impl Status {
             Self::Removed => "removed",
         }
     }
-
-    /// The theme color of the change, as `ui/flow` names it.
-    pub(crate) const fn style(self) -> &'static str {
-        match self {
-            Self::Added => "ok",
-            Self::Changed => "info",
-            Self::Removed => "risk",
-        }
-    }
 }
 
 /// One changed file of the turn.
@@ -147,8 +138,6 @@ pub(crate) struct Item {
     pub same: Option<SameCode>,
     /// Whether it brings in invisible characters.
     pub hidden: bool,
-    /// Whether it stands for all the changes of a folder.
-    pub folder: bool,
     /// When it runs once accepted.
     pub runs: Option<Runs>,
     /// The lines of the symbol, in the head, or in the base when removed.
@@ -381,7 +370,6 @@ fn symbol_item(
             .or_else(|| turn.moves.to(key))
             .map(|_| SameCode::Moved),
         hidden: false,
-        folder: false,
         runs: None,
         lines,
         node,
@@ -479,7 +467,6 @@ fn file_item(input: &WalkthroughInput<'_>, file: &ChangedFile) -> Item {
         untested: false,
         same: cosmetic.then_some(SameCode::Cosmetic).or(moved),
         hidden: false,
-        folder: false,
         runs: None,
         lines: None,
         node: None,

@@ -249,7 +249,6 @@ fn merged(group: String, members: &[Item], dirs: bool) -> Item {
             .and_then(|first| first.same)
             .filter(|same| members.iter().all(|m| m.same == Some(*same))),
         hidden,
-        folder: dirs,
         runs,
         body,
         status,
