@@ -77,6 +77,10 @@ impl Supervisor {
     pub(super) fn handle_quota_release(&self, params: Value) -> RpcResult {
         let req: ReleaseParams = parse_params(params)?;
         let kind = self.quotas.release(req.lease_id).map_err(map_quota_error)?;
+        if kind == LeaseKind::Agent {
+            // Something may wait for this place.
+            self.agents.changes().tell();
+        }
         Ok(json!({
             "kind": kind,
             "snapshot": self.quotas.snapshot(),

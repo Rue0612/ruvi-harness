@@ -289,3 +289,40 @@ fn an_agent_of_a_team_asks_for_its_task() {
     list(&fx, "remove", SCRIPT).unwrap();
     assert_eq!(fx.sup.list_access().len(), 0);
 }
+
+/// Its request waits with its other calls, so a restart keeps it, and a yes
+/// makes it go on.
+#[test]
+fn an_agent_that_the_projects_chat_opened_waits_and_goes_on() {
+    let (fx, _) = asker();
+    let key = ChatKey::new(&fx.repo, ID).unwrap();
+    let agents = &fx.sup.project_chats.agents;
+    agents.add(&key, &fx.repo, "part");
+    let state = || agents.list(&fx.sup.agents)[0].clone();
+    ask(&fx, "make the icons");
+    ask(&fx, "make the icons");
+    assert_eq!(fx.sup.list_access().len(), 1, "once");
+    assert_eq!(state()["state"], "waiting");
+    assert_eq!(state()["asks"], json!([]), "it is among the requests");
+    assert_eq!(fx.sup.requests.waiting(), []);
+    let saved = fx.sup.chats.load(&key).unwrap().opened.unwrap();
+    assert_eq!(saved.asks.open().count(), 1);
+
+    // A no is never told, so nothing goes on.
+    answer(&fx, &Value::Null).unwrap();
+    assert!(!agents.has_news(&key));
+    assert_ne!(state()["state"], "working");
+
+    ask(&fx, "make the icons");
+    let once = yes(&fx, SCRIPT, false);
+    answer(&fx, &once).unwrap();
+    let start = std::time::Instant::now();
+    while state()["state"] == "working" {
+        assert!(start.elapsed() < std::time::Duration::from_secs(20));
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    // This fixture has no agent to start, and the answer is kept.
+    assert_eq!(state()["state"], "failed");
+    let news = agents.turn_starts(&key);
+    assert!(news[0].ends_with(SCRIPT), "{news:?}");
+}

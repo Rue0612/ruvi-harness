@@ -50,7 +50,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::plan::{Plan, Problem, Task};
 
-pub use self::asks::{AccessLimits, Asked, Call, MAX_ASKS, TOOL_REQUEST_ACCESS};
+pub use self::asks::{AccessLimits, Asked, Asks, Call, MAX_ASKS, TOOL_REQUEST_ACCESS};
 pub use self::brief::{brief, keep_contracts, try_again};
 pub use self::decide::ChangeError;
 use self::saved::SavedTeam;
