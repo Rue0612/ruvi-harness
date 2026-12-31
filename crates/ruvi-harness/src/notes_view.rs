@@ -12,8 +12,8 @@ use ruvi_harnessd::config::KeysConfig;
 use ruvi_harnessd::hidden_chars::show_hidden;
 use ruvi_plugin_sdk::protocol::{
     ConfirmChoice, ConfirmKind, Level, Style, UiConfirmParams, UiConfirmResult,
-    UiFieldSubmitParams, UiKeyParams, UiOpenResult, UiResizedParams, UiUpdateParams, View,
-    ViewField, ViewId, ViewKind, ViewRef, methods,
+    UiFieldSubmitParams, UiKeyParams, UiResizedParams, UiUpdateParams, View, ViewField, ViewId,
+    ViewKind, ViewRef, methods,
 };
 use ruvi_plugin_sdk::tokio::host::Host;
 use serde::Deserialize;
@@ -26,6 +26,7 @@ use crate::models_view::ask;
 use crate::notes_edit::{Changed, Edits};
 use crate::notes_review::NoteFiles;
 use crate::notes_view_rows::{details, has, titles};
+use crate::singleton_float::{self, FloatState};
 
 /// What the menu sends for its line.
 pub const NOTES: &str = "notes";
@@ -163,6 +164,28 @@ impl Open {
     }
 }
 
+impl FloatState for Open {
+    fn view_id(&self) -> ViewId {
+        ViewId(self.view)
+    }
+
+    fn set_view_id(&mut self, id: ViewId) {
+        self.view = id.0;
+    }
+
+    fn cols(&self) -> Option<u16> {
+        self.cols
+    }
+
+    fn set_cols(&mut self, cols: Option<u16>) {
+        self.cols = cols;
+    }
+
+    fn render(&mut self) -> View {
+        self.view()
+    }
+}
+
 /// The question before `note` is deleted. No key says yes at once, and
 /// closing it keeps the note.
 fn question(note: &KeptNote) -> UiConfirmParams {
@@ -217,7 +240,7 @@ impl NotesView {
             Ok(notes) => notes,
             Err(problem) => return tell(host, Level::Error, problem).await,
         };
-        let mut open = Open {
+        let open = Open {
             view: 0,
             cols: None,
             of,
@@ -227,17 +250,8 @@ impl NotesView {
             goes_to: note,
             busy: false,
         };
-        let shown = open.view();
-        let opened = host.request::<_, UiOpenResult>(methods::UI_OPEN, &shown);
-        match opened.await {
-            Ok(UiOpenResult { view, cols, .. }) => {
-                open.view = view.0;
-                *self.lock() = Some(open);
-                if let Some(cols) = cols {
-                    self.lay_out(host, view.0, cols);
-                }
-            }
-            Err(err) => tell(host, Level::Error, err.message).await,
+        if let Some((view, cols)) = singleton_float::show(&self.open, host, open).await {
+            self.lay_out(host, view.0, cols);
         }
     }
 
@@ -353,13 +367,12 @@ impl NotesView {
         };
         let (this, host) = (self.clone(), host.clone());
         tokio::spawn(async move {
-            let Some(Changed { of, id, told }) = finished.send().await else {
-                return;
-            };
+            let Changed { of, id, told } = finished.send().await;
             this.show(&host, of, Some(id)).await;
             match told {
-                Ok(told) => tell(&host, Level::Info, told).await,
-                Err(why) => tell(&host, Level::Warn, why).await,
+                Some(Ok(told)) => tell(&host, Level::Info, told).await,
+                Some(Err(why)) => tell(&host, Level::Warn, why).await,
+                None => {}
             }
         });
         true

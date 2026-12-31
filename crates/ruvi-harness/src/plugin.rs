@@ -335,6 +335,8 @@ impl Plugin {
             Subcommand::Chat => return self.list_chats(),
             Subcommand::SignIn(agent) => return self.show_sign_ins(agent),
             Subcommand::Notifications => return self.show_notices(),
+            Subcommand::Notes => return self.show_notes(),
+            Subcommand::Commands => return self.show_commands(),
             Subcommand::Restart => return self.restart(),
             _ => {}
         }

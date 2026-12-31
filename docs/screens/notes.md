@@ -6,7 +6,7 @@ Pictures: Ruvi with a list that shows details, default theme, 100×28 cells, wit
 
 ## What it is for
 
-To read what agents are told about the project, put a note right, and delete one that is wrong. It opens with `t` in the start screen's menu, which counts the notes.
+To read what agents are told about the project, put a note right, and delete one that is wrong. It opens with `t` in the start screen's menu (which counts the notes), or with `:Harness notes` from any tab.
 
 ## States
 
@@ -38,7 +38,7 @@ A question first, with "Keep it" selected. A deleted note is gone for good.
 
 ### 5. Changing
 
-The window closes and the note opens as text, in the same review as the notes that wait. Keep the change and finish, and the window comes back on that note. A change left out, or with no answer, changes nothing.
+The window closes and the note opens as text, in the same review as the notes that wait. When the review finishes, the window comes back on that note. Keeping a change sends it to the daemon; leaving a change out, or closing without changes, sends nothing and shows no change notice.
 
 The change passes the checks of an agent's note: no secrets, a command that was seen passing, places that exist in your files as saved. One that fails says why. The note stays as it was, and your text is there when you open it again.
 
