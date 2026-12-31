@@ -15,13 +15,15 @@ use crate::sign_in::{Account, SignIn, SignInError};
 use crate::sign_in_start::StartError;
 use crate::supervisor::end::restarting;
 use crate::supervisor::{
-    AGENT_ERROR, CANCELLED, METHOD_NOT_FOUND, NOT_SIGNED_IN, RpcError, RpcResult, Supervisor,
-    parse_params,
+    AGENT_ERROR, CANCELLED, CONVERSATION_LOST, METHOD_NOT_FOUND, NOT_SIGNED_IN, RpcError,
+    RpcResult, Supervisor, parse_params,
 };
 
 /// What every method of the sign-in starts with.
 pub(crate) const SIGN_IN_METHODS: &str = "sign_in/";
 
+/// Why a turn failed whose conversation the provider no longer has.
+const LOST: &str = "the AI no longer has this conversation";
 /// Everything that the harness keeps a login for, and who is signed in.
 const LIST: &str = "sign_in/list";
 /// Maximum number of agent sign-in probes run concurrently during `sign_in/list`.
@@ -141,6 +143,9 @@ impl Supervisor {
     /// Why a turn of an agent of `backend` failed. When its login ended, and
     /// the harness keeps that login, the user only has to sign in again.
     pub(crate) fn turn_error(&self, backend: &str, err: &BackendError) -> RpcError {
+        if matches!(err, BackendError::ConversationLost(_)) {
+            return (CONVERSATION_LOST, LOST.to_owned());
+        }
         let ended =
             matches!(err, BackendError::RpcError { code, .. } if *code == driver::NOT_SIGNED_IN);
         let config = self.agent_config(backend).ok().filter(|_| ended);
@@ -229,7 +234,8 @@ where
 mod tests {
     use std::fs;
     use std::path::Path;
-    use std::time::{Duration, Instant};
+    use std::sync::{Condvar, Mutex};
+    use std::time::Duration;
 
     use super::*;
     use crate::config::HarnessConfig;
@@ -237,6 +243,8 @@ mod tests {
     use crate::trusted_config::HARNESS_PLUGIN_NAME;
 
     const LOGIN_HOST: &str = "login.example.com";
+    /// Longest anything here may take on a busy machine.
+    const LONGEST: Duration = Duration::from_secs(60);
 
     fn install_sidecar(sidecars: &Path, id: &str, url: &str) {
         let dir = sidecars.join(HARNESS_PLUGIN_NAME).join(id);
@@ -294,11 +302,14 @@ mod tests {
                 ("beta", true),
             ],
         );
-        let probed = AtomicUsize::new(0);
-        let start = Instant::now();
+        let (probed, all_there) = (Mutex::new(0), Condvar::new());
         let list = supervisor.sign_ins_with(|sign_in| {
-            probed.fetch_add(1, Ordering::SeqCst);
-            thread::sleep(Duration::from_millis(200));
+            // Each waits for the others, which one after another never come.
+            let mut there = probed.lock().unwrap();
+            *there += 1;
+            all_there.notify_all();
+            let wait = all_there.wait_timeout_while(there, LONGEST, |there| *there < 4);
+            assert!(!wait.unwrap().1.timed_out(), "not in parallel");
             let name = sign_in
                 .dir()
                 .file_name()
@@ -314,13 +325,7 @@ mod tests {
                 ends_at: None,
             }))
         });
-        let elapsed = start.elapsed();
-
-        assert_eq!(probed.load(Ordering::SeqCst), 4);
-        assert!(
-            elapsed < Duration::from_millis(500),
-            "expected parallel probes (~200ms), got {elapsed:?}"
-        );
+        assert_eq!(probed.into_inner().unwrap(), 4);
 
         let ids: Vec<&str> = list
             .iter()

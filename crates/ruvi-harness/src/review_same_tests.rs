@@ -108,7 +108,7 @@ async fn turn(files: &[(&str, &str)], plan: Value, joined: &'static str, open: V
             nodes: Vec::new(),
             accepted: reviews.accepted.clone(),
             outcomes: reviews.outcomes.clone(),
-            mutations: reviews.mutations.clone(),
+            checks: reviews.checks.clone(),
         });
     }
     let own = (host.clone(), target.clone(), reviews.clone());

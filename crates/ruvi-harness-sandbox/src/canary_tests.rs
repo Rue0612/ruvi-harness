@@ -318,3 +318,23 @@ fn env_file_rejects_symlinks_and_fifos_without_blocking() {
     assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
     assert!(err.to_string().contains("regular non-symlink"), "{err}");
 }
+
+#[test]
+fn the_secrets_of_an_env_file_are_watched_without_a_copy() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut registry = CanaryRegistry::new();
+    watch_env(dir.path(), &mut registry, 10).unwrap();
+    assert!(registry.tokens().is_empty(), "no file, no secrets");
+
+    let env = dir.path().join(".env");
+    fs::write(&env, "SERVICE_TOKEN=plainwordsonly\nPORT=8080\n").unwrap();
+    watch_env(dir.path(), &mut registry, 10).unwrap();
+    let scan = |text: &str| SecretScanner::new(&registry).scan_str(text);
+    assert_ne!(scan("let key = \"plainwordsonly\";"), ScanVerdict::Clean);
+    assert_eq!(scan("let port = 8080;"), ScanVerdict::Clean);
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+
+    assert!(watch_env(dir.path(), &mut CanaryRegistry::new(), 0).is_err());
+    fs::write(&env, "API_TOKEN=abc\n").unwrap();
+    assert!(watch_env(dir.path(), &mut CanaryRegistry::new(), 10).is_err());
+}

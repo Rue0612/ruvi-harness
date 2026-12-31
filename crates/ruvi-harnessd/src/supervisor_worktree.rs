@@ -8,6 +8,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::chats::ChatKey;
+use crate::code_organize::ORGANIZER;
 use crate::supervisor_project_chat::is_project_chat;
 use crate::worktrees::WorktreeStore;
 
@@ -74,8 +75,9 @@ impl Supervisor {
         let store = WorktreeStore::open(&req.repo_path, self.collective.data_dir())
             .map_err(err_code(WORKTREE_ERROR))?;
         let mut worktrees = store.list().map_err(err_code(WORKTREE_ERROR))?;
-        // Nobody works in the one that the project's chat reads.
-        worktrees.retain(|worktree| !is_project_chat(&worktree.id));
+        // Nobody works in those that the project's chat and the agent of the
+        // code map read.
+        worktrees.retain(|worktree| !is_project_chat(&worktree.id) && worktree.id != ORGANIZER);
         Ok(json!({ "worktrees": worktrees }))
     }
 

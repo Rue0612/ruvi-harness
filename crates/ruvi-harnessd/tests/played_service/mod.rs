@@ -8,6 +8,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::time::{Duration, Instant};
 
+use rustix::net::sockopt::socket_peercred;
+use rustix::process::Pid;
 use ruvi_harness_sandbox::SERVICES_ENV;
 use ruvi_plugin_sdk::services::{ServiceEvent, send_line};
 use serde_json::{Value, json};
@@ -40,17 +42,18 @@ impl Service {
     /// Runs `command`, a daemon, and waits until it takes connections.
     pub fn start(&self, command: &mut Command) -> Daemon {
         let process = command.env(SERVICES_ENV, &self.path).spawn().unwrap();
-        // A daemon that ran here before may have said that it works.
+        // One that ran here before may have left connections.
         let service = loop {
             let (service, _) = self.listener.accept().unwrap();
-            service.set_read_timeout(Some(LONGEST)).unwrap();
-            let mut line = String::new();
-            BufReader::new(&service).read_line(&mut line).unwrap();
-            if line != "{\"method\":\"service/work\",\"params\":{}}\n" {
-                assert_eq!(line, "{\"method\":\"connections/take\"}\n");
+            let peer = socket_peercred(&service).unwrap().pid;
+            if peer == Pid::from_child(&process) {
                 break service;
             }
         };
+        service.set_read_timeout(Some(LONGEST)).unwrap();
+        let mut line = String::new();
+        BufReader::new(&service).read_line(&mut line).unwrap();
+        assert_eq!(line, "{\"method\":\"connections/take\"}\n");
         Daemon { process, service }
     }
 }

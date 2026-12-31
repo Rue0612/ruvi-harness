@@ -449,3 +449,6 @@ mod tests;
 #[cfg(test)]
 #[path = "team_map_rules_tests.rs"]
 mod rules;
+#[cfg(test)]
+#[path = "team_map_steer_tests.rs"]
+mod steer_tests;

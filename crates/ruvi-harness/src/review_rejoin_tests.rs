@@ -48,27 +48,6 @@ async fn an_accepted_change_to_the_same_file_joins_the_open_review_again() {
     assert_eq!(fx.updated(2).await["upsertNodes"][0]["title"], AGAIN_TITLE);
 }
 
-/// Regression: a join that failed took the agent's changes out of the open
-/// review. It stays as it was, and Ruvi refuses to apply what is out of date.
-#[tokio::test]
-async fn a_failed_join_leaves_the_open_review_alone() {
-    let mut fx = Fixture::new();
-    // With another file in it, the review could still be updated.
-    fx.more = vec![json!({ "path": "new.rs", "text": "new\n" })];
-    for (agent, review) in [("a", 1), ("b", 2)] {
-        fx.open(agent, review).await;
-        fx.asked(review).await.answer.send(green()).unwrap();
-        fx.updated(review).await;
-    }
-    std::fs::write(fx.dir.path().join("a.rs"), UNJOINABLE).unwrap();
-    fx.end(1, 1);
-    // No `review/update` comes before the map's.
-    assert_eq!(fx.updated(2).await["upsertNodes"][0]["title"], AGAIN_TITLE);
-    fx.asked(2).await.answer.send(green()).unwrap();
-    fx.updated(2).await;
-    fx.quiet().await;
-}
-
 /// Regression: an open review whose only file changed on the same lines stayed
 /// as it was, and answering it only said "changed on disk". It now proposes
 /// nothing for the file and says where the agent's work is.

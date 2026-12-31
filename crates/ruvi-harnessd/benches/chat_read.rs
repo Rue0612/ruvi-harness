@@ -14,7 +14,7 @@ use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
 use ruvi_harnessd::chats::messages::Block;
-use ruvi_harnessd::chats::{CHATS_DIR, Chat, ChatKey, Chats, Talk, WorksFor, now};
+use ruvi_harnessd::chats::{CHATS_DIR, Chat, ChatKey, Chats, Talk, WhyUnread, WorksFor, now};
 
 const REPO: &str = "/work/bench-chat";
 const CHAT_ID: &str = "claude-1";
@@ -135,6 +135,7 @@ fn create_chat(chats: &Chats) -> ChatKey {
         reviewed_test: false,
         model: None,
         unread: false,
+        why_unread: WhyUnread::default(),
         memory: 0,
         works_for: WorksFor::default(),
         plan_task: None,

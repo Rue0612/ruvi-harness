@@ -36,7 +36,7 @@ const RECEIVED: &str = "received";
 /// What the chat's AI hears when the message is about a goal.
 const ABOUT_A_GOAL: &str = "this message is about one goal, and such an answer opens no agent. To \
     have work done, the user writes about the whole project";
-const NO_MESSAGE: &str = "no message of the user is being answered";
+pub(crate) const NO_MESSAGE: &str = "no message of the user is being answered";
 const NO_AGENT: &str = "no agent can start: the user has to add one to the config";
 
 /// What the AI of the project's chat asks for.
@@ -159,6 +159,9 @@ impl Supervisor {
         asked: &OpenAgent,
     ) -> Result<String, String> {
         let message = self.project_chats.message(chat).ok_or(NO_MESSAGE)?;
+        if message.woke.is_some() {
+            return Err(NO_MESSAGE.to_owned());
+        }
         if message.subject.is_some() {
             return Err(ABOUT_A_GOAL.to_owned());
         }

@@ -10,10 +10,10 @@ Daemon, three zones, quotas, worktrees, driver agents, tool permission dialog, `
 
 **1.C The Collective: teams of agents on one map** ([design](./docs/collective-design.md), [decision 0013](./docs/decisions/0013-collective.md)). After the open chat work and fixes, and before what is left of 1.1 to 1.4.
 - [x] A. Joined reviews: join with your text and accepted work, prove the joined tree, test again when it moves
-- [ ] B. One team: a plan with owned pieces, contracts and tests that you approve; an agent for each ready piece; a shared map. Built and reachable, but off by default (`teams`) until a whole team is tried with a real model. Missing: on the map, pausing or stopping one agent, giving its piece to another and writing to all of them
+- [ ] B. One team: a plan with owned pieces, contracts and tests that you approve; an agent for each ready piece; a shared map. Built and reachable, but off by default (`teams`) until a whole team is tried with a real model
 - [ ] Benchmark: one agent, uncoordinated agents, a queue and one orchestrator in charge; each role
 - [ ] C. Direct talk in fixed forms; accepted work reaches running agents. Done: both. Missing: the *settle* form for two agents that disagree, which waits for the benchmark
-- [ ] D. Several teams: queue for busy files, background joins, limits, roles, an orchestrator on call for each. Benchmark with and without it. Done: goals take turns on the same code, a warning when two goals fail together, a token limit per goal, teams for areas of the code, stopping a goal. Missing: the tester and reviewer roles, the orchestrator and the benchmark
+- [ ] D. Several teams: queue for busy files, background joins, limits, roles, an orchestrator on call for each. Benchmark with and without it. Done: goals take turns on the same code, a warning when two goals fail together, a token limit per goal, teams for areas of the code, stopping a goal. The orchestrator is the project's chat: it plans teams and proposes a fix for a stuck task. Missing: the tester and reviewer roles, and the benchmark
 - [ ] E. Teams across two projects: both new versions tested together, provider merges first
 - [ ] After the Collective: send a message to an agent in the middle of its turn. Until then it waits for the turn to finish ([decision 0027](./docs/decisions/0027-messages-wait-for-the-turn.md))
 
@@ -33,7 +33,7 @@ Daemon, three zones, quotas, worktrees, driver agents, tool permission dialog, `
   2. The project chat that answers and renews its conversation. Done
   3. Agents opened from it, one line each ([decision 0117](./docs/decisions/0117-the-projects-chat-opens-agents.md)). Done
   4. Their questions in the chat ([decision 0118](./docs/decisions/0118-an-opened-agent-waits-for-your-yes.md)). Done
-  5. Team plans
+  5. Team plans, and the orchestrator that wakes when one of its tasks gets stuck ([decision 0139](./docs/decisions/0139-the-projects-chat-plans-teams.md)). Done
   6. Notes
   7. Measuring
 - [ ] One screen with everything that waits for you in a project or a team: you mark each answer and send the marked ones together. Approved
@@ -58,9 +58,9 @@ Daemon, three zones, quotas, worktrees, driver agents, tool permission dialog, `
 - [x] Links follow a module's `use`, and a path through a type uses the type ([decision 0109](./docs/decisions/0109-links-through-use-and-types.md))
 - [ ] The review map tells an unsure link from a sure one
 - [ ] Whose method a call is, from the types written in the code
-- [ ] The code map next, in this order. First, agents can ask it who uses something and what may break. Done (`find_uses`)
-- [ ] Then your own map, opened on what changed since your last look
-- [ ] Code map in levels: programs, then their parts, then functions. The drawing comes first
+- [x] The code map, in this order. First, agents can ask it who uses something and what may break (`find_uses`)
+- [x] Then your own map: the parts of a program, by module and from above, with what changed since your last look ([decision 0115](./docs/decisions/0115-the-code-map-opens-on-what-changed.md))
+- [ ] Code map: the level of the programs. Whether it is worth it is decided after some use of the parts
 - [ ] Follow an action step by step, for you and for agents
 - [ ] The map of all projects, and the messages between programs
 - [ ] Ask for explanations from the map. The agent already explains every node when a review opens ([decision 0068](./docs/decisions/0068-the-agent-explains-its-review.md)). Missing: asking for one; the service answers, but nothing asks it

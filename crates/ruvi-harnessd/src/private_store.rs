@@ -1,11 +1,9 @@
 //! Atomic private-file writes on disk.
 
-use std::fs;
-use std::io::{self, Write as _};
+use std::io;
 use std::path::Path;
 
-use collective::private_fs::private_options;
-use ruvi_harness_sandbox::private_fs::ensure_private_dir;
+use collective::private_fs::write_atomic_private;
 
 /// Suffix added to a temporary file before it takes the place of the target.
 pub(crate) const NEW_SUFFIX: &str = ".new";
@@ -16,21 +14,13 @@ pub(crate) const NEW_SUFFIX: &str = ".new";
 ///
 /// When it can't be written.
 pub(crate) fn write_whole(dir: &Path, name: &str, bytes: &[u8]) -> io::Result<()> {
-    ensure_private_dir(dir)?;
-    let new = dir.join(format!("{name}{NEW_SUFFIX}"));
-    let mut file = private_options()
-        .create(true)
-        .write(true)
-        .truncate(true)
-        .open(&new)?;
-    file.write_all(bytes)?;
-    file.sync_all()?;
-    drop(file);
-    fs::rename(new, dir.join(name))
+    write_atomic_private(&dir.join(name), bytes)
 }
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
     use super::*;
 
     #[test]

@@ -20,6 +20,12 @@ use crate::team_asks::{call_hash, call_json};
 
 /// The `kind` of the `agent/output` that names an agent the turn opened.
 pub const OPENED_OUTPUT: &str = "opened";
+/// The `kind` of the `agent/output` that says why the chat answers although
+/// the user wrote nothing (decision `0139`).
+pub const WOKE_OUTPUT: &str = "woke";
+/// Starts the id of a plan on the line under an answer. No agent has such an
+/// id.
+pub const PLAN_LINE: &str = "plan:";
 /// Most agents that one message of the user opens.
 pub(crate) const MOST_AGENTS: usize = 5;
 
@@ -321,7 +327,8 @@ fn state(entry: &Entry, slot: Option<&AgentSlot>) -> &'static str {
 }
 
 /// The user's message that the project's chat answers, for the agents it
-/// opens, and which those are.
+/// opens, and which those are. Or what the harness tells it in the place of
+/// one.
 #[derive(Debug)]
 pub(crate) struct Message {
     /// Word for word.
@@ -332,6 +339,8 @@ pub(crate) struct Message {
     pub(crate) subject: Option<String>,
     /// The user doesn't want the answer any more. Seen before a turn starts.
     pub(crate) cancelled: Arc<AtomicBool>,
+    /// Said in the chat when the user wrote nothing: why it answers.
+    pub(crate) woke: Option<String>,
     /// `None` once the answer ended.
     opened: Mutex<Option<Vec<(String, String)>>>,
 }
@@ -344,6 +353,7 @@ impl Message {
             images: req.images.clone(),
             subject: None,
             cancelled: Arc::default(),
+            woke: None,
             opened: Mutex::new(Some(Vec::new())),
         }
     }
@@ -351,6 +361,31 @@ impl Message {
     /// The message is about a goal, which `subject` tells.
     pub(crate) fn about(self, subject: Option<String>) -> Self {
         Self { subject, ..self }
+    }
+
+    /// No message of the user: the chat hears `prompt` from the harness, and
+    /// shows `why`. No agent opens for it.
+    pub(crate) fn waking(prompt: &str, why: String) -> Self {
+        Self {
+            prompt: prompt.to_owned(),
+            marked: Vec::new(),
+            images: Vec::new(),
+            subject: None,
+            cancelled: Arc::default(),
+            woke: Some(why),
+            opened: Mutex::new(Some(Vec::new())),
+        }
+    }
+
+    /// The answer has the plan of `goal`, called `name`: it gets a line under
+    /// it, once.
+    pub(crate) fn names_plan(&self, goal: &str, name: &str) {
+        let line = (format!("{PLAN_LINE}{goal}"), name.to_owned());
+        if let Some(opened) = lock(&self.opened).as_mut()
+            && opened.iter().all(|(id, _)| *id != line.0)
+        {
+            opened.push(line);
+        }
     }
 
     pub(crate) fn is_cancelled(&self) -> bool {
@@ -373,7 +408,8 @@ impl Message {
         if self.is_cancelled() {
             return Err(CANCELLED_BY_USER.to_owned());
         }
-        if opened.len() >= MOST_AGENTS {
+        let agents = opened.iter().filter(|(id, _)| !id.starts_with(PLAN_LINE));
+        if agents.count() >= MOST_AGENTS {
             return Err(format!(
                 "this message opened {MOST_AGENTS} agents already, and one message can't open more"
             ));

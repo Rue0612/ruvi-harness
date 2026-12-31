@@ -9,7 +9,7 @@ use super::*;
 use crate::chat::{Start, open};
 use crate::models_view::ModelsView;
 use crate::sign_in_view::SignInView;
-use crate::test_daemon::{Ruvi, serve_live};
+use crate::test_daemon::{Call, Ruvi, serve_live};
 use ruvi_plugin_sdk::protocol::methods;
 
 const ID: &str = "claude-1";
@@ -139,18 +139,19 @@ impl Live {
     }
 }
 
-/// Every call to Ruvi until it is quiet, answered.
-async fn calls(ruvi: &mut Ruvi) -> Vec<(String, Value)> {
+/// What `ruvi` was asked, after `calls` too, once it is `done` and quiet.
+async fn calls(ruvi: &mut Ruvi, calls: Vec<Call>, done: impl Fn(&[Call]) -> bool) -> Vec<Call> {
     let answer = json!({ "tab": 1, "input": 3, "buffers": [], "review": 7, "choice": "allow" });
-    let mut calls = Vec::new();
-    while let Ok(call) = tokio::time::timeout(QUIET, ruvi.next(&answer)).await {
-        calls.push(call);
-    }
-    calls
+    ruvi.calls(&answer, QUIET, calls, done).await
+}
+
+/// Whether the chat has `count` blocks.
+fn blocks(count: usize) -> impl Fn(&[Call]) -> bool {
+    move |calls| chat(calls).len() >= count
 }
 
 /// The texts of the blocks that `calls` leave in the chat.
-fn chat(calls: &[(String, Value)]) -> Vec<String> {
+fn chat(calls: &[Call]) -> Vec<String> {
     let mut chat: Vec<(Value, String)> = Vec::new();
     for (method, params) in calls {
         let text = params["text"].as_str().unwrap_or_default();
@@ -170,7 +171,7 @@ fn chat(calls: &[(String, Value)]) -> Vec<String> {
     chat.into_iter().map(|(_, text)| text).collect()
 }
 
-fn count(calls: &[(String, Value)], method: &str) -> usize {
+fn count(calls: &[Call], method: &str) -> usize {
     calls.iter().filter(|(called, _)| called == method).count()
 }
 
@@ -189,14 +190,16 @@ async fn a_chat_opened_during_a_turn_goes_on_live() {
     live.kept(false, 0);
     live.text("I look");
     live.open(&ruvi);
-    let mut all = calls(&mut ruvi).await;
+    let look = |calls: &[Call]| chat(calls).last().is_some_and(|last| last == "I look");
+    let all = calls(&mut ruvi, Vec::new(), look).await;
     assert_eq!(chat(&all), ["Fix it", "I look"]);
     assert_eq!(count(&all, methods::REVIEW_PROPOSE), 0);
     assert_eq!(live.called("turn/saved").len(), 0);
 
     live.text(" at it.");
     live.end();
-    all.extend(calls(&mut ruvi).await);
+    let saved = |calls: &[Call]| blocks(4)(calls) && !live.called("turn/saved").is_empty();
+    let all = calls(&mut ruvi, all, saved).await;
     let shown = chat(&all);
     assert_eq!(shown[..2], ["Fix it", "I look at it."]);
     assert_eq!(shown[2], "claude-1 · turn ended");
@@ -212,12 +215,13 @@ async fn a_message_waits_for_the_turn_that_runs() {
     let (mut live, mut ruvi) = (Live::new(&before()), Ruvi::new());
     live.kept(false, 0);
     let chats = live.open(&ruvi);
-    calls(&mut ruvi).await;
+    let all = calls(&mut ruvi, Vec::new(), blocks(2)).await;
     chats.submit(&ruvi.host, json!({ "input": 3, "text": "And b.rs" }));
-    calls(&mut ruvi).await;
+    let all = calls(&mut ruvi, all, blocks(3)).await;
     assert_eq!(live.called("agent/prompt").len(), 0);
     live.end();
-    calls(&mut ruvi).await;
+    let sent = |_: &[Call]| !live.called("agent/prompt").is_empty();
+    calls(&mut ruvi, all, sent).await;
     assert_eq!(live.called("agent/prompt")[0]["prompt"], "And b.rs");
 }
 
@@ -234,7 +238,8 @@ async fn a_message_that_waited_in_a_closed_ruvi_goes_back_to_the_box() {
     live.kept(true, 0);
     live.end();
     live.open(&ruvi);
-    let calls = calls(&mut ruvi).await;
+    let restored = |calls: &[Call]| count(calls, methods::UI_INPUT_RESTORE) > 0;
+    let calls = calls(&mut ruvi, Vec::new(), restored).await;
     let shown = chat(&calls);
     let expected = [
         "waiting: is my text",
@@ -267,7 +272,7 @@ async fn a_question_of_the_past_is_only_shown() {
     live.say("agent/answered", &json!({ "ask": 2, "answer": answer }));
     live.end();
     live.open(&ruvi);
-    let calls = calls(&mut ruvi).await;
+    let calls = calls(&mut ruvi, Vec::new(), blocks(2)).await;
     let shown = chat(&calls);
     assert_eq!(shown[0], format!("Allow shell?\nls[2J\n{NOBODY_THERE}"));
     assert_eq!(shown[1], "Allow edit?\nls[2J\nallowed once[2J");
@@ -284,7 +289,8 @@ async fn a_question_that_still_waits_is_answered_here() {
     let params = json!({ "ask": 1, "id": ID, "tool": "shell", "summary": "ls", "input": "{}" });
     live.ask("agent/confirm", &params);
     live.open(&ruvi);
-    let shown = calls(&mut ruvi).await;
+    let answered = |calls: &[Call]| chat(calls) == ["Allow shell?\nls\nallowed once"];
+    let shown = calls(&mut ruvi, Vec::new(), answered).await;
     let answer = live.heard.try_recv().unwrap();
     assert_eq!(
         answer["result"],
@@ -293,7 +299,7 @@ async fn a_question_that_still_waits_is_answered_here() {
     assert_eq!(count(&shown, methods::UI_CONFIRM), 1);
     assert_eq!(chat(&shown), ["Allow shell?\nls\nallowed once"]);
     live.end();
-    calls(&mut ruvi).await;
+    calls(&mut ruvi, shown, blocks(2)).await;
 }
 
 #[tokio::test]
@@ -302,7 +308,7 @@ async fn the_chat_says_that_answers_were_lost() {
     live.kept(true, 2);
     live.end();
     live.open(&ruvi);
-    let shown = chat(&calls(&mut ruvi).await);
+    let shown = chat(&calls(&mut ruvi, Vec::new(), blocks(1)).await);
     assert!(
         shown[0].starts_with("lost: 2 earlier answer(s)"),
         "{shown:?}"
@@ -317,9 +323,9 @@ async fn a_daemon_that_goes_during_the_turn_is_told() {
     live.kept(false, 0);
     live.text("half");
     live.open(&ruvi);
-    let mut all = calls(&mut ruvi).await;
+    let all = calls(&mut ruvi, Vec::new(), blocks(1)).await;
     live.says = None;
-    all.extend(calls(&mut ruvi).await);
+    let all = calls(&mut ruvi, all, blocks(2)).await;
     let shown = chat(&all);
     assert_eq!(shown[0], "half");
     assert!(shown[1].starts_with("error: "), "{shown:?}");
@@ -335,7 +341,7 @@ async fn a_turn_this_ruvi_sent_opens_no_second_review() {
     let chats = live.open(&ruvi);
     chats.saver.as_ref().unwrap().mark_sent(KEY);
     live.end();
-    let calls = calls(&mut ruvi).await;
+    let calls = calls(&mut ruvi, Vec::new(), blocks(3)).await;
     assert_eq!(count(&calls, methods::REVIEW_PROPOSE), 0);
     assert!(chat(&calls)[2].ends_with("turn ended"));
 }
@@ -348,11 +354,12 @@ async fn a_turn_that_the_end_of_the_plan_cut_says_so_and_sends_nothing() {
     live.kept(false, 0);
     live.text("half");
     live.open(&ruvi);
-    let mut all = calls(&mut ruvi).await;
+    let all = calls(&mut ruvi, Vec::new(), blocks(1)).await;
     let result = json!({ "planIsOut": true, "report": { "stop_reason": "quota_exhausted" } });
     live.say(TURN_ENDED, &json!({ "key": KEY, "result": result }));
     live.says = None;
-    all.extend(calls(&mut ruvi).await);
+    let saved = |calls: &[Call]| blocks(2)(calls) && !live.called("turn/saved").is_empty();
+    let all = calls(&mut ruvi, all, saved).await;
     let shown = chat(&all);
     assert_eq!(shown[..2], ["half", PLAN_IS_OUT]);
     assert_eq!(count(&all, methods::UI_CONFIRM), 0);
@@ -367,6 +374,7 @@ async fn a_chat_that_missed_nothing_opens_its_unfinished_review() {
     live.say(TURNS_KEPT, &json!({ "turns": [] }));
     live.says = None;
     live.open(&ruvi);
-    let calls = calls(&mut ruvi).await;
+    let proposed = |calls: &[Call]| count(calls, methods::REVIEW_PROPOSE) > 0;
+    let calls = calls(&mut ruvi, Vec::new(), proposed).await;
     assert_eq!(count(&calls, methods::REVIEW_PROPOSE), 1);
 }

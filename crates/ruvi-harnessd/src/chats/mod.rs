@@ -13,7 +13,7 @@
 
 pub(crate) use expiry::is_kept;
 pub(crate) use handover::line as handover_line;
-pub use record::{Chat, Talk, WorksFor};
+pub use record::{Chat, Talk, WhyUnread, WorksFor};
 
 use std::collections::{BTreeSet, HashMap};
 #[cfg(test)]
@@ -28,6 +28,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use collective::private_fs::process_tag;
 use ruvi_harness_sandbox::private_fs::ensure_private_dir;
 
+use crate::code_organize::ORGANIZER;
 use crate::private_store::write_whole;
 use crate::worktrees::closed::delete;
 use crate::worktrees::{is_agent_id, project_key};
@@ -348,7 +349,7 @@ impl Chats {
             .into_iter()
             .filter(|id| !id.starts_with(DELETING_PREFIX))
             .filter_map(|id| self.load(&key(id)).ok())
-            .filter(|chat| chat.title.is_some())
+            .filter(|chat| chat.title.is_some() && chat.id != ORGANIZER)
             .collect();
         chats.sort_by(|a, b| (b.last_used, &a.id).cmp(&(a.last_used, &b.id)));
         Ok(chats)

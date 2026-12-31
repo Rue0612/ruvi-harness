@@ -92,9 +92,15 @@ pub struct KeysConfig {
     pub pause_goal: String,
     /// The map: stops the goal of the card, after a question.
     pub stop_goal: String,
+    /// The map: pauses the agent of the card, or goes on with it.
+    pub pause_agent: String,
+    /// The map: stops the agent of the card, after a question.
+    pub stop_agent: String,
+    /// The map: writes to every agent of the goal.
+    pub write_all: String,
     /// The map: accepts the work of the task under the cursor.
     pub accept_task: String,
-    /// The map: gives a stuck task to a new agent.
+    /// The map: gives the task to a new agent.
     pub retry_task: String,
     /// The map: takes a finished goal off it.
     pub read_goal: String,
@@ -156,6 +162,14 @@ pub struct KeysConfig {
     /// In the home's window of AI models: goes back, or drops the choice of
     /// a role.
     pub back: String,
+    /// The code map: goes to the next part that changed.
+    pub code_map_next: String,
+    /// The code map: puts the parts in other folders.
+    pub code_map_organize: String,
+    /// The code map: keeps the folders that were suggested.
+    pub code_map_keep: String,
+    /// The code map: goes back to the folders from before.
+    pub code_map_back: String,
     /// The screen of a project's teams.
     pub teams: TeamKeys,
 }
@@ -234,6 +248,9 @@ impl Default for KeysConfig {
             delete_chat: "d".to_owned(),
             pause_goal: "P".to_owned(),
             stop_goal: "X".to_owned(),
+            pause_agent: "p".to_owned(),
+            stop_agent: "x".to_owned(),
+            write_all: "w".to_owned(),
             accept_task: "y".to_owned(),
             retry_task: "t".to_owned(),
             read_goal: "r".to_owned(),
@@ -265,6 +282,10 @@ impl Default for KeysConfig {
             change_limit: "<C-l>".to_owned(),
             next_role: "<Tab>".to_owned(),
             back: "<BS>".to_owned(),
+            code_map_next: "n".to_owned(),
+            code_map_organize: "o".to_owned(),
+            code_map_keep: "y".to_owned(),
+            code_map_back: "u".to_owned(),
             teams: TeamKeys::default(),
         }
     }
