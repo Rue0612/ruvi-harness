@@ -52,6 +52,7 @@ impl RepoIdentity {
             .map_err(|err| match err {
                 GitError::Failed { .. } => RegistryError::NotAGitRepo(path.to_path_buf()),
                 GitError::Refused(setting) => RegistryError::Refused(setting),
+                late @ GitError::Late { .. } => RegistryError::Late(late),
             })?;
         let common_path = PathBuf::from(common);
         let common_dir = fs::canonicalize(&common_path).unwrap_or(common_path);
@@ -173,6 +174,9 @@ pub enum RegistryError {
     /// The repository's config names a program, so no git command runs there.
     #[error(transparent)]
     Refused(ProgramSetting),
+    /// Git did not end in time, so nobody knows whose the path is.
+    #[error(transparent)]
+    Late(GitError),
 }
 
 /// In-memory M:N `Task <-> Repository` & `RepoCollective` coordinator.

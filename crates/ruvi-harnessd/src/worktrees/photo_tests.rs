@@ -4,8 +4,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use super::super::tests::fixture;
 use super::super::{Identity, WorktreeStore};
 use super::{OpenText, Photo};
+use crate::git::{GitError, Late};
 
 const WORKTREES: &[&str] = &["red", "head"];
 
@@ -252,4 +254,17 @@ fn open_text_stays_in_the_project() {
         };
         assert!(photo.take(&[open], b"", &identity()).is_err(), "{path}");
     }
+}
+
+/// Why: an index made again leaves out new files that are ignored too.
+#[test]
+fn a_git_that_was_stopped_does_not_say_that_the_index_is_no_use() {
+    let f = fixture();
+    let store = WorktreeStore::open(&f.repo, &f.data).unwrap();
+    let copied = store.copy_index_to(&f.repo.join("copy"), "HEAD", |args| {
+        assert_eq!(args[0], "ls-files");
+        let (command, why) = ("ls-files".to_owned(), Late::Still);
+        Err(GitError::Late { command, why })
+    });
+    assert!(copied.is_err());
 }

@@ -41,6 +41,25 @@ pub enum Caller {
     Review,
 }
 
+/// How far an agent's builds and tests step back when others want the
+/// processor: as far as they can (decision `0140`).
+const AGENT_NICE: u8 = 19;
+/// The same for those of a review, which the user waits for. They go before
+/// the agents'.
+const REVIEW_NICE: u8 = 10;
+
+impl Caller {
+    /// How far a command with a place of `kind` steps back. Small ones and
+    /// added tools, which somebody waits for, don't.
+    pub(super) const fn steps_back(&self, kind: LeaseKind) -> Option<u8> {
+        match (kind, self) {
+            (LeaseKind::Command, Self::Agent(..)) => Some(AGENT_NICE),
+            (LeaseKind::Command, Self::Review) => Some(REVIEW_NICE),
+            (LeaseKind::Agent | LeaseKind::Small | LeaseKind::Tool, _) => None,
+        }
+    }
+}
+
 /// A command that waits for its place.
 struct Waiting<'a> {
     caller: &'a Caller,
