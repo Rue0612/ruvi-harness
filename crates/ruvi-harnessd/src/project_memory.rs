@@ -89,6 +89,9 @@ impl ProjectMemories {
         if let Err(err) = memory.forget_faded(now_ms()) {
             say(&format!("old notes stay in the memory: {err}"));
         }
+        if let Err(err) = memory.purge_unanswered(now_ms()) {
+            say(&format!("quarantined notes stay in the memory: {err}"));
+        }
         let memory = Arc::new(ProjectMemory(Mutex::new(memory)));
         open.insert(repo.repo_id, Arc::clone(&memory));
         Ok(memory)

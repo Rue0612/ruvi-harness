@@ -23,6 +23,7 @@ use crate::memory::note::{
     NOTES_DIR, NoteError, NoteFrontmatter, purge_note, read_note, validate_note, write_note,
 };
 use crate::memory::provenance::{NoteStatus, Provenance};
+use crate::memory::quarantine::Quarantined;
 
 /// First letter of a note's id; the rest is the `seq` that created it.
 const NOTE_ID_PREFIX: char = 'n';
@@ -111,10 +112,10 @@ pub enum Problem {
 #[derive(Debug)]
 pub struct Memory {
     dir: PathBuf,
-    log: EventLog,
-    notes: BTreeMap<String, StoredNote>,
+    pub(super) log: EventLog,
+    pub(super) notes: BTreeMap<String, StoredNote>,
     observations: BTreeSet<u64>,
-    quarantined: BTreeSet<String>,
+    pub(super) quarantined: Quarantined,
     pub(super) history: History,
     problems: Vec<Problem>,
 }
@@ -125,7 +126,7 @@ struct Replayed {
     created: BTreeMap<String, Created>,
     purged: BTreeSet<String>,
     observations: BTreeSet<u64>,
-    quarantined: BTreeSet<String>,
+    quarantined: Quarantined,
     history: History,
 }
 
@@ -170,7 +171,7 @@ impl Replayed {
                 }
             }
             EventKind::Quarantined { agent_session } => {
-                self.quarantined.insert(agent_session);
+                self.quarantined.add(agent_session, event.at_ms);
             }
             EventKind::Tombstone { target_seq, .. } => {
                 let id = note_id(target_seq);
@@ -279,7 +280,7 @@ impl Memory {
                 let status = NoteStatus {
                     promoted: created.promoted,
                     user_confirmed: created.confirmed,
-                    quarantined: self.is_quarantined(&frontmatter.provenance),
+                    quarantined: self.quarantined.has(&frontmatter.provenance),
                 };
                 let note = StoredNote {
                     frontmatter,
@@ -294,11 +295,6 @@ impl Memory {
             Err(err) => err.to_string(),
         };
         self.problems.push(Problem::BadFile { note_id: id, why });
-    }
-
-    fn is_quarantined(&self, provenance: &Provenance) -> bool {
-        matches!(provenance, Provenance::Agent { session_id, .. }
-            if self.quarantined.contains(session_id))
     }
 
     /// Every note, by id. Which of them an agent may see is decided by
@@ -376,7 +372,7 @@ impl Memory {
         )?;
         write_note(&self.dir, &frontmatter, &new.body)?;
         let status = NoteStatus {
-            quarantined: self.is_quarantined(&frontmatter.provenance),
+            quarantined: self.quarantined.has(&frontmatter.provenance),
             ..NoteStatus::default()
         };
         let note = StoredNote {
@@ -423,26 +419,6 @@ impl Memory {
             .ok_or_else(|| MemoryError::Unknown(id.to_owned()))?;
         self.log.append(at_ms, event(id.to_owned()))?;
         Ok(&mut note.status)
-    }
-
-    /// Stops serving every note of an agent's session, those it writes later
-    /// included.
-    ///
-    /// # Errors
-    /// The log can't be written. The notes are quarantined here even so.
-    pub fn quarantine(&mut self, at_ms: u64, session_id: &str) -> Result<(), MemoryError> {
-        self.quarantined.insert(session_id.to_owned());
-        for note in self.notes.values_mut() {
-            if matches!(&note.frontmatter.provenance, Provenance::Agent { session_id: own, .. }
-                if own == session_id)
-            {
-                note.status.quarantined = true;
-            }
-        }
-        let agent_session = session_id.to_owned();
-        self.log
-            .append(at_ms, EventKind::Quarantined { agent_session })?;
-        Ok(())
     }
 
     /// Deletes a note for good. The log keeps the reason and a hash.

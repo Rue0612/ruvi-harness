@@ -5,15 +5,12 @@
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use ruvi_harnessd::agent_confirm::DIALOG_MESSAGE_LIMIT;
 use ruvi_harnessd::agent_memory_kept::KeptNote;
-use ruvi_harnessd::backend::permission::cut_chars;
 use ruvi_harnessd::config::KeysConfig;
 use ruvi_harnessd::hidden_chars::show_hidden;
 use ruvi_plugin_sdk::protocol::{
-    ConfirmChoice, ConfirmKind, Level, Style, UiConfirmParams, UiConfirmResult,
-    UiFieldSubmitParams, UiKeyParams, UiOpenResult, UiUpdateParams, View, ViewField, ViewId,
-    ViewKind, methods,
+    Level, Style, UiFieldSubmitParams, UiKeyParams, UiOpenResult, UiUpdateParams, View, ViewField,
+    ViewId, ViewKind, methods,
 };
 use ruvi_plugin_sdk::tokio::host::Host;
 use serde::Deserialize;
@@ -23,6 +20,7 @@ use crate::chats_view::now;
 use crate::daemon::Daemon;
 use crate::mode::{span, view_key};
 use crate::models_view::ask;
+use crate::notes_delete::Question;
 use crate::notes_edit::{Changed, Edits};
 use crate::notes_review::NoteFiles;
 use crate::notes_view_rows::{details, has, titles, whole};
@@ -42,7 +40,8 @@ const EDIT: &str = "edit";
 const DELETE: &str = "delete";
 const FIND: &str = "find";
 const ALL: &str = "all";
-const KEEP: &str = "keep";
+const DELETE_SEVERAL: &str = "delete-several";
+const NO_AGENTS: &str = "No agent wrote any of these notes";
 /// Why some notes don't open as text.
 const OWN: &str = "The harness wrote this note from a test run. You can only delete it";
 const STOPPED: &str = "The agent that wrote this note broke a rule. You can only delete it";
@@ -148,6 +147,7 @@ impl Open {
             shown.push(view_key(&keys.read_note, READ, "read"));
             shown.push(view_key(&keys.edit_note, EDIT, "edit as text"));
             shown.push(view_key(&keys.delete_note, DELETE, "delete"));
+            shown.push(view_key(&keys.delete_notes, DELETE_SEVERAL, "several"));
         }
         if !self.notes.is_empty() {
             shown.push(view_key(&keys.find_note, FIND, "search"));
@@ -208,33 +208,6 @@ impl FloatState for Open {
 
     fn render(&mut self) -> View {
         self.view()
-    }
-}
-
-/// The question before `note` is deleted. No key says yes at once, and
-/// closing it keeps the note.
-fn question(note: &KeptNote) -> UiConfirmParams {
-    let title = show_hidden(&note.note.title);
-    let choice = |id: &str, label: &str, shortcut| ConfirmChoice {
-        id: id.to_owned(),
-        label: label.to_owned(),
-        shortcut,
-    };
-    UiConfirmParams {
-        title: "Delete this note?".to_owned(),
-        message: cut_chars(
-            &format!("{title}\n\nNo agent gets it any more."),
-            DIALOG_MESSAGE_LIMIT,
-        ),
-        choices: vec![
-            choice(KEEP, "Keep it", Some('k')),
-            choice(DELETE, "Delete", None),
-        ],
-        kind: ConfirmKind::Danger,
-        cancel_id: Some(KEEP.to_owned()),
-        default_id: Some(KEEP.to_owned()),
-        approve_id: None,
-        chat: None,
     }
 }
 
@@ -301,7 +274,7 @@ impl NotesView {
             if open.whole.is_some() {
                 // Its lines are no titles.
                 open.busy = action == BACK;
-                return open.busy.then(|| (open.of.clone(), None));
+                return open.busy.then(|| (open.of.clone(), None, None));
             }
             let note = open.note(line).cloned();
             open.goes_to = note.as_ref().map(|note| note.note.id.clone());
@@ -310,16 +283,21 @@ impl NotesView {
                     open.words.clear();
                     open.asks = action == FIND;
                 }
-                READ | EDIT | DELETE if note.is_some() => {}
+                READ | EDIT | DELETE | DELETE_SEVERAL if note.is_some() => {}
                 _ => return None,
             }
             open.busy = true;
-            Some((open.of.clone(), note))
+            let question = note.as_ref().and_then(|note| match action.as_str() {
+                DELETE => Some(Question::one(note)),
+                DELETE_SEVERAL => Question::several(note, &open.notes),
+                _ => None,
+            });
+            Some((open.of.clone(), note, question))
         });
         let Some(asked) = asked else {
             return false;
         };
-        let Some((of, note)) = asked else {
+        let Some((of, note, question)) = asked else {
             return true;
         };
         let (this, host) = (self.clone(), host.clone());
@@ -327,7 +305,7 @@ impl NotesView {
             match (action.as_str(), note) {
                 (READ | BACK, whole) => this.turn(&host, view, whole).await,
                 (EDIT, Some(note)) => this.edit(&host, view, of, note).await,
-                (DELETE, Some(note)) => this.delete(&host, view, &of, &note).await,
+                (DELETE | DELETE_SEVERAL, _) => this.delete(&host, view, &of, question).await,
                 _ => this.draw(&host, view).await,
             }
         });
@@ -429,36 +407,35 @@ impl NotesView {
         true
     }
 
-    /// Deletes `note` when the user says yes.
-    async fn delete(&self, host: &Host, view: u64, of: &Project, note: &KeptNote) {
-        let answer = host
-            .request::<_, UiConfirmResult>(methods::UI_CONFIRM, &question(note))
-            .await;
-        let yes = matches!(answer, Ok(result) if result.choice.as_deref() == Some(DELETE));
-        if yes && let Err(why) = self.forget(view, of, &note.note.id).await {
-            tell(
-                host,
-                Level::Error,
-                format!("The note is still there: {why}"),
-            )
-            .await;
+    /// Deletes what the user says yes to.
+    async fn delete(&self, host: &Host, view: u64, of: &Project, question: Option<Question>) {
+        let Some(question) = question else {
+            tell(host, Level::Info, NO_AGENTS.to_owned()).await;
+            return self.draw(host, view).await;
+        };
+        let notes = question.ask(host).await;
+        if !notes.is_empty()
+            && let Err(why) = self.forget(view, of, &notes).await
+        {
+            tell(host, Level::Error, format!("Not every note is gone: {why}")).await;
         }
         self.draw(host, view).await;
     }
 
-    async fn forget(&self, view: u64, of: &Project, id: &str) -> Result<(), String> {
-        let params = json!({ "repoPath": of.root, "ids": [id] });
+    async fn forget(&self, view: u64, of: &Project, ids: &[String]) -> Result<(), String> {
+        let params = json!({ "repoPath": of.root, "ids": ids });
         let gone = ask(&of.socket, "memory/forget", params).await?;
-        if gone["forgotten"][0] != id {
-            return Err("the memory can't be written now".to_owned());
-        }
+        let all = gone["forgotten"].as_array().map(Vec::len) == Some(ids.len());
         let notes = fetch(of).await?;
         self.on(view, |open| {
             // The cursor stays on its line, where the next note is now.
             open.goes_to = None;
             open.notes = notes;
         });
-        Ok(())
+        if all {
+            return Ok(());
+        }
+        Err("the memory can't be written now".to_owned())
     }
 
     /// Draws the window `view` as it is now, while it is open. Then its keys

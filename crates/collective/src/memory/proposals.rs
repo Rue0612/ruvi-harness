@@ -123,10 +123,14 @@ impl Memory {
     /// # Errors
     /// No such note is kept, or the memory can't be written.
     pub fn forget(&mut self, at_ms: u64, id: &str) -> Result<(), MemoryError> {
-        if !self.kept().iter().any(|note| note.frontmatter.id == id) {
-            return Err(MemoryError::Unknown(id.to_owned()));
-        }
-        self.purge(at_ms, id, PurgeReason::Forgotten)
+        let kept = self.kept();
+        let note = kept.iter().find(|note| note.frontmatter.id == id);
+        let reason = match note {
+            Some(note) if note.status.quarantined => PurgeReason::Canary,
+            Some(_) => PurgeReason::Forgotten,
+            None => return Err(MemoryError::Unknown(id.to_owned())),
+        };
+        self.purge(at_ms, id, reason)
     }
 
     fn waits(&self, task: &str, id: &str) -> Result<&StoredNote, MemoryError> {

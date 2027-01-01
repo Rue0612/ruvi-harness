@@ -14,8 +14,10 @@ use crate::review::{Work, assemble_review};
 use crate::review_accepted::Accepted;
 use crate::review_heads::Reviews;
 use crate::review_proofs::AGAIN_TITLE;
-use crate::review_pull_text::Pull;
+use crate::review_pull_text::{Direct, Pull};
 
+#[path = "review_again_direct_tests.rs"]
+mod direct;
 #[path = "review_again_tests_daemon.rs"]
 mod fake;
 #[path = "review_rejoin_tests.rs"]
@@ -51,6 +53,8 @@ struct Fixture {
     reviews: Reviews,
     /// What the agents change besides `a.rs`.
     more: Vec<Value>,
+    /// Whether the user asked for the pull request itself.
+    direct: Direct,
 }
 
 impl Fixture {
@@ -91,6 +95,7 @@ impl Fixture {
             calls,
             reviews: Reviews::default(),
             more: Vec::new(),
+            direct: Direct::No,
         }
     }
 
@@ -127,6 +132,7 @@ impl Fixture {
             checks: self.reviews.checks.clone(),
             pull: Pull {
                 sent: self.reviews.sent.clone(),
+                direct: self.direct,
                 ..Pull::default()
             },
         });
@@ -182,7 +188,7 @@ impl Fixture {
                     assert_eq!(asked.head, format!("head-{review}"));
                     return asked;
                 }
-                Call::Words(_) => panic!("asked the agent"),
+                Call::Words(_) | Call::Secrets(..) => panic!("asked for more"),
                 Call::Stop(_) | Call::Saved(_) | Call::Accepted => {}
             }
         }

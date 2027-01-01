@@ -135,6 +135,7 @@ Releases have binaries for `x86_64-linux` and `aarch64-linux`, with `SHA256SUMS`
 - **Questions about Ruvi:** ask any agent how to do something in Ruvi. Its `ruvi_help` tool answers from the `:help` of the version you have, with the keys you set and the commands of your plugins. It needs the `help-read` permission, which gives nothing else: without it the agent says how to allow it. What the tool answers goes to the agent's AI provider, but never text you wrote in `config.toml` ([decision 0078](./docs/decisions/0078-an-agent-asks-ruvis-help.md)). Needs Ruvi 0.3.0 or later.
 - **Reject reasons:** what you write when you reject a change goes to the agent with your next message.
 - **Review:** each chat turn ends in a Ruvi review with a map of the change. The agent that did the work says there what each change does and why, after what the harness checked, and the chat shows how much that cost (`explain_reviews = false` turns it off). A file you also changed is joined with your text first, even if it isn't saved, and functions both sides changed are marked. A file the agent deleted has a card too, and goes to the trash only if you accept and finish ([decision 0076](./docs/decisions/0076-a-review-holds-deleted-files.md)). Conflicts, and binary or large files, are listed, for you to copy from the worktree.
+- **Just the pull request:** ask for it in the message ("fix it and make the pull request"). Once the harness tested the work and found no known secret in it, Ruvi asks you one question, and your yes sends code that you read on GitHub, before you merge. It is off until Ruvi's `config.toml` has `direct_pull_requests = ["ruvi-harness"]`. GitHub's checks run that code before you read it, and in a public repository everybody can see it. When something speaks against it, you get the normal review, and the chat says why ([decision 0155](./docs/decisions/0155-a-pull-request-before-the-review.md)). Needs a Ruvi newer than 0.6.0.
 - **Test the tests:** press `t` on that map, or right-click it. The harness breaks each changed function on purpose, and its box says whether a test noticed ([design](./docs/reviewer-design.md)).
 - **Find problems:** press `f` on that map, or right-click it, and pick the AI that reads the change. It gets the changed code and your request, no tools and no file, and only its own sites. What it finds shows on each function's box, and the harness runs the test the AI wrote for it, on the code before and after the change, in a sandbox: the box says "a test fails now", or "not proven". It accepts and rejects nothing ([design](./docs/reviewer-design.md#4-the-model)).
 - **History:** an agent's `git log` starts at the version it started from ([why](./docs/decisions/0018-git-directory-per-agent.md)).
@@ -235,6 +236,7 @@ remove_command = "d"
 read_note = "<CR>"      # all of it, in its own window
 edit_note = "e"         # as text
 delete_note = "d"       # asks first
+delete_notes = "D"      # those of the same chat, or of every agent: asks first
 find_note = "/"
 # The map of teams: letters or digits. `a` on a card lists what it can do.
 pause_goal = "P"        # or go on with it
@@ -382,6 +384,8 @@ There is also a check for secrets going out. It only works on requests the proxy
 | To the model, with an API key (`inject`) | Yes, each one in full | A sensitive value of the `.env` or `.envrc` at the top of the worktree, or your API key, stops the agent. Text in a known key format, such as a GitHub token, cancels the turn |
 | To the model, with a subscription or any other login of the agent's own | No. They are encrypted between the agent's program and its provider | It isn't noticed |
 | To any other of its `sites` | Only what isn't encrypted, and almost everything is | It isn't noticed when encrypted |
+
+A pull request that you ask for without a review is checked too: its added lines, file names, title and description ([decision 0155](./docs/decisions/0155-a-pull-request-before-the-review.md)). One that comes from a review you read is not.
 
 Either way, a secret in an ordinary file, such as a password written in the code, is readable by the agent. Keep secrets in `.env` or `.envrc`, and use an API key if you want each request to the model checked. The check doesn't read text inside images ([decision 0065](./docs/decisions/0065-images-go-to-the-agent.md)).
 

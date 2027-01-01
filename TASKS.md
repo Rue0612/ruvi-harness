@@ -19,7 +19,7 @@ Daemon, three zones, quotas, worktrees, driver agents, tool permission dialog, `
 
 **Approved since, now**
 - [ ] A chat's next accepted review goes on the same pull request (Ruvi `T8.1`)
-- [ ] "Just make the pull request": a tool for the agent, and the secret check on what would be pushed (Ruvi `T8.3`)
+- [x] "Just make the pull request": a tool for the agent, and the secret check on what would be pushed (Ruvi `T8.3`, [decision 0155](./docs/decisions/0155-a-pull-request-before-the-review.md))
 - [ ] The chat shows the number and address of the pull request (Ruvi `T8.2`)
 - [x] Each new chat is told your own rules and the project's `AGENTS.md` ([decision 0090](./docs/decisions/0090-every-conversation-starts-with-the-rules.md))
 - [x] Your own rules in a separate file, named in `config.toml` (Ruvi `T8.7`)
@@ -88,7 +88,7 @@ Daemon, three zones, quotas, worktrees, driver agents, tool permission dialog, `
 - [x] A screen of all notes, to read, change and delete them
 - [ ] Surprise of a test outside the blast radius of an edit, once the code graph resolves more links
 - [x] A note with a command that worked, or a name that doesn't match the code, can pass to other tasks, each only after your yes. No note when the code map already answers
-- [ ] Quarantine and purge
+- [x] Quarantine and purge ([decision 0154](./docs/decisions/0154-notes-of-a-stopped-agent.md))
 - [x] Stable first-prompt block
 - [ ] Export notes, and read committed ones as `repo`
 - [ ] `:harnessstats`

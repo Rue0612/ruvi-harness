@@ -82,6 +82,9 @@ pub struct KeysConfig {
     pub edit_note: String,
     /// Deletes the note under the cursor, after a question.
     pub delete_note: String,
+    /// Deletes the notes of the same chat, or of every agent, after a
+    /// question.
+    pub delete_notes: String,
     /// Looks for a word in the notes.
     pub find_note: String,
     /// The home's menu: the saved chats.
@@ -250,6 +253,7 @@ impl Default for KeysConfig {
             read_note: "<CR>".to_owned(),
             edit_note: "e".to_owned(),
             delete_note: "d".to_owned(),
+            delete_notes: "D".to_owned(),
             find_note: "/".to_owned(),
             chats: "c".to_owned(),
             open_chats: "<C-o>".to_owned(),

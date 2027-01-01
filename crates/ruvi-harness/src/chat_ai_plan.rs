@@ -256,7 +256,7 @@ impl Chats {
             // The question left with the chat: it stops here only.
             None => Some(Over::Stopped),
             Some(ANOTHER) => {
-                self.show_models(host, target, input).await;
+                Box::pin(self.show_models(host, target, input)).await;
                 Some(Over::Another)
             }
             Some(id) => {
