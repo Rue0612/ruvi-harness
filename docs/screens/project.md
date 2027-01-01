@@ -122,7 +122,7 @@ A project whose Ruvi closes leaves, and a message says so.
 | Back to the chat you were in | `m` | Ruvi |
 | Back or close | `-`, `q` | Ruvi |
 
-The keys of a goal and of a team's task are in the [README](../../README.md). The other keys of the map are in Ruvi's `:help map-cards`.
+The keys of a plan that waits are in [team-plan.md](team-plan.md). The ones of a goal and of a team's task are in the [README](../../README.md). The other keys of the map are in Ruvi's `:help map-cards`.
 
 ## Colors
 
@@ -159,4 +159,3 @@ Cards (project, teams, goals, agents and tasks), a menu (the card's actions), a 
 ## Not built yet
 
 - Changing a task from here.
-- A page for the pages of a team's plan.
