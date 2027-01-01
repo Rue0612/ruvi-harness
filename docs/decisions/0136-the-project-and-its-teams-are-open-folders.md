@@ -8,7 +8,7 @@ Accepted, 2026-12-31. Rue approved the look, from the drawings of an open team, 
 - **What is done or waits is a number.** `T` on a goal says what each of its tasks does.
 - **A goal has no map of its own.** On the board and the timeline its card is one piece of work, and `<CR>` there goes to its line, among its agents.
 - **An agent of a goal is in one team,** that of its task. A goal of several teams has a line in each.
-- **The projects of other Ruvis** are closed folders beside this one, on a map around it. Without any, there is no such map.
+- **The projects of other Ruvis** are folders beside this one ([0144](./0144-open-projects-are-folders-of-one-map.md)).
 - **Cards stand in one order:** teams and goals as the harness's service lists them. A card that comes or goes moves only those after it.
 
 **Why:** a hub with lines to each card repeats that every card belongs to it, and takes the room of the cards. One screen now says what took three: the team, the goal and who works on it.

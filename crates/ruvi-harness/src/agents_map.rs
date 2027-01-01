@@ -19,13 +19,14 @@ use serde_json::{Value, json};
 use tokio::sync::Notify;
 
 pub use crate::agents_map_cards::OnMap;
-use crate::agents_map_cards::{Cards, LIMIT, MODEL, NEW, OPEN, Running, WARN, span};
+use crate::agents_map_cards::{Cards, LIMIT, MODEL, NEW, OPEN, Running, WARN, project_name, span};
 use crate::agents_map_changes::Shown;
 use crate::chat::Chats;
 use crate::home_facts::Place;
 use crate::limits_view::Agent;
 use crate::other_ruvis_join::Elsewhere;
 use crate::plan_view::PlanView;
+use crate::plugin;
 use crate::roadmap_cards::{IMPORT, READ_TASK, columns, stages};
 use crate::roadmap_keep::{FreeTask, KEEP, Keeps, Work};
 use crate::team_list::OnTeam;
@@ -48,8 +49,10 @@ struct Open {
     flow: u64,
     /// The agent of each card.
     agents: HashMap<String, OnMap>,
-    /// The card of each project of another Ruvi.
+    /// The folder of each project of another Ruvi.
     elsewhere: HashMap<PathBuf, String>,
+    /// What each other card of those projects is about.
+    there: HashMap<String, Elsewhere>,
     /// The goal or the task of each card of a team.
     teams: HashMap<String, OnTeam>,
     /// What the window of a card with the key for what waits is about.
@@ -130,7 +133,7 @@ struct FlowRef {
 /// An update with the whole map.
 fn whole(flow: u64, map: &Cards, summary: &[Value]) -> Value {
     json!({ "flow": flow, "nodes": map.nodes, "edges": map.edges, "summary": summary,
-        "folders": map.folders })
+        "folders": map.folders, "mapFolders": map.map_folders })
 }
 
 async fn go_to_card(host: &Host, params: &Value) {
@@ -183,7 +186,7 @@ impl AgentsMap {
         let params = {
             let open = self.lock();
             let mut agents = open.iter().flat_map(|open| &open.agents);
-            let its = |on: &OnMap| !on.elsewhere && on.repo_root == root && on.id == id;
+            let its = |on: &OnMap| on.repo_root == root && on.id == id;
             let Some((card, _)) = agents.find(|(_, on)| its(on)) else {
                 return;
             };
@@ -200,9 +203,9 @@ impl AgentsMap {
                 return;
             };
             let (project, id) = to.card();
-            let mut agents = open.agents.iter();
-            let its = |on: &OnMap| on.repo_root == project && Some(&*on.id) == id;
-            let agent = agents.find(|(_, on)| on.elsewhere && its(on));
+            let mut cards = open.there.iter();
+            let its = |on: &Elsewhere| on.card() == (project, id);
+            let agent = cards.find(|(_, on)| id.is_some() && its(on));
             let card = agent.map(|(card, _)| card.clone());
             let card = card.or_else(|| open.elsewhere.get(project).cloned());
             json!({ "flow": open.flow, "node": card })
@@ -248,6 +251,7 @@ impl AgentsMap {
             "edges": map.edges,
             "summary": map.summary,
             "folders": map.folders,
+            "mapFolders": map.map_folders,
             "active": map.first,
         });
         let FlowRef { flow } = host.request(methods::UI_FLOW_OPEN, &params).await.map_err(
@@ -263,6 +267,7 @@ impl AgentsMap {
             flow,
             agents: map.agents,
             elsewhere: map.elsewhere,
+            there: map.there,
             teams: map.teams,
             tasks: map.tasks,
             scopes: map.scopes,
@@ -325,17 +330,27 @@ impl AgentsMap {
         let map = source.cards_async(running).await;
         let problem = problem.map(|problem| vec![span(problem, WARN)]);
         let update = whole(flow, &map, problem.as_ref().unwrap_or(&map.summary));
-        {
+        let closed = {
             let mut open = self.lock();
             let Some(open) = open.as_mut().filter(|open| open.flow == flow) else {
                 return false;
             };
             (open.agents, open.teams, open.steps) = (map.agents, map.teams, map.steps);
-            (open.elsewhere, open.tasks) = (map.elsewhere, map.tasks);
+            (open.there, open.tasks) = (map.there, map.tasks);
             open.scopes = map.scopes;
             (open.keeps, open.decisions) = (map.keeps, map.decisions);
-        }
+            let was = std::mem::replace(&mut open.elsewhere, map.elsewhere);
+            let gone = was
+                .into_keys()
+                .filter(|root| !open.elsewhere.contains_key(root));
+            gone.collect::<Vec<_>>()
+        };
         shown.send(&source.host, update).await;
+        // Its folder went, maybe with the user in it.
+        for project in closed {
+            let said = format!("The Ruvi of `{}` closed", project_name(&project));
+            plugin::show(&source.host, true, Level::Info, said).await;
+        }
         true
     }
 
@@ -353,10 +368,9 @@ impl AgentsMap {
         let open = open.as_ref().filter(|open| params["flow"] == open.flow)?;
         let node = params["node"].as_str().unwrap_or_default();
         let action = params["action"].as_str().unwrap_or_default();
-        let elsewhere = open.agents.get(node).and_then(Elsewhere::of);
-        if let Some(elsewhere) = elsewhere {
+        if let Some(elsewhere) = open.there.get(node) {
             return Some(match action {
-                OPEN => Chosen::Elsewhere(elsewhere),
+                OPEN => Chosen::Elsewhere(elsewhere.clone()),
                 _ => Chosen::Nothing,
             });
         }

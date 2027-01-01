@@ -5,22 +5,23 @@
 //! A card's id is the same for as long as it exists, and its order too.
 
 use std::collections::{BTreeSet, HashMap};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use ruvi_harnessd::config::KeysConfig;
 use serde_json::{Value, json};
 
 use crate::agents_map_cards::{Cards, MUTED, OnMap, agent_card, card_id, project_name, span};
+use crate::other_ruvis_join::Others;
+use crate::other_ruvis_said::There;
 use crate::outcome::Agent;
 use crate::roadmap_cards::{Plan, Status};
 use crate::roadmap_keep::Keeps;
 use crate::team_list::{Area, Goal, GoalState, OnTeam, Task, Teams, in_area, uses};
 use crate::team_map_cards::{
-    ALL_TEAMS, Card, OPEN_FOLDER, Spot, TALK, action, copy_tasks, goal_card, heading, project_card,
-    team_card,
+    ALL_TEAMS, Card, Holds, OPEN_FOLDER, Spot, TALK, action, copy_tasks, goal_card, heading,
+    project_card, team_card,
 };
 use crate::team_map_tasks::{steps, task_card};
-use crate::team_places::slot;
 
 /// Most cards over all the maps: Ruvi refuses more (`:help plugin-api`).
 const MAX_CARDS: usize = 512;
@@ -35,7 +36,7 @@ pub struct Scene<'a> {
     /// The plan of this Ruvi's project.
     pub plan: &'a Plan,
     /// The projects of the other Ruvis, which only they change.
-    pub elsewhere: &'a BTreeSet<PathBuf>,
+    pub others: &'a Others,
     /// What each agent needs from the user in this Ruvi.
     pub needs: &'a HashMap<Agent, String>,
     /// This Ruvi's project.
@@ -49,10 +50,17 @@ pub struct Scene<'a> {
 pub fn cards(scene: &Scene<'_>) -> Cards {
     let mut roots: BTreeSet<&Path> = scene.agents.iter().map(|a| &*a.repo_root).collect();
     roots.extend(scene.teams.goals.iter().map(|goal| &*goal.repo_root));
-    roots.extend(scene.elsewhere.iter().map(PathBuf::as_path));
     let own = scene.own.or_else(|| roots.first().copied());
     let own = own.unwrap_or(Path::new(""));
     roots.remove(own);
+    // The other projects, by name. What is not of another Ruvi is known here.
+    let here = roots.into_iter().map(|root| (root, None));
+    let there = scene
+        .others
+        .iter()
+        .map(|(root, there)| (&**root, Some(there)));
+    let mut others: Vec<(&Path, Option<&There>)> = here.chain(there).collect();
+    others.sort_by_key(|(root, _)| (project_name(root), *root));
     let mut drawing = Drawing {
         scene,
         left_out: 0,
@@ -67,6 +75,8 @@ pub fn cards(scene: &Scene<'_>) -> Cards {
             first: None,
             agents: HashMap::new(),
             elsewhere: HashMap::new(),
+            there: HashMap::new(),
+            map_folders: Vec::new(),
             teams: HashMap::new(),
             tasks: HashMap::new(),
             steps: HashMap::new(),
@@ -78,18 +88,24 @@ pub fn cards(scene: &Scene<'_>) -> Cards {
     };
     drawing.find_workers(own);
     drawing.find_versions(own);
-    let others: Vec<_> = roots.into_iter().collect();
-    // Alone, the project is the whole tab.
-    let map = (!others.is_empty()).then(|| project_map(own));
-    if map.is_some() {
-        drawing.projects(own, &others);
-    }
-    drawing.project(own, map.as_deref());
-    for root in others {
-        drawing.project(root, Some(&project_map(root)));
-    }
+    // This Ruvi's own comes first, and is the same without the others.
+    drawing.project_folder(own, None);
+    drawing.project(own, None);
     drawing.plan_map(own);
-    drawing.finish(own, map.as_deref())
+    // With many cards, every project has at least its folder.
+    for &(root, there) in &others {
+        match there {
+            Some(there) => drawing.far_folder(root, there),
+            None => drawing.project_folder(root, Some(&project_map(root))),
+        }
+    }
+    for &(root, there) in &others {
+        match there {
+            Some(there) => drawing.far_project(root, there),
+            None => drawing.project(root, Some(&project_map(root))),
+        }
+    }
+    drawing.finish(own, &others)
 }
 
 struct Drawing<'a> {
@@ -108,8 +124,8 @@ struct Drawing<'a> {
 }
 
 /// The id of a goal's line in the folder called `map`.
-fn goal_id(map: Option<&str>, goal: &Goal) -> String {
-    card_id("g", &Path::new(map.unwrap_or_default()).join(&goal.id))
+fn goal_id(map: Option<&str>, goal: &str) -> String {
+    card_id("g", &Path::new(map.unwrap_or_default()).join(goal))
 }
 
 /// The id of a project's open folder.
@@ -117,19 +133,20 @@ fn project_id(root: &Path) -> String {
     card_id("p", root)
 }
 
-/// The name of a project's own map, when it is not the whole tab.
+/// The name of the map of a project that is not this Ruvi's own.
 fn project_map(root: &Path) -> String {
     card_id("P", root)
 }
 
-/// The name of a team's own map, and the id of its open folder.
-pub fn team_map(area: &Area) -> String {
-    card_id("T", &area.repo_root.join(&area.id))
+/// The name of the map of a team of the project at `root`, and the id of its
+/// open folder.
+pub fn team_map(root: &Path, id: &str) -> String {
+    card_id("T", &root.join(id))
 }
 
 /// The id of a team's closed folder.
-pub fn team_id(area: &Area) -> String {
-    card_id("t", &area.repo_root.join(&area.id))
+pub fn team_id(root: &Path, id: &str) -> String {
+    card_id("t", &root.join(id))
 }
 
 impl<'a> Drawing<'a> {
@@ -173,24 +190,24 @@ impl<'a> Drawing<'a> {
         fits
     }
 
-    /// What starts an agent, on the cards of `root`: only in the project of
-    /// this Ruvi.
-    fn new_in(&self, root: &Path) -> Option<&'a Value> {
-        (!self.scene.elsewhere.contains(root)).then_some(self.scene.new)
+    /// The folder of a project with what is in it now.
+    fn about(&self, root: &Path) -> Card {
+        let agents = self.scene.agents.iter().filter(|a| a.repo_root == root);
+        let holds = Holds {
+            teams: self.busy(root).len(),
+            agents: agents.clone().count(),
+            needs: self.needs(root),
+            at_work: agents.clone().any(|a| a.is_in_turn() && !a.waits()),
+        };
+        project_card(&project_name(root), holds)
     }
 
-    /// The card of a project with what is in it now.
-    fn about(&self, root: &Path) -> Card {
+    /// The teams of a project with something to do.
+    fn busy(&self, root: &Path) -> Vec<&'a Area> {
         let goals = self.goals_of(root);
-        let agents = self.scene.agents.iter().filter(|a| a.repo_root == root);
-        let plan = self.plan_of(root);
-        project_card(
-            &project_name(root),
-            &goals,
-            plan,
-            agents.count(),
-            self.needs(root),
-        )
+        let mut areas = self.areas_of(root);
+        areas.retain(|area| !(in_area(&goals, &area.id).is_empty() && self.loose(area).is_empty()));
+        areas
     }
 
     /// How many things of a project wait for the user.
@@ -203,33 +220,9 @@ impl<'a> Drawing<'a> {
         goals + alone + tasks.filter(review).count()
     }
 
-    /// This Ruvi's project among the `others`, each a closed folder.
-    fn projects(&mut self, own: &Path, others: &[&Path]) {
-        let closed = |root: &Path| card_id("o", root);
-        let beside = others
-            .iter()
-            .copied()
-            .zip((1..).map(|number| Some(slot(number))));
-        for (root, place) in std::iter::once((own, Some((0, 0)))).chain(beside) {
-            let (id, map, new) = (closed(root), project_map(root), self.new_in(root));
-            if new.is_none() {
-                self.map.elsewhere.insert(root.to_path_buf(), id.clone());
-            }
-            let spot = Spot {
-                place,
-                opens: Some(&map),
-                ..Spot::default()
-            };
-            if self.put(&id, spot, self.about(root), new) && root != own {
-                let line = json!({ "from": closed(own), "to": id, "style": MUTED });
-                self.map.edges.push(line);
-            }
-        }
-    }
-
-    /// The folder of a project, and those of its teams. Only this Ruvi's
-    /// project can list all its teams, which `:Harness teams` does.
-    fn project(&mut self, root: &Path, map: Option<&str>) {
+    /// The folder of a project. Only this Ruvi's project can list all its
+    /// teams, which `:Harness teams` does.
+    fn project_folder(&mut self, root: &Path, map: Option<&str>) {
         let on = Spot {
             map,
             ..Spot::default()
@@ -240,29 +233,32 @@ impl<'a> Drawing<'a> {
             let done = plan.count(Status::Done);
             span(&format!("{done} of {} tasks", plan.rows().len()), MUTED)
         });
-        folder.actions.extend(self.new_in(root).cloned());
+        folder.actions.push(self.scene.new.clone());
         if self.scene.own == Some(root) {
             // After the others, so that `<CR>` stays what it was.
             let all = action(ALL_TEAMS, "all teams", &self.scene.keys.all_teams);
             folder.actions.extend([all, copy_tasks(self.scene.keys)]);
         }
         self.put(&project_id(root), on, folder, None);
+    }
 
+    /// What is in the folder of a project, and the folders of its teams.
+    fn project(&mut self, root: &Path, map: Option<&str>) {
+        let on = Spot {
+            map,
+            ..Spot::default()
+        };
         let (areas, goals) = (self.areas_of(root), self.goals_of(root));
-        let busy: Vec<&Area> = areas
-            .iter()
-            .copied()
-            .filter(|area| !(in_area(&goals, &area.id).is_empty() && self.loose(area).is_empty()))
-            .collect();
+        let (busy, new) = (self.busy(root), Some(self.scene.new));
         for area in &busy {
-            let opens = team_map(area);
+            let opens = team_map(root, &area.id);
             let spot = Spot {
                 opens: Some(&opens),
                 ..on
             };
             let theirs = in_area(&goals, &area.id);
             let card = team_card(area, &theirs, &self.loose(area).counts());
-            self.put(&team_id(area), spot, card, self.new_in(root));
+            self.put(&team_id(root, &area.id), spot, card, new);
         }
         let mut here = goals.clone();
         here.retain(|goal| areas.iter().all(|area| !uses(goal, &area.id)));
@@ -282,7 +278,7 @@ impl<'a> Drawing<'a> {
 
     /// The folder of a team, with its `goals`.
     fn team(&mut self, area: &Area, goals: &[&Goal]) {
-        let (map, loose) = (team_map(area), self.loose(area));
+        let (map, loose) = (team_map(&area.repo_root, &area.id), self.loose(area));
         let on = Spot {
             map: Some(&map),
             ..Spot::default()
@@ -290,7 +286,7 @@ impl<'a> Drawing<'a> {
         let mut folder = team_card(area, goals, &loose.counts());
         folder.border = OPEN_FOLDER;
         folder.status = None;
-        self.put(&map, on, folder, self.new_in(&area.repo_root));
+        self.put(&map, on, folder, Some(self.scene.new));
         self.inside(Some(&map), Some(area), goals, &loose);
     }
 
@@ -346,7 +342,7 @@ impl<'a> Drawing<'a> {
         if !self.has_room() {
             return;
         }
-        let new = self.new_in(&agent.repo_root);
+        let new = Some(self.scene.new);
         let task = self.task_of(agent);
         let name = task.map(|at| self.scene.plan.rows()[at].task.name.as_str());
         let mut node = agent_card(&id, agent, name, new, self.scene.keys);
@@ -354,7 +350,7 @@ impl<'a> Drawing<'a> {
         node["card"]["under"] = json!(under);
         self.map.nodes.push(node);
         self.map.agents.insert(id.clone(), agent.clone());
-        if self.scene.own == Some(&*agent.repo_root) && !agent.elsewhere {
+        if self.scene.own == Some(&*agent.repo_root) {
             self.on_board(&id, self.status_of(agent, task), task);
         }
     }
@@ -362,7 +358,7 @@ impl<'a> Drawing<'a> {
     /// The line of a goal in the folder of `area` or of its project, with its
     /// agents there under it.
     fn goal(&mut self, goal: &Goal, map: Option<&str>, area: Option<&Area>) {
-        let (id, keys) = (goal_id(map, goal), self.scene.keys);
+        let (id, keys) = (goal_id(map, &goal.id), self.scene.keys);
         let areas = self.areas_of(&goal.repo_root);
         let mut theirs = areas.iter().filter(|area| uses(goal, &area.id));
         let is_other = |other: &&&Area| area.is_some_and(|area| area.id != other.id);
@@ -379,9 +375,8 @@ impl<'a> Drawing<'a> {
         let is_first = self.boarded.insert(goal.id.clone());
         let mut card = goal_card(goal, area.map(|area| &*area.id), &also, keys);
         card.waits = is_first && goal.state == GoalState::Draft;
-        let new = self.new_in(&goal.repo_root);
-        // The chat of another project is in its own Ruvi.
-        if new.is_some() && goal.state != GoalState::Draft {
+        let new = Some(self.scene.new);
+        if goal.state != GoalState::Draft {
             card.actions.insert(0, action(TALK, "Talk about it", ""));
         }
         // From the board, `<CR>` goes to it among its agents.
@@ -434,6 +429,8 @@ impl<'a> Drawing<'a> {
     }
 }
 
+#[path = "team_map_elsewhere.rs"]
+mod elsewhere;
 #[path = "team_map_end.rs"]
 mod end;
 
