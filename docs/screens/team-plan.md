@@ -12,25 +12,25 @@ To see all that the agents will be told, change it, and say yes or no. The plan 
 
 ### 1. On the project's map
 
-A goal with `plan needs you`. `<CR>` goes in.
+A goal with `plan needs you`. `<CR>` opens its pages, and `a` has the rest. Its card on the board says how many pages you did not read.
 
-![A plan that waits, on the project's map](https://raw.githubusercontent.com/Rue0612/ruvi-media/10a843f5f6d1a116cac819b113e30a551a286d8a/ruvi-harness/team-plan-page/draft.png)
+![A plan that waits, with its menu](https://raw.githubusercontent.com/Rue0612/ruvi-media/d21408cb1df767808afca3b4badeec1bd3b296a6/ruvi-harness/plan-page-read/menu.png)
 
 ### 2. Its tasks
 
-The goal is in the middle, with how many pages you did not read. Around it is a card for each task: what it changes, and what it gives, uses or waits for. On its right is `draft`, `✓ read`, or `changed` after a new text. A task that the last change took away stays as `GONE` and says which task has its work now.
+`T` lists them: what each one changes, and `draft`, `✓ read`, or `changed` after a new text. A task that the last change took away is `gone`, with the task that has its work now.
 
-![The tasks of a plan](https://raw.githubusercontent.com/Rue0612/ruvi-media/10a843f5f6d1a116cac819b113e30a551a286d8a/ruvi-harness/team-plan-page/goal.png)
+![The tasks of a plan, one of them read](https://raw.githubusercontent.com/Rue0612/ruvi-media/d21408cb1df767808afca3b4badeec1bd3b296a6/ruvi-harness/plan-page-read/end-tasks.png)
 
 ### 3. The page of the whole plan
 
-`<CR>` on the goal: what every agent is told, the contracts between them with who writes and who uses each, and a bar for when each task runs. Blue bars start at once.
+The first one: what every agent is told, the contracts between them with who writes and who uses each, and a bar for when each task runs. Blue bars start at once.
 
 ![The page of the whole plan](https://raw.githubusercontent.com/Rue0612/ruvi-media/10a843f5f6d1a116cac819b113e30a551a286d8a/ruvi-harness/team-plan-page/page1.png)
 
 ### 4. The page of a task
 
-`<CR>` on a task, or the next page. It has the task's goal, the files that it may change, and the test that judges it, which its agent never sees. A page counts as read once it opens, until its text changes.
+The next pages. Each has the task's goal, the files that it may change, and the test that judges it, which its agent never sees. A page counts as read after all of it was on the screen: one that is longer than the window only after you scrolled to its end ([0152](../decisions/0152-a-page-is-read-after-all-of-it-was-on-the-screen.md)). When its text changes, you have to read it again.
 
 ![The page of a task](https://raw.githubusercontent.com/Rue0612/ruvi-media/10a843f5f6d1a116cac819b113e30a551a286d8a/ruvi-harness/team-plan-page/page2.png)
 
@@ -64,15 +64,16 @@ The plan leaves the map and nothing starts. The chat of its agent stays.
 
 | Action | Default key | Set in |
 | --- | --- | --- |
-| Read the page of the card | `<CR>` | Ruvi |
+| Read the plan | `<CR>` | Ruvi |
+| See its tasks, and which you read | `T` | `goal_tasks` |
 | Next page, previous page | `n`, `p` | `next_page`, `previous_page` |
 | Start the goal, after a question | `y` | `start_plan` |
 | Ask its agent for changes | `i` | `ask_plan` |
 | Edit the plan as text | `e` | `edit_plan` |
 | Undo the last change, once | `u` | `undo_plan` |
 | Refuse it, after a question | `d` | `refuse_plan` |
-| The card's menu, with all of these | `a` | Ruvi |
-| Back to the project; close a page | `-`; `q`, `<Esc>` | Ruvi |
+| The goal's menu, with all of these | `a` | Ruvi |
+| Close a page | `q`, `<Esc>` | Ruvi |
 
 ## Colors
 
@@ -101,5 +102,6 @@ Cards, a menu, a window as large as the screen (the pages), two dialogs, a field
 | --- | --- |
 | A plan waits as a draft, and your yes names its text | [0038](../decisions/0038-a-plan-waits-as-a-draft.md) |
 | You read and answer it on the map. Starting isn't blocked by pages you did not read | [0045](../decisions/0045-reading-and-answering-a-plan.md) |
+| A page counts as read after all of it was on the screen | [0152](../decisions/0152-a-page-is-read-after-all-of-it-was-on-the-screen.md) |
 | You edit it as text, not in a form | [0046](../decisions/0046-editing-a-plan-as-text.md) |
 | The project's chat plans too | [0139](../decisions/0139-the-projects-chat-plans-teams.md) |
