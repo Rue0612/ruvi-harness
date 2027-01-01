@@ -42,7 +42,7 @@ const LEAST_ROOM: usize = 40;
 /// How the agent explained a review.
 pub(crate) struct Words {
     /// By node.
-    by_node: BTreeMap<String, String>,
+    pub by_node: BTreeMap<String, String>,
     /// What the review's block in the chat says of it, if anything.
     pub note: Option<String>,
     /// The title and the text of the review's pull request.

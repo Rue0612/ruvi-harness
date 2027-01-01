@@ -32,6 +32,7 @@ impl Tests {
                 .show_nodes(&host, review, false, |now| {
                     words.add_to(&mut now.raw_nodes);
                     (now.pull.title, now.pull.text) = (words.pull_title, words.pull_text);
+                    now.pull.words = words.by_node;
                     now.pull.direct = now.pull.direct.explained();
                 })
                 .await;
