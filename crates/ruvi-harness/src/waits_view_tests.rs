@@ -300,7 +300,7 @@ async fn marking_unmarking_or_sending_clears_pending_confirmation() {
     rig.until(|text| text.contains("Discard 1 unsent mark"))
         .await;
     rig.press(SEND, &id0);
-    rig.until(|text| !text.contains("Discard") && text.contains("0 of 1"))
+    rig.until(|text| !text.contains("Discard") && text.contains("0 of 1") && !text.contains("c-1"))
         .await;
     assert_eq!(rig.sent().len(), 1);
 }
