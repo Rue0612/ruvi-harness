@@ -24,6 +24,8 @@ mod areas_draft;
 #[cfg(unix)]
 mod areas_screen;
 #[cfg(unix)]
+mod areas_share;
+#[cfg(unix)]
 mod areas_state;
 #[cfg(unix)]
 mod areas_window;

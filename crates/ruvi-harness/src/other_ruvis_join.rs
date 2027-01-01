@@ -136,6 +136,7 @@ fn teams_of(own: &Path, teams: &Teams) -> (Vec<Team>, Vec<Goal>) {
     let areas = areas.map(|area| Team {
         id: area.id.clone(),
         name: area.name.clone(),
+        with: area.with.clone(),
     });
     let mut goals: Vec<_> = teams.goals.iter().filter(|g| g.repo_root == own).collect();
     // The finished ones go first when there are too many.

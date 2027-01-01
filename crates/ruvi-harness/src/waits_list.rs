@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use ruvi_harnessd::hidden_chars::show_hidden;
+use ruvi_plugin_sdk::protocol::UiPendingItem;
 use serde_json::{Value, json};
 
 use crate::access_waits::InChat;
@@ -24,6 +25,7 @@ const PLAN: &str = "Plan";
 const STUCK: &str = "Stuck";
 const LIMIT: &str = "Limit";
 const CHAT: &str = "Chat";
+const TEAM: &str = "Team";
 
 /// What the window is about.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -110,6 +112,17 @@ impl Everything {
     /// How many things wait.
     pub const fn len(&self) -> usize {
         self.requests.len() + self.opens.len()
+    }
+
+    /// Puts the teams that other projects share after the rest.
+    pub fn add_offers(&mut self, items: Vec<UiPendingItem>) {
+        self.opens.extend(items.into_iter().map(|item| Opens {
+            id: item.id,
+            label: TEAM,
+            text: shown(&item.text),
+            place: shown(&item.place),
+            goes: Goes::Pending,
+        }));
     }
 
     pub fn request(&self, id: &str) -> Option<&Request> {

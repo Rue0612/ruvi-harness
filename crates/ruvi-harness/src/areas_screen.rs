@@ -15,13 +15,15 @@ use serde_json::{Value, json};
 
 use crate::agents_map_cards::count;
 use crate::areas_cards::{
-    ACCEPT, ADD, CANCEL, JOIN, NEW, OPEN, PICK, Picking, REMOVE, RENAME, SUGGEST, UNDO, node_of,
-    team_of,
+    ACCEPT, ADD, CANCEL, JOIN, NEW, OPEN, PICK, Picking, REMOVE, RENAME, SUGGEST, UNDO, WITH,
+    node_of, team_of,
 };
 use crate::areas_draft::Draft;
+use crate::areas_share::{Asks, name_in};
 use crate::areas_state::{Areas, Problem, Source, State, USE, question, start, suggested};
 use crate::areas_window::{MARK, SEND, SPLIT, TAKE_OUT, Window};
 use crate::plugin::show;
+use crate::singleton_float::{self, FloatState};
 
 /// The tab's title.
 const TITLE: &str = "Harness teams";
@@ -41,6 +43,11 @@ enum Did {
         action: String,
         line: usize,
     },
+    /// In the window that asks about a team of two projects.
+    Chose {
+        action: String,
+        line: usize,
+    },
 }
 
 /// The screen: one at a time. Closing it keeps what the user changed until
@@ -48,6 +55,8 @@ enum Did {
 #[derive(Clone, Default)]
 pub struct AreasScreen {
     state: Arc<Mutex<Option<State>>>,
+    /// The window that asks about a team of two projects.
+    asks: Arc<Mutex<Option<Asks>>>,
     /// One key at a time, in the order they came.
     turn: Arc<tokio::sync::Mutex<()>>,
 }
@@ -149,6 +158,15 @@ impl AreasScreen {
         else {
             return false;
         };
+        let asks = singleton_float::lock(&self.asks);
+        let is_asks = asks.as_ref().is_some_and(|asks| asks.view_id().0 == view);
+        drop(asks);
+        if is_asks {
+            if let Some(line) = line {
+                self.take(host, Did::Chose { action, line });
+            }
+            return true;
+        }
         let open = self.with(|state| state.window.as_ref().map(|window| window.view));
         if open.flatten() != Some(view) {
             return false;
@@ -168,6 +186,7 @@ impl AreasScreen {
                     screen.card(&host, &node, &action, &text).await;
                 }
                 Did::Window { action, line } => screen.inside(&host, &action, line).await,
+                Did::Chose { action, line } => screen.chosen(&host, &action, line).await,
             }
         });
     }
@@ -187,6 +206,7 @@ impl AreasScreen {
 
     /// Takes a `ui/closed`.
     pub fn view_closed(&self, params: &Value) {
+        singleton_float::closed(&self.asks, params);
         self.with(|state| {
             let closed = |window: &mut Window| params["view"].as_u64() == Some(window.view);
             state.window.take_if(closed);
@@ -218,7 +238,8 @@ impl AreasScreen {
                 self.change(host, created).await;
             }
             (OPEN, Some(team)) => self.look_in(host, team).await,
-            (JOIN, Some(from)) => self.pick(host, Picking { from, paths: None }).await,
+            (JOIN, Some(from)) => self.pick(host, Picking::Join(from)).await,
+            (WITH, Some(team)) => self.ask_which(host, team).await,
             (PICK, Some(into)) => self.picked(host, into).await,
             (RENAME, Some(team)) => {
                 let renamed = |draft: &mut Draft| {
@@ -273,8 +294,7 @@ impl AreasScreen {
             }
             SEND => {
                 self.close_window(host).await;
-                let paths = Some(paths);
-                self.pick(host, Picking { from: team, paths }).await;
+                self.pick(host, Picking::Send { from: team, paths }).await;
             }
             TAKE_OUT => {
                 let out = |draft: &mut Draft| {
@@ -323,18 +343,26 @@ impl AreasScreen {
 
     /// The user chose the team `into`.
     async fn picked(&self, host: &Host, into: u64) {
-        let Some(Picking { from, paths }) = self.with(|state| state.picking.take()).flatten()
-        else {
+        let Some(picking) = self.with(|state| state.picking.take()).flatten() else {
             return;
         };
         let moved = |draft: &mut Draft| {
-            let (old, new) = (name_of(draft, from), name_of(draft, into));
-            let note = if let Some(paths) = paths {
-                draft.send(from, &paths, into);
-                format!("{} now in {new}", count(paths.len(), "path"))
-            } else {
-                draft.join(from, into);
-                format!("{old} is now in {new}")
+            let new = name_of(draft, into);
+            let note = match picking {
+                Picking::Send { from, paths } => {
+                    draft.send(from, &paths, into);
+                    format!("{} now in {new}", count(paths.len(), "path"))
+                }
+                Picking::Join(from) => {
+                    let old = name_of(draft, from);
+                    draft.join(from, into);
+                    format!("{old} is now in {new}")
+                }
+                Picking::Share(offer) => {
+                    let project = name_in(&offer.with.project).to_owned();
+                    draft.share(into, Some(offer.with));
+                    format!("{new} works with {project}")
+                }
             };
             (Some(into), note)
         };
@@ -426,6 +454,8 @@ fn name_of(draft: &Draft, team: u64) -> String {
 
 #[path = "areas_screen_window.rs"]
 mod own_window;
+#[path = "areas_screen_share.rs"]
+mod share;
 
 #[cfg(test)]
 #[path = "areas_screen_tests.rs"]

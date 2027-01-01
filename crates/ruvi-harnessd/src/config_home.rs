@@ -189,6 +189,8 @@ pub struct TeamKeys {
     pub rename: String,
     /// Joins a team with another.
     pub join: String,
+    /// Chooses the other project that a team works on.
+    pub with: String,
     /// Adds a folder or file to a team.
     pub add: String,
     /// Removes a team.
@@ -217,6 +219,7 @@ impl Default for TeamKeys {
             accept: "y".to_owned(),
             rename: "r".to_owned(),
             join: "J".to_owned(),
+            with: "w".to_owned(),
             add: "p".to_owned(),
             remove: "x".to_owned(),
             new: "n".to_owned(),

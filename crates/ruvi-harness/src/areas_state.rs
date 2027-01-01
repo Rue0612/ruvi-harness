@@ -23,6 +23,8 @@ use crate::areas_cards::{Counts, Picking, Shown};
 use crate::areas_draft::{Draft, Told};
 use crate::areas_window::Window;
 use crate::home_facts::told;
+use crate::other_ruvis::OtherRuvis;
+use crate::other_ruvis_join::Others;
 use crate::plugin::show;
 use crate::team_list::Teams;
 
@@ -42,6 +44,8 @@ pub struct Source {
     /// `daemon.sock`.
     pub socket: Daemon,
     pub keys: TeamKeys,
+    /// What the other open Ruvis say.
+    pub others: OtherRuvis,
 }
 
 impl Source {
@@ -49,6 +53,17 @@ impl Source {
     pub fn project(&self) -> String {
         let name = self.root.file_name().unwrap_or(self.root.as_os_str());
         name.to_string_lossy().into_owned()
+    }
+
+    /// The path as the other Ruvis and the daemon know it.
+    fn known_root(&self) -> PathBuf {
+        let root = self.root.canonicalize();
+        root.unwrap_or_else(|_| self.root.clone())
+    }
+
+    /// The projects that are open in other Ruvis.
+    pub fn other_projects(&self) -> Others {
+        self.others.projects(Some(&self.known_root()))
     }
 
     /// Calls `method` about the project, with its `areas` if any, off the
@@ -85,8 +100,7 @@ impl Source {
         let listed = tokio::task::spawn_blocking(move || client.call("agent/list", &Value::Null));
         let listed = listed.await.ok()?.ok()?;
         let teams: Teams = serde_json::from_value(listed).ok()?;
-        let root = self.root.canonicalize();
-        let root = root.unwrap_or_else(|_| self.root.clone());
+        let root = self.known_root();
         let mut goals = Goals::new();
         let ours = teams.goals.iter().filter(|goal| goal.repo_root == root);
         for area in ours.flat_map(|goal| &goal.areas) {

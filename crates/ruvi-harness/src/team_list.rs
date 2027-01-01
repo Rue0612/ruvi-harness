@@ -4,6 +4,7 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
 
+use ruvi_harnessd::Partner;
 use ruvi_harnessd::allowed::request_tool::TOOL_REQUEST_ACCESS;
 use serde::Deserialize;
 
@@ -57,6 +58,9 @@ pub struct Area {
     /// Whether that was picked for it, not just the lowest free one.
     #[serde(default)]
     pub chosen: bool,
+    /// The other project, when the team works on two (decision `0153`).
+    #[serde(default)]
+    pub with: Option<Partner>,
 }
 
 /// Where a goal is.
