@@ -91,7 +91,7 @@ Daemon, three zones, quotas, worktrees, driver agents, tool permission dialog, `
 - [x] Quarantine and purge ([decision 0154](./docs/decisions/0154-notes-of-a-stopped-agent.md))
 - [x] Stable first-prompt block
 - [ ] Export notes, and read committed ones as `repo`
-- [ ] `:harnessstats`
+- [x] `:HarnessStats`: what the agents used and wasted
 - [ ] Benchmark gates (§8 of the design)
 
 **1.4 MCP**

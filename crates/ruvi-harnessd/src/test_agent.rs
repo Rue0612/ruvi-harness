@@ -17,7 +17,6 @@ use crate::agent_mcp::AgentMcpServer;
 use crate::agent_mcp_service::{AgentToolService, McpCaller};
 use crate::agent_memory_search::AgentNotes;
 use crate::agent_shell_cargo::TurnMode;
-use crate::agent_stats::AgentStats;
 use crate::agent_turn_asks::TurnAsks;
 use crate::agents::{AgentInfo, AgentSlot, Claim, ZoneResources};
 use crate::backend::AgentBackend;
@@ -182,7 +181,7 @@ impl Fixture {
             marked: Arc::new(MarkedMessages::default()),
             notes: self.notes.clone(),
             accepted: Arc::new(AcceptedCode::new(Box::new(NoopTools))),
-            stats: Arc::new(AgentStats::disabled()),
+            stats: Arc::new(self.sup.agent_stats(&key)),
             activity: Activity::new(
                 Arc::new(Changes::default()),
                 Some(TITLE.to_owned()),

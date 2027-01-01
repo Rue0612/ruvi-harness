@@ -295,6 +295,7 @@ async fn notes_and_commands_commands_open_and_reuse_floats() {
         &[
             ("memory/notes", json!({ "notes": [] })),
             ("access/list", json!({ "commands": [] })),
+            ("stats/list", json!({ "chats": [] })),
         ],
     )
     .await;
@@ -302,6 +303,7 @@ async fn notes_and_commands_commands_open_and_reuse_floats() {
     for (args, view_id, title) in [
         ("notes", 10, "Notes of this project"),
         ("commands", 11, "Commands agents may run here"),
+        ("stats", 12, "What the agents used"),
     ] {
         rig.plugin.handle(&json!({
             "id": view_id,
@@ -334,7 +336,7 @@ async fn notes_and_commands_require_the_ui_grant() {
     initialize(&mut plugin, &[], dir.path(), &json!("/p"));
     ruvi.skip().await;
 
-    for (id, args) in [(20, "notes"), (21, "commands")] {
+    for (id, args) in [(20, "notes"), (21, "commands"), (22, "stats")] {
         plugin.handle(&json!({
             "id": id,
             "method": "command/run",
