@@ -240,6 +240,9 @@ impl Git {
             ])
             .args(args)
             .env("GIT_TERMINAL_PROMPT", "0")
+            // `status` would lock the index to write file times in it, and a
+            // checkpoint of the same worktree would find it taken.
+            .env("GIT_OPTIONAL_LOCKS", "0")
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_CONFIG_GLOBAL", NO_GLOBAL_CONFIG);
         if let Self::Worktree { index, .. } = self {
