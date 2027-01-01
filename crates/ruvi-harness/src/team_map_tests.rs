@@ -268,7 +268,7 @@ fn a_team_shows_its_goals_and_the_other_team_beyond_the_shared_one() {
     assert_eq!(team["GOAL fast"].0, slot(1));
     assert_eq!(
         team["GOAL fast"].1[1..],
-        ["1 needs you", "c-3 "],
+        ["1 needs you", "● c-3 "],
         "not the other team's"
     );
     assert_eq!(team["TEAM Servers"].0, beyond(slot(1)));
