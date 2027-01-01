@@ -260,6 +260,9 @@ impl Plugin {
             }
             return;
         }
+        if let Some(offer) = self.waits.find_offer(&id) {
+            return self.answer_offer(offer);
+        }
         if let Some(asks) = self.waits.find_in_chat(&id) {
             return self.answer_in_chat(asks, map);
         }

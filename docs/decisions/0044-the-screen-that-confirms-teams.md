@@ -1,6 +1,6 @@
 # 0044. The screen that confirms the teams of a project
 
-Accepted, 2026-12-26. Details [0034](./0034-areas-and-places-on-the-map.md) and [0037](./0037-areas-suggested-from-the-code.md).
+Accepted, 2026-12-26. Details [0034](./0034-areas-and-places-on-the-map.md) and [0037](./0037-areas-suggested-from-the-code.md). [0153](./0153-a-team-of-two-projects.md) adds the other project of a team.
 
 **Decision:**
 - **`:Harness teams` is a map of cards:** the project in the middle and a card for each team, in the same place as on the team map. With no confirmed team, it starts with the ones the code suggests.

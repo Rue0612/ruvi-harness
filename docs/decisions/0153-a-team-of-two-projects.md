@@ -37,8 +37,15 @@ Accepted by Rue, 2027-01-01: the look on 2026-12-31, and how it works on this da
 - A team with a goal on the map can't change its other project.
 - A project that moves to another folder has another key, and its teams have to be joined again.
 
+**How the two halves are joined:**
+- **`w` on a team** ([0044](./0044-the-screen-that-confirms-teams.md)) lists the projects that are open in other Ruvis, and `only <project>` takes the other one away. Like every change there, it counts after `y` and your yes.
+- **The open Ruvis tell each other the `with` of each team,** besides its id and name ([0143](./0143-open-ruvis-tell-their-teams.md)). The message's version is 3. What comes in must be a key and an id that the harness gives, else the team has no other project.
+- **The other Ruvi lists the team in its pending list** and in what waits for the project (`p`). It never opens by itself, and nothing there is made from it. Opened, it asks on the screen of the teams: a new team, one that is there, or not now. The first two change only the draft.
+- **It leaves the list** once a team there, which you confirmed, names it, or when that Ruvi closes. While the service is down or `teams` is off, nothing is offered.
+- **No service hears of it** before your yes.
+
 **Steps:**
-1. A team keeps its other project. Done. No screen sets or shows it yet.
-2. The screen of the teams sets it, and the other Ruvi asks to join.
+1. A team keeps its other project. Done.
+2. The screen of the teams sets it, and the other Ruvi asks to join. Done, see below.
 3. The plan has the part for the other project, and the other Ruvi asks to start its half.
 4. The team on the map.
