@@ -8,7 +8,9 @@ use ruvi_plugin_sdk::tokio::host::Host;
 use serde_json::{Value, json};
 
 use super::Tests;
+use super::direct::send_now;
 use crate::review_heads::lock;
+use crate::review_rejoin::flow_update;
 use crate::review_words::{WRITING, ask};
 
 impl Tests {
@@ -25,14 +27,27 @@ impl Tests {
         tokio::spawn(async move {
             let words = ask(&opened, kept_only).await;
             opened.outcomes.explained(review, words.note.clone());
+            let paths = words.paths.clone();
             tests
                 .show_nodes(&host, review, false, |now| {
                     words.add_to(&mut now.raw_nodes);
                     (now.pull.title, now.pull.text) = (words.pull_title, words.pull_text);
+                    now.pull.direct = now.pull.direct.explained();
                 })
                 .await;
+            tests.tell_steps(&host, review, paths).await;
             tests.tell_pull_request(&host, review);
+            tests.ask_direct(&host, review).await;
         });
+    }
+
+    /// Gives the map of `review` the same work told as steps, if the agent
+    /// did. They only name nodes, so they stay right when the nodes change.
+    async fn tell_steps(&self, host: &Host, review: u64, paths: Vec<Value>) {
+        let flow = lock(&self.0).open.get(&review).and_then(|w| w.flow.clone());
+        if let Some(flow) = flow.filter(|_| !paths.is_empty()) {
+            flow_update(host, &flow, &json!({ "paths": paths })).await;
+        }
     }
 
     /// Tells Ruvi what the pull request of `review` says now, unless it knows.
@@ -47,10 +62,10 @@ impl Tests {
             return;
         }
         opened.pull.told = now.clone();
-        let host = host.clone();
+        let params = json!({ "review": review, "changes": [], "pullRequest": now });
+        // Sent under the lock, so nothing that is told later comes first.
+        let told = send_now::<Value>(host, methods::REVIEW_UPDATE, params);
         tokio::spawn(async move {
-            let params = json!({ "review": review, "changes": [], "pullRequest": now });
-            let told = host.request::<_, Value>(methods::REVIEW_UPDATE, &params);
             if let Err(err) = told.await {
                 let why = err.message;
                 eprintln!("ruvi-harness: review {review} has no text for its pull request: {why}");

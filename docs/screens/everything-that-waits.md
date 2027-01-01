@@ -18,7 +18,7 @@ To answer several agents in one place, without opening each chat. It opens with 
 | Card of a question in a chat that you opened | The same, with only the agent at the right, and the minutes left before it becomes a no. These cards come first, because they don't wait for ever |
 | Card of an agent that asks for access | Its reason as a quote; the command you wrote for it, in a box; your answer |
 | Card of a command you allowed that has changed | The command in a box; your answer |
-| `Open one after the other` | A line for each thing that is answered somewhere else: `Review`, `Plan`, `Stuck`, `Limit` and `Chat`. `Chat` is also for what an open chat asks that is not a yes to one call, such as a sign-in that ended |
+| `Open one after the other` | A line for each thing that is answered somewhere else: `Review`, `Plan`, `Stuck`, `Limit`, `Chat` and `Team`. `Chat` is also for what an open chat asks that is not a yes to one call, such as a sign-in that ended. `Team` is one that another project shares ([0153](../decisions/0153-a-team-of-two-projects.md)) |
 | Last line | The keys. `S` is there only when an answer is marked |
 
 ## States

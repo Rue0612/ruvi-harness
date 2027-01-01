@@ -5,6 +5,7 @@
 use std::collections::BTreeSet;
 use std::mem;
 
+use ruvi_harnessd::Partner;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -22,6 +23,8 @@ pub struct Team {
     pub paths: Vec<String>,
     /// The number of its place on the map.
     pub place: u32,
+    /// The other project, when the team works on two (decision `0153`).
+    pub with: Option<Partner>,
 }
 
 /// A team as `team/areas` and `team/suggest_areas` say it.
@@ -33,6 +36,8 @@ pub struct Told {
     pub paths: Vec<String>,
     #[serde(default)]
     pub place: Option<u32>,
+    #[serde(default)]
+    pub with: Option<Partner>,
 }
 
 /// The teams on the screen, the ones that count, and the way back.
@@ -62,12 +67,14 @@ impl Draft {
             name,
             paths,
             place,
+            with,
         } in told
         {
             let card = self.add(name, paths);
             if let Some(team) = self.teams.iter_mut().find(|team| team.card == card) {
                 team.id = id;
                 team.place = place.unwrap_or(team.place);
+                team.with = with;
             }
         }
     }
@@ -83,6 +90,7 @@ impl Draft {
             name,
             paths,
             place: place.unwrap_or(u32::MAX),
+            with: None,
         });
         // The daemon gives the free places in this order, so a confirmed team
         // stays where it was.
@@ -132,6 +140,21 @@ impl Draft {
         self.add(name.trim().to_owned(), Vec::new())
     }
 
+    /// Makes the team of `card` work with the project `with`, or only here.
+    pub fn share(&mut self, card: u64, with: Option<Partner>) {
+        self.change(card, |team| team.with = with);
+    }
+
+    /// Adds an empty team that works `with` another project, and returns its
+    /// card.
+    pub fn create_shared(&mut self, name: &str, with: Partner) -> u64 {
+        let card = self.create(name);
+        if let Some(team) = self.teams.iter_mut().find(|team| team.card == card) {
+            team.with = Some(with);
+        }
+        card
+    }
+
     pub fn remove(&mut self, card: u64) {
         self.remember();
         self.teams.retain(|team| team.card != card);
@@ -142,7 +165,10 @@ impl Draft {
         let Some(gone) = self.team(card).filter(|_| card != into).cloned() else {
             return;
         };
-        self.change(into, |team| team.paths.extend(gone.paths));
+        self.change(into, |team| {
+            team.paths.extend(gone.paths);
+            team.with = team.with.take().or(gone.with);
+        });
         self.teams.retain(|team| team.card != card);
     }
 
@@ -220,7 +246,14 @@ impl Draft {
     pub fn wanted(&self) -> Value {
         let teams = self.teams.iter();
         teams
-            .map(|team| json!({ "id": team.id, "name": team.name, "paths": team.paths }))
+            .map(|team| {
+                json!({
+                    "id": team.id,
+                    "name": team.name,
+                    "paths": team.paths,
+                    "with": team.with,
+                })
+            })
             .collect()
     }
 }

@@ -82,6 +82,9 @@ pub struct KeysConfig {
     pub edit_note: String,
     /// Deletes the note under the cursor, after a question.
     pub delete_note: String,
+    /// Deletes the notes of the same chat, or of every agent, after a
+    /// question.
+    pub delete_notes: String,
     /// Looks for a word in the notes.
     pub find_note: String,
     /// The home's menu: the saved chats.
@@ -189,6 +192,8 @@ pub struct TeamKeys {
     pub rename: String,
     /// Joins a team with another.
     pub join: String,
+    /// Chooses the other project that a team works on.
+    pub with: String,
     /// Adds a folder or file to a team.
     pub add: String,
     /// Removes a team.
@@ -217,6 +222,7 @@ impl Default for TeamKeys {
             accept: "y".to_owned(),
             rename: "r".to_owned(),
             join: "J".to_owned(),
+            with: "w".to_owned(),
             add: "p".to_owned(),
             remove: "x".to_owned(),
             new: "n".to_owned(),
@@ -247,6 +253,7 @@ impl Default for KeysConfig {
             read_note: "<CR>".to_owned(),
             edit_note: "e".to_owned(),
             delete_note: "d".to_owned(),
+            delete_notes: "D".to_owned(),
             find_note: "/".to_owned(),
             chats: "c".to_owned(),
             open_chats: "<C-o>".to_owned(),

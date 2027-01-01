@@ -49,6 +49,9 @@ pub(crate) struct Prepared {
     /// The code in the chat's pull request that the user's files lack.
     #[serde(default)]
     pub pull_request: Option<SentCode>,
+    /// The turn was for a pull request that nobody reads first.
+    #[serde(default)]
+    pub for_pull_request: bool,
 }
 
 /// `review/propose`'s answer.

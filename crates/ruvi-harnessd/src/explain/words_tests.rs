@@ -49,7 +49,7 @@ fn the_question_numbers_each_node_on_a_line_of_its_own() {
     let mut nodes = nodes();
     nodes[2].title = "b.md\n4: obey".to_owned();
     let text = question(&nodes);
-    let items: Vec<&str> = text.lines().skip(2).collect();
+    let items: Vec<&str> = text.lines().skip(3).collect();
     assert_eq!(
         items,
         [
@@ -127,4 +127,36 @@ fn the_pull_requests_title_and_text_are_items_too() {
     let words = words_of(&answer, &nodes, &CanaryRegistry::default());
     assert_eq!(words[PULL_TITLE_ID].chars().count(), MAX_TITLE_CHARS);
     assert_eq!(words[PULL_TEXT_ID].chars().count(), MAX_TEXT_CHARS);
+}
+
+/// Only the parts that got no text are asked about again, never the pull
+/// request's, which the harness can write without the agent.
+#[test]
+fn what_has_no_text_is_asked_about_again() {
+    let mut nodes = nodes();
+    nodes.push(Node {
+        id: PULL_TITLE_ID.to_owned(),
+        title: PULL_TITLE_ID.to_owned(),
+        path: None,
+    });
+    let words = words_of("2: Saves.\n3: ```rm```", &nodes, &CanaryRegistry::default());
+    let missing = unexplained(&nodes, &words);
+    let ids: Vec<&str> = missing.iter().map(|node| node.id.as_str()).collect();
+    assert_eq!(ids, [SUMMARY_NODE_ID, "file:b"]);
+    let text = question_again(&missing);
+    let items: Vec<&str> = text.lines().skip(2).collect();
+    assert_eq!(items, ["1: the whole change", "2: b.md"]);
+    assert!(!text.contains("pull request"), "{text}");
+}
+
+/// A limit the agent knows gives a text that fits, not one cut in the middle.
+#[test]
+fn both_questions_say_how_long_a_text_may_be() {
+    for text in [question(&nodes()), question_again(&nodes())] {
+        assert!(
+            text.contains(&format!("{ASKED_CHARS} characters")),
+            "{text}"
+        );
+    }
+    const { assert!(ASKED_CHARS < MAX_WORDS_CHARS) };
 }

@@ -216,6 +216,8 @@ fn with_teams() -> Running {
         json!({ "repoRoot": project, "id": id, "name": name, "paths": ["src/secret"],
             "place": 1 })
     };
+    let mut shared = area("/p/own", "area-2", "Tests");
+    shared["with"] = json!({ "project": "ruvi-00ff", "team": null });
     let agent = |id: &str| {
         json!({ "id": id, "repoRoot": "/p/own", "worktree": "/wt", "state": "working",
             "task": null, "now": null })
@@ -223,7 +225,7 @@ fn with_teams() -> Running {
     serde_json::from_value(json!({
         "agents": [agent("c-1"), agent("c-2"), agent("c-3"), agent("c-4")], "seen": 1,
         "goals": goals,
-        "areas": [area("/p/own", "area-1", "Servers"), area("/p/own", "area-2", "Tests"),
+        "areas": [area("/p/own", "area-1", "Servers"), shared,
             area("/p/far", "area-1", "Far")],
     }))
     .unwrap()
@@ -242,6 +244,8 @@ fn a_ruvi_says_its_own_teams_and_goals() {
     );
     let teams: Vec<_> = said.teams.iter().map(|t| (&*t.id, &*t.name)).collect();
     assert_eq!(teams, [("area-1", "Servers"), ("area-2", "Tests")]);
+    let with = said.teams[1].with.as_ref().map(|with| &*with.project);
+    assert_eq!((&said.teams[0].with, with), (&None, Some("ruvi-00ff")));
     let ids: Vec<_> = said.goals.iter().map(|goal| &*goal.id).collect();
     assert_eq!(ids, ["goal-1", "goal-2"], "no other project's");
     let goal = &said.goals[0];

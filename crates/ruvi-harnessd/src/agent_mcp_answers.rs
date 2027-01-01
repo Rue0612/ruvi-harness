@@ -6,7 +6,7 @@ use std::sync::PoisonError;
 use collective::compact::outputs::{MAX_READ_BYTES, MAX_READ_LINES};
 use serde_json::{Value, json};
 
-use super::{AgentCapsuleTools, FULL_OUTPUT_PREFIX};
+use super::{AgentCapsuleTools, FULL_OUTPUT_PREFIX, JSONRPC_VERSION};
 use crate::agent_diagnostics::DiagnosticsAnswer;
 use crate::agent_output_read::{self, tool_error, tool_text};
 use crate::agent_zone_c::{EXIT_CODE_META, ShellAnswer};
@@ -88,4 +88,12 @@ impl AgentCapsuleTools {
         let page = agent_output_read::first_page(&outputs, &handle);
         tool_text(&format!("{page}\n{FULL_OUTPUT_PREFIX}{handle}"))
     }
+}
+
+pub(super) fn error_response(id: &Value, code: i64, message: &str) -> Value {
+    json!({
+        "jsonrpc": JSONRPC_VERSION,
+        "id": id,
+        "error": { "code": code, "message": message }
+    })
 }

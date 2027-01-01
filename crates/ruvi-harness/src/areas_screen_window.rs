@@ -18,6 +18,7 @@ use crate::singleton_float;
 impl AreasScreen {
     /// Takes a `ui/resized`.
     pub fn resized(&self, host: &Host, params: &Value) {
+        singleton_float::resized(&self.asks, host, params);
         if let Ok(params) = UiResizedParams::deserialize(params) {
             self.lay_out(host, params.view.0, params.cols);
         }

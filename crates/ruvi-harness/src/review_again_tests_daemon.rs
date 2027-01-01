@@ -22,6 +22,8 @@ pub(super) enum Call {
     Proofs(Asked),
     /// `review/words`.
     Words(Asked),
+    /// `review/secrets`, with its params, and how to answer it.
+    Secrets(Value, std::sync::mpsc::Sender<Value>),
     /// `review/proofs_stop`, with its params.
     Stop(Value),
     /// `chat/reviewed`, and what it says of a pull request.
@@ -87,6 +89,10 @@ pub(super) fn daemon(dir: &Path) -> UnboundedReceiver<Call> {
                 } else if request["method"] == "review/words" {
                     let (answer, wait) = std::sync::mpsc::channel();
                     let _ = tx.send(Call::Words(Asked { head, run, answer }));
+                    wait.recv().unwrap_or_default()
+                } else if request["method"] == "review/secrets" {
+                    let (answer, wait) = std::sync::mpsc::channel();
+                    let _ = tx.send(Call::Secrets(params.clone(), answer));
                     wait.recv().unwrap_or_default()
                 } else if request["method"] == "review/proofs_stop" {
                     let _ = tx.send(Call::Stop(params.clone()));

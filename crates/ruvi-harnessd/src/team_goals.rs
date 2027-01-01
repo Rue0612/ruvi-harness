@@ -23,6 +23,7 @@ use crate::agent_activity::Changes;
 use crate::chats::ChatKey;
 use crate::team_areas::ProjectAreas;
 use crate::team_files::TeamFiles;
+use crate::worktrees::project_key;
 
 #[path = "team_goals_clash.rs"]
 mod clash;
@@ -337,6 +338,11 @@ impl Goals {
     ///
     /// Why they can't be like that, or can't be written.
     pub fn set_areas(&self, root: &Path, wanted: Vec<WantedArea>) -> Result<Areas, String> {
+        let own = project_key(root);
+        let is_own = |area: &&WantedArea| area.with.as_ref().is_some_and(|w| w.project == own);
+        if let Some(area) = wanted.iter().find(is_own) {
+            return Err(AreaError::OwnProject(area.name.clone()).to_string());
+        }
         let mut kept = self.lock();
         let used = kept.goals_of(root).flat_map(|g| &g.areas);
         let in_use: BTreeSet<String> = used.map(|area| area.id.clone()).collect();

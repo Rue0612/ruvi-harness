@@ -43,7 +43,7 @@ use super::stop::{DEAF_PROMPT, LONG_BUILD, LONG_COMMAND_PROMPT, go_deaf};
 use super::team::{is_team_prompt, work};
 use super::team_asks;
 use super::turn_mode::{IDLE_PROBE_FILE, PROBE_PROMPT, probe_mode};
-use super::words::{WORDS_PROMPT_START, answer as words_answer};
+use super::words::{AGAIN_PROMPT_START, WORDS_PROMPT_START, answer as words_answer, answer_again};
 use super::{
     ASK_PROMPT, BACKEND, COST_MICROS, EXPLAIN_PROMPT_START, FAIL_PROMPT, FLOOD_DELTA_BYTES,
     FLOOD_DELTAS, FLOOD_PROMPT, GIT_HELPERS_ENV, INPUT_TOKENS, LOGIN_TARGET, LOGIN_TEXT,
@@ -319,6 +319,9 @@ fn explanation(msg: &Value) -> Option<String> {
     let (prompt, mode) = (msg["params"]["prompt"].as_str()?, &msg["params"]["mode"]);
     if prompt.starts_with(WORDS_PROMPT_START) {
         return Some(words_answer(mode));
+    }
+    if prompt.starts_with(AGAIN_PROMPT_START) {
+        return Some(answer_again(prompt));
     }
     if prompt.starts_with(SEARCH_PROMPT_START) {
         return Some(search_answer(prompt, mode));

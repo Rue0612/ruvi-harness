@@ -6,6 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
 
+use ruvi_harnessd::Partner;
 use ruvi_harnessd::backend::permission::cut_chars;
 use ruvi_harnessd::hidden_chars::is_hidden;
 use ruvi_harnessd::worktrees::is_agent_id;
@@ -15,7 +16,7 @@ use crate::agents_map_cards::{MAX_TEXT, State};
 use crate::team_list::GoalState;
 
 /// Grows with every change of [`Said`]. Another one is not read.
-const VERSION: u32 = 2;
+const VERSION: u32 = 3;
 /// Most Ruvis that tell each other.
 pub const MOST_RUVIS: usize = 32;
 /// Most teams, goals, agents and things that wait, of each, in one message.
@@ -50,6 +51,8 @@ pub struct Said {
 pub struct Team {
     pub id: String,
     pub name: String,
+    /// The other project, when the team works on two (decision `0153`).
+    pub with: Option<Partner>,
 }
 
 /// Where a goal is.
@@ -109,6 +112,10 @@ pub struct Agent {
     /// in which it works.
     pub team: Option<String>,
 }
+
+/// What the pending list calls a team that another project shares. Each Ruvi
+/// finds its own, so none is told.
+pub const KIND_TEAM: &str = "team";
 
 /// What waits, in the words of the pending list.
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq, Serialize, Deserialize)]
@@ -216,6 +223,7 @@ impl Said {
         let goals = self.goals.iter().map(|goal| goal.id.clone()).collect();
         for team in &mut self.teams {
             team.name = clean(&team.name, MAX_TEXT);
+            team.with = team.with.take().filter(Partner::is_valid);
         }
         for goal in &mut self.goals {
             goal.clean(&teams);
