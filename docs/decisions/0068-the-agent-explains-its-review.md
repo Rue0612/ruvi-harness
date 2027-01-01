@@ -10,6 +10,8 @@ Accepted, 2026-12-27. Changes the walkthrough design, §5: tokens were spent onl
 
 **Changed on 2026-12-27:** the text comes before the facts, as in the approved drawing, because it says what the change is for. The warnings (files that can run, invisible characters, no test) are also on the second line of the box, above the text.
 
+**Changed by [0151](./0151-what-the-agent-left-out-is-asked-once-more.md):** what the answer leaves out is asked about once more, and then marked.
+
 **Good to know:**
 - A message you send meanwhile waits for the explanation.
 - A review that opens again shows what was written then, and never spends again.

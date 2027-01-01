@@ -1,5 +1,6 @@
 //! `review/words` end to end, on the fake driver: one Plan-mode turn explains
-//! every node, says what it cost, and is not paid for twice.
+//! every node, one more asks for what it left out, both say what they cost, and
+//! neither is paid for twice.
 
 use ruvi_harnessd::supervisor::Supervisor;
 use serde_json::{Value, json};
@@ -9,7 +10,19 @@ use super::{COST_MICROS, Fixture, USAGE_TOKENS, call, start_agent};
 /// How the daemon's question starts.
 pub const WORDS_PROMPT_START: &str = "You are explaining the work you just did";
 
-/// What the fake driver answers to it.
+/// How its second question starts.
+pub const AGAIN_PROMPT_START: &str = "Some parts of the work you just did";
+
+/// What the fake driver answers to the second: one of two parts, so that one
+/// stays without a text.
+pub fn answer_again(prompt: &str) -> String {
+    assert!(!prompt.contains("answer in src/lib.rs"), "{prompt}");
+    assert!(prompt.contains("1: left in src/lib.rs"), "{prompt}");
+    assert!(prompt.contains("2: silent in src/lib.rs"), "{prompt}");
+    "1: Left out at first.".to_owned()
+}
+
+/// What the fake driver answers to the first.
 pub fn answer(mode: &Value) -> String {
     let mode = mode.as_str().unwrap_or_default();
     format!("1: In {mode} mode.\n2: Now 43.\n9: Nobody asked.")
@@ -58,5 +71,28 @@ pub fn the_agent_explains_every_node_once(fx: &Fixture) {
     assert_eq!(listed(&next), 0, "what was kept needs no agent");
     assert_eq!(ask(&next, "later", false)["words"], words);
     call(&next, "agent/stop", &stop).unwrap();
+    what_is_left_out_is_asked_once_more(fx);
     println!("test the_agent_explains_every_node_once ... ok");
+}
+
+fn what_is_left_out_is_asked_once_more(fx: &Fixture) {
+    let sup = fx.supervisor(&std::env::current_exe().unwrap());
+    let id = start_agent(&sup, fx);
+    let node = |name: &str| json!({ "id": name, "title": name, "path": "src/lib.rs" });
+    let params = json!({
+        "repoPath": fx.repo, "id": id, "base": "b", "head": "h",
+        "nodes": [node("whole"), node("answer"), node("left"), node("silent")],
+    });
+    let words = json!({
+        "whole": "In plan mode.", "answer": "Now 43.", "left": "Left out at first.",
+    });
+    let first = call(&sup, "review/words", &params).unwrap();
+    assert_eq!(first["words"], words);
+    assert_eq!(first["turnUsage"]["tokens"], 2 * USAGE_TOKENS);
+    assert_eq!(first["turnUsage"]["costMicros"], 2 * COST_MICROS);
+    // The part that still has no text is not asked about a third time.
+    let kept = json!({ "words": words, "turnUsage": null });
+    assert_eq!(call(&sup, "review/words", &params).unwrap(), kept);
+    let stop = json!({ "repoPath": fx.repo, "id": id });
+    call(&sup, "agent/stop", &stop).unwrap();
 }

@@ -277,7 +277,7 @@ impl Supervisor {
 }
 
 /// Whether the turn ran to its own end, so it should have reported its spend.
-fn ended_normally(report: &TurnReport) -> bool {
+pub(crate) fn ended_normally(report: &TurnReport) -> bool {
     report.quota_exhausted.is_none() && report.stop_reason.as_deref() != Some(STOP_CANCELLED)
 }
 
