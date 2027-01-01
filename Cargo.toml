@@ -65,6 +65,14 @@ rustix = { version = "1.1", features = ["fs", "process", "net"] }
 tempfile = "3.27"
 
 [profile.release]
-lto = "thin"
+lto = "fat"
 codegen-units = 1
 strip = "symbols"
+
+# These do little work of their own, so small is better than fast. `collective`
+# stays at the default: the daemon uses it as a library, for the code map.
+[profile.release.package.ruvi-harness]
+opt-level = "z"
+
+[profile.release.package.ruvi-harness-indexer]
+opt-level = "z"
