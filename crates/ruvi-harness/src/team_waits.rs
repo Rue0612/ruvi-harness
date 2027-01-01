@@ -19,8 +19,7 @@ use crate::chat::{Chats, one_line, team_place};
 use crate::home_facts::Place;
 use crate::news::News;
 use crate::notices::Told;
-use crate::other_ruvis_join::{Elsewhere, pending, said};
-use crate::other_ruvis_said::{self, Kind};
+use crate::other_ruvis_join::{Elsewhere, asked, pending, said};
 use crate::outcome::Agent;
 use crate::review_waits::{ReviewWaits, ToReview};
 use crate::team_asks::listed;
@@ -271,8 +270,8 @@ impl TeamWaits {
         rests.map(ToReview::item).collect()
     }
 
-    /// Tells the other Ruvis about the agents here and `all` that the teams
-    /// want: they don't see the chats of this one.
+    /// Tells the other Ruvis about the teams and agents here and `all` that
+    /// the teams want: they don't see the chats of this one.
     fn tell_others(
         &self,
         all: &[Waits],
@@ -281,27 +280,13 @@ impl TeamWaits {
         chats: &Chats,
         place: &Place,
     ) {
-        let of_teams = all.iter().map(|waits| {
-            let task = waits.about.task.as_ref();
-            (&waits.item, task.and_then(|task| task.agent.clone()))
-        });
-        let of_access = access
-            .iter()
-            .map(|(item, one)| (item, Some(one.agent.1.clone())));
-        let of_reviews = reviews.iter().map(|item| (item, Some(item.place.clone())));
-        let pending = of_teams
-            .chain(of_access)
-            .chain(of_reviews)
-            .filter_map(|(item, agent)| {
-                Some(other_ruvis_said::Waits {
-                    kind: Kind::named(&item.kind)?,
-                    text: item.text.clone(),
-                    place: item.place.clone(),
-                    agent,
-                })
-            });
+        let pending = asked(all, access, reviews);
         let (own, needs) = (place.root.as_deref(), chats.needs());
-        let said = said(own, &self.lock().agents, &needs, pending.collect());
+        let said = {
+            let state = self.lock();
+            let (agents, teams) = (&state.agents, &state.teams);
+            said(own, agents, teams, &needs, pending)
+        };
         place.others.say(said);
     }
 

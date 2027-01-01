@@ -9,7 +9,6 @@ use ruvi_plugin_sdk::tokio::host::Host;
 use serde_json::{Value, json};
 use tokio::sync::oneshot;
 
-use super::tidy::{keys_on, set_places};
 use crate::agents_map_cards::{Cards, Running, SEPARATOR, WARN, cards, span};
 use crate::chat::Chats;
 use crate::daemon::{Daemon, DaemonClient};
@@ -19,8 +18,6 @@ use crate::plan_view::PlanView;
 use crate::roadmap_cards::{Decisions, Plan};
 use crate::roadmap_import;
 use crate::team_asks::ASKS_ACCESS;
-use crate::team_map::Born;
-use crate::team_places::Places;
 use crate::waits_on_map::waits_on;
 
 /// Why there is no map with a daemon that doesn't say what agents do.
@@ -44,9 +41,7 @@ pub struct Source {
     pub chats: Chats,
     pub place: Place,
     pub keys: KeysConfig,
-    pub places: Arc<Mutex<Places>>,
     pub plans: PlanView,
-    pub undo: Arc<Mutex<Vec<Born>>>,
     pub plan: Arc<Mutex<KnownPlan>>,
 }
 
@@ -54,7 +49,6 @@ impl Source {
     fn cards(&self, mut running: Running) -> Cards {
         let root = self.place.root.as_ref();
         let own = root.map(|r| r.canonicalize().unwrap_or_else(|_| r.clone()));
-        let mut places = self.places.lock().unwrap_or_else(PoisonError::into_inner);
         let mut needs = self.chats.needs();
         for one in &running.teams.access {
             let agent = (one.repo_root.clone(), one.id.clone());
@@ -64,45 +58,22 @@ impl Source {
         let others = self.place.others.projects(own.as_deref());
         join(&mut running, others);
         let known = self.known();
-        let mut map = cards(
-            &running,
-            &known.plan,
-            &needs,
-            own.as_deref(),
-            &self.keys,
-            &mut places,
-        );
+        let mut map = cards(&running, &known.plan, &needs, own.as_deref(), &self.keys);
         waits_on(&mut map, own.as_deref(), &running.teams, &self.keys);
         if let Some(problem) = &known.problem {
             map.summary
                 .push(span(&format!("{SEPARATOR}{problem}"), WARN));
         }
-        self.keep(&map.born);
-        let undo = self.undo.lock().unwrap_or_else(PoisonError::into_inner);
-        keys_on(&mut map, &self.keys, !undo.is_empty());
         map
     }
 
-    /// Runs map placement on a blocking worker thread.
+    /// The same, on a thread of its own: a large map takes a while.
     pub async fn cards_async(&self, running: &Running) -> Cards {
         let (source, running) = (self.clone(), running.clone());
         match tokio::task::spawn_blocking(move || source.cards(running)).await {
             Ok(map) => map,
             Err(err) if err.is_panic() => std::panic::resume_unwind(err.into_panic()),
             Err(_) => Cards::default(),
-        }
-    }
-
-    /// Has the daemon keep the places picked for new cards. A thread of its
-    /// own waits for the answer, so that the map never does.
-    fn keep(&self, born: &[Born]) {
-        for born in born {
-            let (socket, born) = (self.place.socket.clone(), born.clone());
-            std::thread::spawn(move || {
-                if let Err(err) = set_places(&socket, &born) {
-                    eprintln!("ruvi-harness: the places of the map are not kept: {err}");
-                }
-            });
         }
     }
 

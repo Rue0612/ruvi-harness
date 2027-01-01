@@ -31,8 +31,8 @@ pub fn waits_on(map: &mut Cards, own: Option<&Path>, teams: &Teams, keys: &KeysC
     let mut known = Scopes::from([(card_id("p", own), (scope(None), project_name(own)))]);
     for area in teams.areas.iter().filter(|area| area.repo_root == own) {
         let its = (scope(Some(&area.id)), area.name.clone());
-        known.insert(team_id(area), its.clone());
-        known.insert(team_map(area), its);
+        known.insert(team_id(own, &area.id), its.clone());
+        known.insert(team_map(own, &area.id), its);
     }
     for node in &mut map.nodes {
         let id = node["id"].as_str().unwrap_or_default();

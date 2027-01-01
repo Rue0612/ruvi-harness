@@ -3,15 +3,14 @@
 //! board and a timeline (harness decisions `0023` and `0128`). The projects of
 //! the other Ruvis are on the map too.
 //!
-//! Ruvi draws the three and moves in it. While it is open, one call at a time waits
-//! in the daemon for something to change, so an idle map costs nothing.
+//! Ruvi draws the three and moves in it. While it is open, one call at a time
+//! waits in the daemon for something to change, so an idle map costs nothing.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use crate::daemon::Daemon;
 use ruvi_harnessd::config::KeysConfig;
 use ruvi_plugin_sdk::protocol::{INVALID_PARAMS, Level, methods};
 use ruvi_plugin_sdk::tokio::host::{Host, HostError};
@@ -20,20 +19,18 @@ use serde_json::{Value, json};
 use tokio::sync::Notify;
 
 pub use crate::agents_map_cards::OnMap;
-use crate::agents_map_cards::{Cards, LIMIT, MODEL, MUTED, NEW, OPEN, Running, WARN, span};
+use crate::agents_map_cards::{Cards, LIMIT, MODEL, NEW, OPEN, Running, WARN, project_name, span};
 use crate::agents_map_changes::Shown;
 use crate::chat::Chats;
 use crate::home_facts::Place;
 use crate::limits_view::Agent;
 use crate::other_ruvis_join::Elsewhere;
 use crate::plan_view::PlanView;
+use crate::plugin;
 use crate::roadmap_cards::{IMPORT, READ_TASK, columns, stages};
 use crate::roadmap_keep::{FreeTask, KEEP, Keeps, Work};
 use crate::team_list::OnTeam;
-use crate::team_map::Born;
-use crate::team_map_cards::ALL_TEAMS;
-use crate::team_places::Places;
-use crate::team_tidy::Tidy;
+use crate::team_map_cards::{ALL_TEAMS, OPEN_FOLDER, STEPS};
 use crate::waits_list::Scope;
 use crate::waits_on_map::{ALL_WAITS, Scopes};
 
@@ -45,28 +42,29 @@ const MAP_NAME: &str = "Teams";
 pub const GROUPED: Duration = Duration::from_millis(200);
 /// How long the open map waits to look for a daemon that stopped.
 pub const RETRY: Duration = Duration::from_secs(5);
-/// Why no map opens in a Ruvi without its layout.
-const OLD_RUVI: &str = "this Ruvi has no map of agents (Ruvi decision 0042); update it";
+/// Why no map opens in a Ruvi without its folders.
+const OLD_RUVI: &str = "this Ruvi can't open a folder on a map (Ruvi decision 0140); update it";
 /// The open map.
 struct Open {
     flow: u64,
     /// The agent of each card.
     agents: HashMap<String, OnMap>,
-    /// The card of each project of another Ruvi.
+    /// The folder of each project of another Ruvi.
     elsewhere: HashMap<PathBuf, String>,
+    /// What each other card of those projects is about.
+    there: HashMap<String, Elsewhere>,
     /// The goal or the task of each card of a team.
     teams: HashMap<String, OnTeam>,
     /// What the window of a card with the key for what waits is about.
     scopes: Scopes,
-    /// The project's map, to tidy it, and the daemon that keeps its places.
-    tidy: Option<Tidy>,
     /// All the text of the task of each card.
     tasks: HashMap<String, String>,
+    /// What each task of a goal does, by the goal's card.
+    steps: HashMap<String, String>,
     /// What the cards with work can be in the plan.
     keeps: Keeps,
     /// The file of each card that is a decision.
     decisions: HashMap<String, PathBuf>,
-    socket: Daemon,
 }
 
 /// What the user chose on the map.
@@ -76,13 +74,9 @@ pub enum Chosen {
     New,
     /// List all the teams of the project.
     Teams,
-    /// Move the cards that make the map read best.
-    Tidy,
-    /// Put them back.
-    Untidy,
     /// Copy the tasks of `TASKS.md` to the plan.
     Import,
-    /// Show all this text of a task.
+    /// Show all this text of a task or of a goal's tasks.
     Read(String),
     /// Show everything that waits in this project or team, called so.
     Waits(Scope, String),
@@ -127,12 +121,8 @@ pub struct AgentsMap {
     open: Arc<Mutex<Option<Open>>>,
     /// Told when the map closes.
     closing: Arc<Notify>,
-    /// Where each card of the teams is. A closed map keeps it.
-    places: Arc<Mutex<Places>>,
     /// What the user read of each plan. The map marks it.
     pub plans: PlanView,
-    /// The places before each tidy-up, to put them back.
-    undo: Arc<Mutex<Vec<Born>>>,
 }
 
 #[derive(Deserialize)]
@@ -143,7 +133,7 @@ struct FlowRef {
 /// An update with the whole map.
 fn whole(flow: u64, map: &Cards, summary: &[Value]) -> Value {
     json!({ "flow": flow, "nodes": map.nodes, "edges": map.edges, "summary": summary,
-        "folders": map.folders })
+        "folders": map.folders, "mapFolders": map.map_folders })
 }
 
 async fn go_to_card(host: &Host, params: &Value) {
@@ -180,7 +170,8 @@ impl AgentsMap {
             let id = |on: &OnTeam| on.task.as_ref().map(|task| task.id.clone());
             let cards = open.teams.iter().filter(|(_, on)| on.goal == about.goal);
             // The same card may be on two maps: always go to the same one.
-            let card = cards.min_by_key(|(card, on)| (id(on) != id(about), (*card).clone()));
+            let far = |on: &OnTeam| (id(on) != id(about), on.task.is_some());
+            let card = cards.min_by_key(|(card, on)| (far(on), (*card).clone()));
             let Some((card, _)) = card else {
                 return;
             };
@@ -195,7 +186,7 @@ impl AgentsMap {
         let params = {
             let open = self.lock();
             let mut agents = open.iter().flat_map(|open| &open.agents);
-            let its = |on: &OnMap| !on.elsewhere && on.repo_root == root && on.id == id;
+            let its = |on: &OnMap| on.repo_root == root && on.id == id;
             let Some((card, _)) = agents.find(|(_, on)| its(on)) else {
                 return;
             };
@@ -212,9 +203,9 @@ impl AgentsMap {
                 return;
             };
             let (project, id) = to.card();
-            let mut agents = open.agents.iter();
-            let its = |on: &OnMap| on.repo_root == project && Some(&*on.id) == id;
-            let agent = agents.find(|(_, on)| on.elsewhere && its(on));
+            let mut cards = open.there.iter();
+            let its = |on: &Elsewhere| on.card() == (project, id);
+            let agent = cards.find(|(_, on)| id.is_some() && its(on));
             let card = agent.map(|(card, _)| card.clone());
             let card = card.or_else(|| open.elsewhere.get(project).cloned());
             json!({ "flow": open.flow, "node": card })
@@ -241,9 +232,7 @@ impl AgentsMap {
             chats,
             place,
             keys: keys.clone(),
-            places: Arc::clone(&self.places),
             plans: self.plans.clone(),
-            undo: Arc::clone(&self.undo),
             plan: Arc::default(),
         };
         let running = source
@@ -262,11 +251,14 @@ impl AgentsMap {
             "edges": map.edges,
             "summary": map.summary,
             "folders": map.folders,
+            "mapFolders": map.map_folders,
             "active": map.first,
         });
         let FlowRef { flow } = host.request(methods::UI_FLOW_OPEN, &params).await.map_err(
             |HostError { code, message }| match code {
-                INVALID_PARAMS if message.contains(MUTED) => (Level::Error, OLD_RUVI.to_owned()),
+                INVALID_PARAMS if message.contains(OPEN_FOLDER) => {
+                    (Level::Error, OLD_RUVI.to_owned())
+                }
                 _ => (Level::Error, format!("cannot open the map: {message}")),
             },
         )?;
@@ -275,13 +267,13 @@ impl AgentsMap {
             flow,
             agents: map.agents,
             elsewhere: map.elsewhere,
+            there: map.there,
             teams: map.teams,
-            tidy: map.tidy,
             tasks: map.tasks,
             scopes: map.scopes,
+            steps: map.steps,
             keeps: map.keeps,
             decisions: map.decisions,
-            socket: source.place.socket.clone(),
         });
         tokio::spawn(self.clone().follow(source, flow, running, shown));
         Ok(())
@@ -338,17 +330,27 @@ impl AgentsMap {
         let map = source.cards_async(running).await;
         let problem = problem.map(|problem| vec![span(problem, WARN)]);
         let update = whole(flow, &map, problem.as_ref().unwrap_or(&map.summary));
-        {
+        let closed = {
             let mut open = self.lock();
             let Some(open) = open.as_mut().filter(|open| open.flow == flow) else {
                 return false;
             };
-            (open.agents, open.teams, open.tidy) = (map.agents, map.teams, map.tidy);
-            (open.elsewhere, open.tasks) = (map.elsewhere, map.tasks);
+            (open.agents, open.teams, open.steps) = (map.agents, map.teams, map.steps);
+            (open.there, open.tasks) = (map.there, map.tasks);
             open.scopes = map.scopes;
             (open.keeps, open.decisions) = (map.keeps, map.decisions);
-        }
+            let was = std::mem::replace(&mut open.elsewhere, map.elsewhere);
+            let gone = was
+                .into_keys()
+                .filter(|root| !open.elsewhere.contains_key(root));
+            gone.collect::<Vec<_>>()
+        };
         shown.send(&source.host, update).await;
+        // Its folder went, maybe with the user in it.
+        for project in closed {
+            let said = format!("The Ruvi of `{}` closed", project_name(&project));
+            plugin::show(&source.host, true, Level::Info, said).await;
+        }
         true
     }
 
@@ -366,10 +368,9 @@ impl AgentsMap {
         let open = open.as_ref().filter(|open| params["flow"] == open.flow)?;
         let node = params["node"].as_str().unwrap_or_default();
         let action = params["action"].as_str().unwrap_or_default();
-        let elsewhere = open.agents.get(node).and_then(Elsewhere::of);
-        if let Some(elsewhere) = elsewhere.filter(|_| action != TIDY && action != UNTIDY) {
+        if let Some(elsewhere) = open.there.get(node) {
             return Some(match action {
-                OPEN => Chosen::Elsewhere(elsewhere),
+                OPEN => Chosen::Elsewhere(elsewhere.clone()),
                 _ => Chosen::Nothing,
             });
         }
@@ -381,11 +382,13 @@ impl AgentsMap {
                     let its = open.scopes.get(node).cloned();
                     its.map_or(Chosen::Nothing, |(scope, name)| Chosen::Waits(scope, name))
                 }
-                (TIDY, ..) => Chosen::Tidy,
-                (UNTIDY, ..) => Chosen::Untidy,
                 (IMPORT, ..) => Chosen::Import,
                 (READ_TASK, ..) => {
                     let text = open.tasks.get(node).cloned();
+                    text.map_or(Chosen::Nothing, Chosen::Read)
+                }
+                (STEPS, ..) => {
+                    let text = open.steps.get(node).cloned();
                     text.map_or(Chosen::Nothing, Chosen::Read)
                 }
                 (KEEP, ..) => {
@@ -439,10 +442,6 @@ impl AgentsMap {
         )
     }
 }
-
-#[path = "agents_map_tidy.rs"]
-mod tidy;
-use tidy::{TIDY, UNTIDY};
 
 #[path = "agents_map_source.rs"]
 mod source;

@@ -1,6 +1,6 @@
 # 0085. The open Ruvis tell each other what their agents do
 
-Accepted, 2026-12-27. Rue approved the look and the way. Changes [0023](./0023-map-of-agents.md) and [0053](./0053-the-plugin-starts-with-ruvi.md), since each service knows only its own project ([0081](./0081-one-service-for-each-project.md)).
+Accepted, 2026-12-27. Rue approved the look and the way. Changes [0023](./0023-map-of-agents.md) and [0053](./0053-the-plugin-starts-with-ruvi.md), since each service knows only its own project ([0081](./0081-one-service-for-each-project.md)). [0143](./0143-open-ruvis-tell-their-teams.md) adds its teams and goals to what each tells.
 
 **Decision:**
 - **The map has a card for each project with a Ruvi open,** with its agents. The pending list and its count have those of the other projects too, also with `teams` off. So does the start screen's count of agents, when it opens.

@@ -2,7 +2,7 @@
 
 use super::uses::{DEFAULT_USES_DEPTH, MAX_USES_DEPTH, UsesQuery, find_uses};
 use crate::cartography::graph::SymbolGraph;
-use crate::cartography::graph_tests::{LIB, STORE, build, reference, symbols};
+use crate::cartography::graph_tests::{LIB, STORE, build, method_call, reference, symbols};
 use crate::cartography::refs::{FileRefs, RefKind};
 use crate::cartography::symbol::SymbolKind;
 
@@ -28,14 +28,21 @@ fn graph() -> SymbolGraph {
     );
     let refs = vec![
         reference(0, RefKind::Calls, &["run"]),
-        reference(1, RefKind::Calls, &["save"]),
+        method_call(1, "save"),
         reference(1, RefKind::ReferencesType, &["Store"]),
-        reference(2, RefKind::Calls, &["len"]),
+        method_call(2, "len"),
     ];
     let imports = Vec::new();
     build(&[
         (store, FileRefs::default()),
-        (lib, FileRefs { refs, imports }),
+        (
+            lib,
+            FileRefs {
+                refs,
+                imports,
+                written: Vec::new(),
+            },
+        ),
     ])
 }
 

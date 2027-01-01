@@ -1,7 +1,7 @@
 //! What to tell Ruvi when the map changes: only the cards and links that are
 //! not the same (Ruvi's `ui/flow/update`).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use ruvi_plugin_sdk::protocol::methods;
 use ruvi_plugin_sdk::tokio::host::{Host, HostError};
@@ -82,8 +82,25 @@ fn differ<'a>(
     (changed.collect(), gone.collect())
 }
 
+/// Whether the cards of `now` are in its order after Ruvi takes the news: those
+/// of `was` that stay, then the new ones.
+fn keeps_order(was: &Value, now: &Value) -> bool {
+    let ids = |map: &Value| -> Vec<String> {
+        let nodes = map["nodes"].as_array().into_iter().flatten();
+        nodes.map(|node| word(node, "id").to_owned()).collect()
+    };
+    let (old, new) = (ids(was), ids(now));
+    let (known, still): (HashSet<_>, HashSet<_>) = (old.iter().collect(), new.iter().collect());
+    let stay = old.iter().filter(|id| still.contains(id));
+    let more = new.iter().filter(|id| !known.contains(id));
+    stay.chain(more).eq(&new)
+}
+
 /// The update that makes the map `was` into `now`, both whole.
 fn changes(was: &Value, now: &Value) -> Value {
+    if !keeps_order(was, now) {
+        return now.clone();
+    }
     let (nodes, gone) = differ(&was["nodes"], &now["nodes"], |node| (word(node, "id"), ""));
     let ends = |edge| (word(edge, "from"), word(edge, "to"));
     let (edges, unlinked) = differ(&was["edges"], &now["edges"], ends);
@@ -97,6 +114,7 @@ fn changes(was: &Value, now: &Value) -> Value {
         "removeEdges": unlinked.collect::<Vec<_>>(),
         "summary": now["summary"],
         "folders": now["folders"],
+        "mapFolders": now["mapFolders"],
     })
 }
 
@@ -111,7 +129,7 @@ mod tests {
         let was = json!({ "flow": 1, "summary": [], "folders": [],
             "nodes": [node("a", "A"), node("b", "B"), node("c", "C")],
             "edges": [edge("b", "ok"), edge("c", "ok")] });
-        let now = json!({ "flow": 1, "summary": ["x"], "folders": ["a"],
+        let now = json!({ "flow": 1, "summary": ["x"], "folders": ["a"], "mapFolders": ["d"],
             "nodes": [node("a", "A"), node("b", "new"), node("d", "D")],
             "edges": [edge("b", "warn"), edge("d", "ok")] });
         let update = changes(&was, &now);
@@ -127,5 +145,23 @@ mod tests {
         assert_eq!(update["removeEdges"], json!([{ "from": "a", "to": "c" }]));
         assert_eq!(update["summary"], json!(["x"]));
         assert_eq!(update["folders"], json!(["a"]));
+        assert_eq!(update["mapFolders"], json!(["d"]));
+    }
+
+    /// A folder has its cards in the order of the map, and Ruvi puts a new
+    /// card last.
+    #[test]
+    fn a_card_that_is_not_the_last_sends_the_whole_map() {
+        let map = |ids: &[&str]| {
+            let nodes: Vec<_> = ids.iter().map(|id| json!({ "id": id })).collect();
+            json!({ "flow": 1, "nodes": nodes, "edges": [], "summary": [], "folders": [] })
+        };
+        let was = map(&["a", "b", "c"]);
+        for now in [map(&["a", "x", "b", "c"]), map(&["b", "a", "c"])] {
+            assert_eq!(changes(&was, &now), now);
+        }
+        for now in [map(&["a", "b", "c", "x"]), map(&["a", "c"])] {
+            assert!(changes(&was, &now)["nodes"].is_null());
+        }
     }
 }

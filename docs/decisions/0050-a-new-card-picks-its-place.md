@@ -1,6 +1,6 @@
 # 0050. Teams and goals keep their places on the project's map
 
-Accepted, 2026-12-26. Changes [0034](./0034-areas-and-places-on-the-map.md) where the daemon's number is the lowest free one.
+Accepted, 2026-12-26. Replaced by [0136](./0136-the-project-and-its-teams-are-open-folders.md). Changes [0034](./0034-areas-and-places-on-the-map.md) where the daemon's number is the lowest free one.
 
 **Decision:**
 - **A team takes a place when it first shows,** near the teams it shares goals with: a step or two from each, on a diagonal from them when it can. Never a corner next to the project, which stays for goals, nor far up the middle column.

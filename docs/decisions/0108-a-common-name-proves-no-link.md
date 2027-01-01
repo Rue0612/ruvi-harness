@@ -1,6 +1,6 @@
 # 0108. A name the standard library has too proves no link
 
-Accepted, 2026-12-29.
+Accepted, 2026-12-29. Since [0149](./0149-the-types-written-say-whose-method-a-call-is.md), it holds for a value whose type the code doesn't say.
 
 **Decision:** a call by one name, such as `items.len()`, is `ambiguous` when a method of the standard library has that name, even if only one function of the tree has it. It stays certain with a path (`Store::len`), a `use` of the name, or a function of the same file. The names are a list in `collective` (`std_methods.txt`).
 

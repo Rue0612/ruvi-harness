@@ -238,6 +238,24 @@ fn callers(graph: &SymbolGraph, node: NodeId) -> BTreeSet<NodeId> {
         .collect()
 }
 
+/// Says how many of `users` only may use `node`: no link of theirs is sure.
+fn unsure(graph: &SymbolGraph, node: NodeId, users: &BTreeSet<NodeId>) -> String {
+    let sure: BTreeSet<NodeId> = graph
+        .incoming(node)
+        .filter(|edge| edge.kind != EdgeKind::Contains && !edge.ambiguous)
+        .map(|edge| edge.from)
+        .collect();
+    not_for_sure(users.difference(&sure).count())
+}
+
+/// The end of a sentence that counts symbols, `unsure` of them by name alone.
+fn not_for_sure(unsure: usize) -> String {
+    match unsure {
+        0 => String::new(),
+        unsure => format!(", {unsure} not for sure"),
+    }
+}
+
 /// What the nodes of one turn are judged by.
 struct Turn<'a> {
     /// Every added, changed or removed symbol.
@@ -301,8 +319,10 @@ fn symbol_item(
     let cohort = symbol_cohort(&key.path, &key.qualname, key.kind);
     let (mut facts, risk) = match (status, node) {
         (Status::Added, Some(node)) => {
-            let users = callers(graph, node).len();
-            (format!("Used by {}.", counted(users, "symbol")), false)
+            let users = callers(graph, node);
+            let unsure = unsure(graph, node, &users);
+            let users = counted(users.len(), "symbol");
+            (format!("Used by {users}{unsure}."), false)
         }
         (Status::Changed, _) => match node_of(input.base, key) {
             Some(old) => changed_facts(input, old, in_change),
@@ -404,21 +424,20 @@ fn changed_facts(
     in_change: impl Fn(&NodeId) -> bool,
 ) -> (String, bool) {
     let users = callers(input.base, old);
-    let outside = users.iter().filter(|n| !in_change(n)).count();
-    let mut facts = if outside > 0 {
-        format!("{} outside this change.", counted(outside, "caller"))
-    } else {
+    let outside: BTreeSet<NodeId> = users.iter().copied().filter(|n| !in_change(n)).collect();
+    let mut facts = if outside.is_empty() {
         String::new()
+    } else {
+        let unsure = unsure(input.base, old, &outside);
+        let outside = counted(outside.len(), "caller");
+        format!("{outside} outside this change{unsure}.")
     };
     let blast = input.base.blast_radius(&[old], DEFAULT_BLAST_DEPTH);
     // Direct callers are said above, so only what is behind them is new.
     if blast.affected.len() > users.len() || !blast.uncertain.is_empty() {
         let reach = counted(blast.affected.len(), "symbol");
-        let sure = match blast.uncertain.len() {
-            0 => String::new(),
-            unsure => format!(", {unsure} not for sure"),
-        };
-        add_line(&mut facts, &format!("Can affect {reach}{sure}."));
+        let unsure = not_for_sure(blast.uncertain.len());
+        add_line(&mut facts, &format!("Can affect {reach}{unsure}."));
     }
     (facts, users.len() >= HIGH_FAN_IN)
 }

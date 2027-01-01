@@ -336,6 +336,7 @@ fn sample_refs() -> FileRefs {
             from: 0,
             path: vec!["crate".to_owned(), format!("dep_{i}"), "call".to_owned()],
             kind: collective::cartography::refs::RefKind::Calls,
+            on: None,
         });
     }
     for i in 0..5 {

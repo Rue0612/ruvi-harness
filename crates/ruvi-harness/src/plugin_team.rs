@@ -29,7 +29,7 @@ use crate::plan_text::{PLANS_DIR, PlanTexts};
 use crate::team_list::{OnTeam, Task, TaskState, Teams};
 use crate::team_map_cards::{
     ACCEPT, DECIDE, GO_ON, GO_ON_AGENT, PAUSE, PAUSE_AGENT, READ, READ_ALL, REPLACE, RETRY, STOP,
-    STOP_AGENT, WRITE,
+    STOP_AGENT, TALK, WRITE,
 };
 use crate::team_map_drafts::{ASK, EDIT, PLAN, REFUSE, START, UNDO};
 use crate::team_waits::TeamWaits;
@@ -149,6 +149,7 @@ impl Doing {
                 Some(task) => return Box::pin(self.mark_done(task, on_task)).await,
                 None => return,
             },
+            TALK => return self.talk().await,
             PLAN => return self.read_plan().await,
             START => return Box::pin(self.start_plan()).await,
             REFUSE => return self.refuse_plan().await,
@@ -456,6 +457,8 @@ mod plan_line;
 mod steer;
 #[path = "plugin_stuck.rs"]
 mod stuck;
+#[path = "plugin_talk.rs"]
+mod talk;
 
 #[cfg(test)]
 #[path = "plugin_team_tests.rs"]

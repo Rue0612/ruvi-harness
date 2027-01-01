@@ -2,9 +2,17 @@
 
 use super::ambient::Ambient;
 use super::graph::{Coverage, EdgeKind, MAX_CANDIDATES};
-use super::graph_tests::{build, hash, import, node, reference, symbols, targets};
+use super::graph_tests::{build, hash, import, method_call, node, reference, symbols, targets};
 use super::refs::{FileRefs, RefKind};
 use super::symbol::{FileSymbols, LineSpan, SymbolKind, SymbolRecord};
+
+/// The first symbol of a file calls the method `name` of an unknown value.
+fn calls_method(name: &str) -> FileRefs {
+    FileRefs {
+        refs: vec![method_call(0, name)],
+        ..FileRefs::default()
+    }
+}
 
 #[test]
 fn bounded_scan_and_crate_precedence_above_max_candidates() {
@@ -49,10 +57,7 @@ fn bounded_scan_and_crate_precedence_above_max_candidates() {
         ),
         (
             symbols(alpha_call, &[("run_a", SymbolKind::Fn, "ra")]),
-            FileRefs {
-                refs: vec![reference(0, RefKind::Calls, &["new"])],
-                imports: Vec::new(),
-            },
+            calls_method("new"),
         ),
         (
             FileSymbols::new(beta_defs.to_owned(), beta_syms).unwrap(),
@@ -60,17 +65,11 @@ fn bounded_scan_and_crate_precedence_above_max_candidates() {
         ),
         (
             symbols(beta_call, &[("run_b", SymbolKind::Fn, "rb")]),
-            FileRefs {
-                refs: vec![reference(0, RefKind::Calls, &["new"])],
-                imports: Vec::new(),
-            },
+            calls_method("new"),
         ),
         (
             symbols(gamma_call, &[("run_c", SymbolKind::Fn, "rc")]),
-            FileRefs {
-                refs: vec![reference(0, RefKind::Calls, &["new"])],
-                imports: Vec::new(),
-            },
+            calls_method("new"),
         ),
         (
             FileSymbols::new(delta_defs.to_owned(), delta_syms).unwrap(),
@@ -78,10 +77,7 @@ fn bounded_scan_and_crate_precedence_above_max_candidates() {
         ),
         (
             symbols(delta_call, &[("run_d", SymbolKind::Fn, "rd")]),
-            FileRefs {
-                refs: vec![reference(0, RefKind::Calls, &["make"])],
-                imports: Vec::new(),
-            },
+            calls_method("make"),
         ),
     ];
 
@@ -153,6 +149,7 @@ fn scoped_imports_preserve_first_match_and_ambient_detection() {
                     import("", "Cmd", &["tokio", "process", "Command"]),
                     import("inner", "", &["std", "net"]),
                 ],
+                written: Vec::new(),
             },
         ),
     ];

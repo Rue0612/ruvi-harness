@@ -7,6 +7,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use collective::cartography::refs::{FileRefs, Import, SymbolRef};
 use collective::cartography::symbol::SymbolRecord;
+use collective::cartography::written::{Receiver, Start, Step, Written, WrittenType};
 
 /// Bytes counted for every cached entry on top of its payload (key, map slots,
 /// and shared pointer).
@@ -23,14 +24,46 @@ pub(super) fn file_refs_cost(refs: &FileRefs) -> usize {
     let references: usize = refs
         .refs
         .iter()
-        .map(|r| size_of::<SymbolRef>() + path_cost(&r.path))
+        .map(|r| {
+            let on = r.on.as_ref().map_or(0, receiver_cost);
+            size_of::<SymbolRef>() + path_cost(&r.path) + on
+        })
         .sum();
     let imports: usize = refs
         .imports
         .iter()
         .map(|i| size_of::<Import>() + i.scope.len() + i.alias.len() + path_cost(&i.path))
         .sum();
-    references + imports
+    let written: usize = refs
+        .written
+        .iter()
+        .map(|w| size_of::<Written>() + w.field.len() + type_cost(&w.ty))
+        .sum();
+    references + imports + written
+}
+
+/// Estimated bytes of what a method is called on, beside its own size.
+fn receiver_cost(on: &Receiver) -> usize {
+    let start = match &on.start {
+        Some(Start::Type(ty)) => type_cost(ty),
+        Some(Start::Item(path)) => path_cost(path),
+        None => 0,
+    };
+    let steps = on.steps.iter().map(|step| {
+        let name = match step {
+            Step::Field(name) | Step::Method(name) => name.len(),
+            Step::Inner => 0,
+        };
+        size_of::<Step>() + name
+    });
+    start + steps.sum::<usize>()
+}
+
+/// Estimated bytes of a written type, beside its own size.
+fn type_cost(ty: &WrittenType) -> usize {
+    let args = ty.args.iter();
+    let args = args.map(|arg| size_of::<WrittenType>() + type_cost(arg));
+    path_cost(&ty.path) + args.sum::<usize>()
 }
 
 /// Estimated bytes of one path: its segment headers and text.

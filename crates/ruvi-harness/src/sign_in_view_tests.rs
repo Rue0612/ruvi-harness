@@ -3,6 +3,7 @@
 use std::path::Path;
 
 use super::*;
+use crate::sign_in_rows::Account;
 use crate::test_daemon::{Ruvi, serve};
 use ruvi_plugin_sdk::protocol::{PERMISSION_DENIED, methods as host_methods};
 
@@ -315,4 +316,59 @@ async fn wait_closed_unblocks_when_float_is_closed() {
     assert!(!waiter.is_finished());
     view.closed(&json!({ "view": VIEW }));
     waiter.await.unwrap();
+}
+
+/// Rows of text that `view` has room for in a terminal of 28 rows: without
+/// Ruvi's two, and the window's own six around the text.
+fn room(view: &View) -> usize {
+    usize::from(view.height.unwrap()) * 26 / 100 - 6
+}
+
+#[test]
+fn every_page_fits_in_a_terminal_of_28_rows() {
+    let agent = |name: &str| SignIn {
+        agent: name.to_owned(),
+        name: "Claude".to_owned(),
+        program: "Claude Code".to_owned(),
+        ..SignIn::default()
+    };
+    let missing = SignIn {
+        missing: Some(vec!["api.anthropic.com".to_owned()]),
+        ..agent("missing")
+    };
+    let account = Account {
+        name: Some("you@example.com".to_owned()),
+        plan: Some("max".to_owned()),
+        ends_at: Some("2027-06-01".to_owned()),
+    };
+    let signed_in = SignIn {
+        account: Some(account),
+        ..agent("signed in")
+    };
+    let address = "a".repeat(480);
+    let failed = Browser::Failed("no browser".to_owned(), address);
+    let mut open = Open {
+        view: 1,
+        cols: Some(68),
+        socket: Path::new("").to_path_buf().into(),
+        agents: vec![agent("new"), missing, signed_in],
+        page: Page::Agents,
+        problem: Some("It did not work.".to_owned()),
+        address: None,
+        rows: Vec::new(),
+    };
+    for page in [
+        Page::Agents,
+        Page::Agent(0),
+        Page::Agent(1),
+        Page::Agent(2),
+        Page::Waiting(0, Browser::Refused),
+        Page::Waiting(0, failed),
+        Page::SigningOut(2),
+    ] {
+        open.page = page;
+        let view = open.view();
+        let (lines, room) = (view.lines.len(), room(&view));
+        assert!(lines <= room, "{:?}: {lines} > {room}", open.page);
+    }
 }
