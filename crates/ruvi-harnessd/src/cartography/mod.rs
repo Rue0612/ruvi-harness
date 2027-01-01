@@ -15,6 +15,7 @@
 mod batch;
 mod build_code;
 mod cache;
+mod committed_cache;
 mod helper;
 mod links_cache;
 mod lru;

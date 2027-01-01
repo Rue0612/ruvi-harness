@@ -6,7 +6,7 @@ use std::mem::size_of;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use collective::cartography::refs::{FileRefs, Import, SymbolRef};
-use collective::cartography::symbol::SymbolRecord;
+use collective::cartography::symbol::{FileSymbols, SymbolRecord};
 use collective::cartography::written::{Receiver, Start, Step, Written, WrittenType};
 
 /// Bytes counted for every cached entry on top of its payload (key, map slots,
@@ -16,6 +16,13 @@ pub(super) const ENTRY_OVERHEAD_BYTES: usize = 128;
 /// Estimated bytes of one [`SymbolRecord`] including its owned strings.
 pub(super) fn symbol_record_cost(record: &SymbolRecord) -> usize {
     size_of::<SymbolRecord>() + record.qualname.len() + record.hash.as_str().len()
+}
+
+/// Estimated bytes of one [`FileSymbols`] including its struct size, path, and
+/// symbol records.
+pub(super) fn file_symbols_cost(file: &FileSymbols) -> usize {
+    let symbols: usize = file.symbols().iter().map(symbol_record_cost).sum();
+    size_of::<FileSymbols>() + file.path().len() + symbols
 }
 
 /// Estimated bytes of one [`FileRefs`] including its references, imports, and
