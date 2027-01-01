@@ -63,7 +63,8 @@
             "propose_team",
             "ruvi_help",
             "memory_search",
-            "memory_propose"
+            "memory_propose",
+            "propose_pull_request"
           ]
         }
       ]

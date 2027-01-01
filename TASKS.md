@@ -19,7 +19,7 @@ Daemon, three zones, quotas, worktrees, driver agents, tool permission dialog, `
 
 **Approved since, now**
 - [ ] A chat's next accepted review goes on the same pull request (Ruvi `T8.1`)
-- [ ] "Just make the pull request": a tool for the agent, and the secret check on what would be pushed (Ruvi `T8.3`)
+- [x] "Just make the pull request": a tool for the agent, and the secret check on what would be pushed (Ruvi `T8.3`, [decision 0155](./docs/decisions/0155-a-pull-request-before-the-review.md))
 - [ ] The chat shows the number and address of the pull request (Ruvi `T8.2`)
 - [x] Each new chat is told your own rules and the project's `AGENTS.md` ([decision 0090](./docs/decisions/0090-every-conversation-starts-with-the-rules.md))
 - [x] Your own rules in a separate file, named in `config.toml` (Ruvi `T8.7`)

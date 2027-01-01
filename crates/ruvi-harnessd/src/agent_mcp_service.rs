@@ -19,6 +19,7 @@ use crate::agent_help::TOOL_RUVI_HELP;
 use crate::agent_memory_propose::TOOL_MEMORY_PROPOSE;
 use crate::agent_memory_search::TOOL_MEMORY_SEARCH;
 use crate::agent_output_read::{self, TOOL_OUTPUT_READ, tool_error, tool_text};
+use crate::agent_pull_request::TOOL_PROPOSE_PULL_REQUEST;
 use crate::agent_shell_cargo::{self, ShellCargo, TOOL_SHELL_CARGO};
 use crate::agent_shell_git::{self, ShellGit, TOOL_SHELL_GIT};
 use crate::agent_stats::AgentStats;
@@ -63,6 +64,7 @@ pub const AGENT_TOOLS: &[&str] = &[
     TOOL_RUVI_HELP,
     TOOL_MEMORY_SEARCH,
     TOOL_MEMORY_PROPOSE,
+    TOOL_PROPOSE_PULL_REQUEST,
 ];
 /// File-editing tools in [`AGENT_TOOLS`].
 pub const AGENT_EDIT_TOOLS: &[&str] = &[TOOL_EDIT_SLICE, TOOL_EDIT_SYMBOL, TOOL_CREATE_FILE];
@@ -483,16 +485,9 @@ fn is_agent_tool(name: &str) -> bool {
     AGENT_TOOLS.contains(&name)
 }
 
-fn error_response(id: &Value, code: i64, message: &str) -> Value {
-    json!({
-        "jsonrpc": JSONRPC_VERSION,
-        "id": id,
-        "error": { "code": code, "message": message }
-    })
-}
-
 #[path = "agent_mcp_answers.rs"]
 mod answers;
+use answers::error_response;
 
 #[cfg(test)]
 #[path = "agent_mcp_chat_tests.rs"]

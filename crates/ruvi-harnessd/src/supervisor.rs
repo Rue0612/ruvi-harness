@@ -11,6 +11,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::agent_help::HelpStore;
+use crate::agent_pull_request::PullWishes;
 use crate::agents::AgentTable;
 use crate::allowed::requests::AccessRequests;
 use crate::allowed::store::AllowedCommands;
@@ -140,6 +141,8 @@ pub struct Supervisor {
     pub(crate) signing_in: Arc<SigningIn>,
     /// Ruvi's help, for every agent.
     pub(crate) help: HelpStore,
+    /// The chats whose last turn was for a pull request.
+    pub(crate) pull_wishes: PullWishes,
     /// What keeps the daemon alive.
     pub(crate) life: Lifetime,
     /// How many times the plan of the project changed since the start.
@@ -222,6 +225,7 @@ impl Supervisor {
             proven: Proven::default(),
             signing_in: Arc::default(),
             help: HelpStore::default(),
+            pull_wishes: PullWishes::default(),
         }
     }
 
@@ -343,6 +347,7 @@ impl Supervisor {
             "review/search_plan" => self.handle_search_plan(params),
             "review/search" => self.handle_search(params),
             "review/explain" => self.handle_review_explain(params),
+            "review/secrets" => self.handle_review_secrets(params),
             "review/words" => self.handle_review_words(params),
             "review/explain_cancel" => self.handle_review_explain_cancel(&params),
             "agent/start" => self.handle_agent_start(params),

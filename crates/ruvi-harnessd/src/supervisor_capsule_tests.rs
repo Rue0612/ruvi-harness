@@ -7,12 +7,14 @@ use std::sync::{Arc, Mutex};
 use collective::capsule::{Check, TaskCapsule};
 use serde_json::{Value, json};
 
+use crate::agent_pull_request::TOOL_PROPOSE_PULL_REQUEST;
 use crate::agent_zone_c::EXIT_CODE_META;
 use crate::agents::AgentSlot;
 use crate::backend::{
     AgentBackend, BackendCapabilities, BackendError, CancelHandle, PromptRequest,
     QuotaExhaustedEvent, SessionHandle, SessionOpenRequest, TurnHooks, TurnReport,
 };
+use crate::chats::ChatKey;
 use crate::config::HarnessConfig;
 use crate::test_agent::{Fixture, ID, TITLE, fixture, fixture_with_config};
 use crate::worktrees::tree_draft::TreeDraft;
@@ -213,4 +215,35 @@ fn identity() -> Identity {
         name: "h".to_owned(),
         email: "h@example.invalid".to_owned(),
     }
+}
+
+/// The wish for a pull request is of one turn: the next one, or one that
+/// failed, has none.
+#[test]
+fn a_turn_for_a_pull_request_counts_until_the_next_one() {
+    let fx = fixture();
+    let wishes = || {
+        let key = ChatKey::new(&fx.repo, ID).unwrap();
+        fx.sup.pull_wishes.take(&key)
+    };
+    let propose = |slot: &AgentSlot| {
+        let (none, noted) = (json!({}), json!({ "content": [] }));
+        slot.stats
+            .record_call(TOOL_PROPOSE_PULL_REQUEST, &none, &noted);
+    };
+    let works = move |slot: &AgentSlot| {
+        propose(slot);
+        Ok(TurnReport::default())
+    };
+    let fails = move |slot: &AgentSlot| {
+        propose(slot);
+        Err(BackendError::TransportClosed)
+    };
+    turn(&fx, works);
+    assert!(wishes());
+    turn(&fx, fails);
+    assert!(!wishes());
+    turn(&fx, works);
+    turn(&fx, |_| Ok(TurnReport::default()));
+    assert!(!wishes());
 }

@@ -53,7 +53,8 @@ impl Supervisor {
     /// it, and the plan names it.
     ///
     /// Also `title` and `ofTeam` of the agent's chat, if it has one, and
-    /// `pullRequest`, the accepted code that is not in the user's files.
+    /// `pullRequest`, the accepted code that is not in the user's files. And
+    /// `forPullRequest`: the turn was for one that goes out unread.
     pub(crate) fn handle_review_prepare(&self, params: serde_json::Value) -> RpcResult {
         let req: ReviewPrepareParams = parse_params(params)?;
         let since = req
@@ -109,6 +110,9 @@ impl Supervisor {
         if let Some(chat) = self.chat_of(&store, &req.id) {
             answer["title"] = json!(chat.title);
             answer["ofTeam"] = json!(chat.works_for == WorksFor::Team);
+        }
+        if let Ok(key) = ChatKey::new(store.repo_root(), &req.id) {
+            answer["forPullRequest"] = json!(self.pull_wishes.take(&key));
         }
         if let Some(test) = judged_by {
             answer["plan"][JUDGING_TEST_FIELD] = json!(test.file.path());

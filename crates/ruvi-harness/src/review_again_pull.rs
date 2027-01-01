@@ -8,6 +8,7 @@ use ruvi_plugin_sdk::tokio::host::Host;
 use serde_json::{Value, json};
 
 use super::Tests;
+use super::direct::send_now;
 use crate::review_heads::lock;
 use crate::review_words::{WRITING, ask};
 
@@ -29,9 +30,11 @@ impl Tests {
                 .show_nodes(&host, review, false, |now| {
                     words.add_to(&mut now.raw_nodes);
                     (now.pull.title, now.pull.text) = (words.pull_title, words.pull_text);
+                    now.pull.direct = now.pull.direct.explained();
                 })
                 .await;
             tests.tell_pull_request(&host, review);
+            tests.ask_direct(&host, review).await;
         });
     }
 
@@ -47,10 +50,10 @@ impl Tests {
             return;
         }
         opened.pull.told = now.clone();
-        let host = host.clone();
+        let params = json!({ "review": review, "changes": [], "pullRequest": now });
+        // Sent under the lock, so nothing that is told later comes first.
+        let told = send_now::<Value>(host, methods::REVIEW_UPDATE, params);
         tokio::spawn(async move {
-            let params = json!({ "review": review, "changes": [], "pullRequest": now });
-            let told = host.request::<_, Value>(methods::REVIEW_UPDATE, &params);
             if let Err(err) = told.await {
                 let why = err.message;
                 eprintln!("ruvi-harness: review {review} has no text for its pull request: {why}");

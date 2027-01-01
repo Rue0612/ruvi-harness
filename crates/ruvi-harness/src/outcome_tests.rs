@@ -276,6 +276,27 @@ async fn a_review_that_went_to_a_pull_request_says_where_the_code_is() {
     );
 }
 
+/// Nobody read it, so nothing says that it was accepted.
+#[test]
+fn a_review_that_went_out_unread_says_so() {
+    let ended = json!({
+        "review": REVIEW, "decision": "accepted",
+        "applied": [{ "path": "/project/a.rs", "acceptedHunks": 1, "rejectedHunks": 0 }],
+        "pullRequest": { "repository": "o/n", "branch": "ruvi/louder", "unread": true },
+    });
+    let said = summary(
+        &serde_json::from_value(ended).unwrap(),
+        &target().project_root,
+    );
+    assert_eq!(
+        said,
+        "Review 5 ended: sent unread\na.rs\n\
+         The code is in the branch ruvi/louder of o/n, for a pull request. \
+         Your files did not change. \
+         You did not read it here: read it on GitHub before you merge it."
+    );
+}
+
 /// A review that had nothing left to apply counts nothing, whatever its
 /// decision.
 #[test]
