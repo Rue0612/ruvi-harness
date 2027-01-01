@@ -12,15 +12,18 @@
 use collective::cartography::ast1::{Ast1Error, hash_encoded};
 use collective::cartography::refs::SymbolRef;
 use collective::cartography::symbol::{LineSpan, QUALNAME_SEPARATOR, SymbolKind, SymbolRecord};
+use collective::cartography::written::Written;
 use collective::memory::anchor::TaggedHash;
 use proc_macro2::TokenStream;
 use quote::ToTokens;
-use syn::visit_mut::VisitMut;
 
 use crate::hash::{close, encode, encode_header};
 use crate::normalize::MACRO_RULES;
 use crate::qualname::impl_segment;
-use crate::refs::{Collector, collect, walk_impl, walk_trait};
+use crate::refs::{
+    Collector, collect, walk_impl, walk_impl_item, walk_item, walk_trait, walk_trait_item,
+};
+use crate::types::Names;
 
 /// What [`file_symbols`] finds.
 pub struct Extracted {
@@ -28,6 +31,8 @@ pub struct Extracted {
     pub records: Vec<SymbolRecord>,
     /// What each symbol names ([`crate::refs`]).
     pub refs: Vec<SymbolRef>,
+    /// The types written for them ([`crate::types`]).
+    pub written: Vec<Written>,
     /// The last braced item at the top level, kept for joining a file
     /// indexed in parts ([`crate::split`]).
     pub last_braced: Option<Braced>,
@@ -87,6 +92,7 @@ pub fn file_symbols(file: &mut syn::File) -> Result<Extracted, ExtractError> {
     Ok(Extracted {
         records: extractor.records,
         refs: extractor.refs,
+        written: extractor.written,
         last_braced: extractor.last_braced,
     })
 }
@@ -95,7 +101,10 @@ pub fn file_symbols(file: &mut syn::File) -> Result<Extracted, ExtractError> {
 struct Extractor {
     records: Vec<SymbolRecord>,
     refs: Vec<SymbolRef>,
+    written: Vec<Written>,
     scope: Vec<String>,
+    /// What `Self` and the type parameters of the `impl` or trait are.
+    names: Names,
     last_braced: Option<Braced>,
 }
 
@@ -139,22 +148,31 @@ impl Extractor {
             Item::Mod(m) if m.content.is_some() => {
                 self.braced(name, kind, m, |_, _| {}, mod_items, Self::item)
             }
-            Item::Trait(t) => self.braced(
-                name,
-                kind,
-                t,
-                walk_trait,
-                |t| &mut t.items,
-                Self::trait_item,
-            ),
+            Item::Trait(t) => {
+                self.names = Names::of_trait(t);
+                let encoded = self.braced(
+                    name,
+                    kind,
+                    t,
+                    walk_trait,
+                    |t| &mut t.items,
+                    Self::trait_item,
+                );
+                self.names = Names::default();
+                encoded
+            }
             Item::Impl(i) => {
-                self.braced(name, kind, i, walk_impl, |i| &mut i.items, Self::impl_item)
+                self.names = Names::of_impl(i);
+                let encoded =
+                    self.braced(name, kind, i, walk_impl, |i| &mut i.items, Self::impl_item);
+                self.names = Names::default();
+                encoded
             }
             // A matcher definition is not code, and an outline `mod`
             // names nothing itself.
             Item::Macro(_) | Item::Mod(_) => self.leaf(&name, kind, item.to_token_stream(), |_| {}),
             other => self.leaf(&name, kind, other.to_token_stream(), |c| {
-                c.visit_item_mut(other);
+                walk_item(c, other);
             }),
         }
     }
@@ -168,7 +186,7 @@ impl Extractor {
             _ => return self.not_symbol(&*member),
         };
         self.leaf(&name, kind, member.to_token_stream(), |c| {
-            c.visit_impl_item_mut(member);
+            walk_impl_item(c, member);
         })
     }
 
@@ -181,7 +199,7 @@ impl Extractor {
             _ => return self.not_symbol(&*member),
         };
         self.leaf(&name, kind, member.to_token_stream(), |c| {
-            c.visit_trait_item_mut(member);
+            walk_trait_item(c, member);
         })
     }
 
@@ -267,7 +285,9 @@ impl Extractor {
         // Past `u32::MAX` symbols the file breaks the symbol cap and is
         // refused anyway; saturating keeps this total.
         let from = u32::try_from(self.records.len() - 1).unwrap_or(u32::MAX);
-        self.refs.extend(collect(from, walk));
+        let (refs, written) = collect(from, &self.names, walk);
+        self.refs.extend(refs);
+        self.written.extend(written);
     }
 
     /// Appends a record and returns its index.

@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use ruvi_plugin_sdk::protocol::{ChatBlockKind, InputRef, methods};
 use serde_json::{Value, json};
 
+use crate::chat::subject::Subject;
 use crate::chat_feed::Feed;
 use crate::chat_marks::Mark;
 use crate::chat_output::{TurnEnd, clean};
@@ -38,6 +39,8 @@ pub struct Message {
     /// How many blocks the user marked, and those the chat still had.
     pub marked: usize,
     pub marks: Vec<Mark>,
+    /// The goal it is about, in the project's chat.
+    pub about: Option<Subject>,
 }
 
 #[derive(Default)]

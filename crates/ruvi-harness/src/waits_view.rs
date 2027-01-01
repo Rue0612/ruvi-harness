@@ -5,6 +5,7 @@
 //! The marks are only in memory: closing the window forgets them.
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Instant;
 
 use ruvi_harnessd::config::KeysConfig;
 use ruvi_plugin_sdk::protocol::{
@@ -15,6 +16,7 @@ use serde_json::{Value, json};
 
 use crate::access_view::{self, Sends};
 use crate::chat::Chats;
+use crate::chat_questions::Questions;
 use crate::daemon::Daemon;
 use crate::models_view::ask;
 use crate::singleton_float::{self, FloatState};
@@ -22,8 +24,10 @@ use crate::team_list::Access;
 use crate::team_waits::TeamWaits;
 #[cfg(test)]
 use crate::waits_cards::Answers;
-use crate::waits_cards::{ALLOW, Answer, CANCEL, CHANGE, CONFIRM, Choice, DENY, OPEN, SEND, WRITE};
-use crate::waits_list::{Everything, Goes, Request, Scope, What};
+use crate::waits_cards::{
+    ALLOW, Answer, CANCEL, CHANGE, CONFIRM, Choice, DENY, OPEN, SEND, WRITE, next_minute,
+};
+use crate::waits_list::{Everything, Goes, Request, Scope, Takes, What};
 
 #[path = "waits_view_state.rs"]
 mod state;
@@ -69,21 +73,27 @@ pub enum Pressed {
     Open(String, Goes),
 }
 
-/// Gives the daemon the answer to `request`.
-async fn tell(socket: &Daemon, request: &Request, choice: &Choice) -> Result<(), String> {
+/// Gives the answer to `request` to who waits for it.
+async fn tell(about: &About, request: &Request, choice: &Choice) -> Result<(), String> {
     match &request.what {
         What::Call { ask: call, answer } => {
-            let (method, mut params) = answer.clone();
+            let allow = *choice == Choice::Allow;
+            let (method, mut params) = match answer {
+                Takes::Chat { number, .. } => {
+                    return about.chats.questions.answer(*number, allow);
+                }
+                Takes::Daemon(method, params) => (*method, params.clone()),
+            };
             params["hash"] = json!(call.hash);
-            params["allow"] = json!(*choice == Choice::Allow);
-            ask(socket, method, params).await.map(|_| ())
+            params["allow"] = json!(allow);
+            ask(&about.socket, method, params).await.map(|_| ())
         }
         What::Access(access) => {
             let allow = match choice {
                 Choice::Command(allowed) => Some(allowed),
                 Choice::Allow | Choice::Deny => None,
             };
-            access_view::send(socket, access, allow).await
+            access_view::send(&about.socket, access, allow).await
         }
     }
 }
@@ -128,31 +138,35 @@ impl WaitsView {
             return;
         }
         let is_followed = self.lock().is_some();
-        let waits = about.waits.clone();
+        let (waits, questions) = (about.waits.clone(), about.chats.questions.clone());
         let open = Open::new(about);
         if let Some((view, cols)) = singleton_float::show(&self.open, host, open).await {
             self.lay_out(view, cols);
         }
         self.draw(host).await;
         if !is_followed {
-            tokio::spawn(self.clone().follow(host.clone(), waits));
+            tokio::spawn(self.clone().follow(host.clone(), waits, questions));
         }
     }
 
     /// Shows what changes until the window closes.
-    async fn follow(self, host: Host, waits: TeamWaits) {
+    async fn follow(self, host: Host, waits: TeamWaits, questions: Questions) {
         let mut heard = waits.changed().listen();
+        let mut asked = questions.news().listen();
         loop {
-            {
+            let soon = {
                 let mut open = self.lock();
                 let Some(open) = open.as_mut() else {
                     return;
                 };
                 open.look();
-            }
+                next_minute(&open.all, Instant::now())
+            };
             self.draw(&host).await;
-            if heard.changed().await.is_err() {
-                return;
+            tokio::select! {
+                news = heard.changed() => if news.is_err() { return },
+                news = asked.changed() => if news.is_err() { return },
+                () = tokio::time::sleep(soon.unwrap_or_default()), if soon.is_some() => {}
             }
         }
     }
@@ -318,7 +332,7 @@ impl WaitsView {
         let _one = self.sending.lock().await;
         let mut failed = Vec::new();
         for (request, choice) in &marked {
-            let answer = match tell(&about.socket, request, choice).await {
+            let answer = match tell(&about, request, choice).await {
                 Ok(()) => Answer::Sent(choice.clone()),
                 Err(why) => {
                     failed.push((request, why.clone()));

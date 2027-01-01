@@ -218,6 +218,25 @@ struct StopParams {
 }
 
 impl Supervisor {
+    /// The place of `dir` for `run`, unless it is taken. The run is stopped
+    /// already when the last Ruvi closed after asking for it.
+    pub(crate) fn take_run(&self, dir: &Path, run: Option<&str>) -> Option<RunSlot> {
+        let slot = RunSlot::take_for(dir, run)?;
+        if self.life.left_alone() {
+            slot.stop.stop();
+        }
+        Some(slot)
+    }
+
+    /// Stops every run of this daemon's project.
+    pub(crate) fn stop_all_runs(&self) {
+        let data = self.collective.data_dir();
+        let runs = runs();
+        for (_, going) in runs.going.iter().filter(|(dir, _)| dir.starts_with(data)) {
+            going.stop.stop();
+        }
+    }
+
     /// Stops the run of a review that nobody waits for any more, and answers
     /// `{ stopped }`. The run's own call fails with `CANCELLED`.
     pub(crate) fn handle_proofs_stop(&self, params: Value) -> RpcResult {

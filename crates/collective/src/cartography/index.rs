@@ -3,8 +3,10 @@
 use std::collections::{HashMap, HashSet};
 
 use super::graph::{GraphFile, MAX_CANDIDATES, NodeId};
-use super::names::{in_scope, path_key_into, qualname_segments};
-use super::refs::Import;
+use super::names::{
+    FilePlace, SELF_KEYWORD, SUPER_KEYWORD, in_scope, path_key_into, qualname_segments,
+};
+use super::refs::{Import, RefKind, SymbolRef};
 use super::symbol::SymbolKind;
 
 /// Every non-module symbol's full name, partitioned into three tiers keyed by
@@ -14,8 +16,10 @@ pub(super) struct NameIndex<'a> {
     entries: Vec<NameEntry>,
     by_file: Vec<HashMap<&'a str, Vec<u32>>>,
     file_crate: Vec<usize>,
+    beside: Vec<bool>,
     by_crate: Vec<HashMap<&'a str, Vec<u32>>>,
     by_last: HashMap<&'a str, Vec<u32>>,
+    modules: HashSet<&'a str>,
 }
 
 #[derive(Clone, Copy)]
@@ -26,14 +30,63 @@ struct NameEntry {
     kind: SymbolKind,
 }
 
+/// Which symbols a name may mean.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Sort {
+    /// Any: a path says enough by itself.
+    Any,
+    /// Something called with no value before it, as `save()`.
+    Function,
+    /// Something called on a value, as `.save()`.
+    Method,
+    /// A type or a trait, without the `impl` blocks of its name.
+    Type,
+}
+
+impl Sort {
+    /// Which symbols `reference` may name.
+    pub(super) fn of(reference: &SymbolRef) -> Self {
+        if reference.is_method_call() {
+            Self::Method
+        } else if reference.kind == RefKind::Calls && reference.path.len() == 1 {
+            Self::Function
+        } else {
+            Self::Any
+        }
+    }
+
+    fn has(self, kind: SymbolKind) -> bool {
+        match self {
+            Self::Any => true,
+            Self::Function => kind != SymbolKind::Method,
+            Self::Method => kind == SymbolKind::Method,
+            Self::Type => is_type(kind) && kind != SymbolKind::Impl,
+        }
+    }
+}
+
+fn is_type(kind: SymbolKind) -> bool {
+    matches!(
+        kind,
+        SymbolKind::Struct
+            | SymbolKind::Enum
+            | SymbolKind::Union
+            | SymbolKind::Trait
+            | SymbolKind::Type
+            | SymbolKind::Impl
+    )
+}
+
 impl<'a> NameIndex<'a> {
     pub(super) fn new(files: impl Iterator<Item = &'a GraphFile>) -> Self {
         let mut segments = Vec::new();
         let mut entries = Vec::new();
         let mut by_file = Vec::new();
         let mut file_crate = Vec::new();
+        let mut beside = Vec::new();
         let mut crate_ids: HashMap<Option<&'a str>, usize> = HashMap::new();
         let mut by_crate: Vec<HashMap<&'a str, Vec<u32>>> = Vec::new();
+        let mut modules = HashSet::new();
         let mut by_last: HashMap<&'a str, Vec<u32>> = HashMap::new();
 
         for (file_index, file) in files.enumerate() {
@@ -44,6 +97,9 @@ impl<'a> NameIndex<'a> {
                 id
             });
             file_crate.push(crate_id);
+            modules.extend(crate_key);
+            modules.extend(file.place().module.iter().map(String::as_str));
+            beside.push(file.place().beside);
             let mut file_bucket: HashMap<&'a str, Vec<u32>> =
                 HashMap::with_capacity(file.symbols.len());
             let crate_bucket = &mut by_crate[crate_id];
@@ -52,6 +108,7 @@ impl<'a> NameIndex<'a> {
                 // Nothing calls a module or uses it as a type, and its name
                 // is often a method's too (`text.parse()`).
                 if symbol.kind == SymbolKind::Mod {
+                    modules.extend(qualname_segments(&symbol.qualname).last());
                     continue;
                 }
                 let start = segments.len();
@@ -86,8 +143,10 @@ impl<'a> NameIndex<'a> {
             entries,
             by_file,
             file_crate,
+            beside,
             by_crate,
             by_last,
+            modules,
         }
     }
 
@@ -96,20 +155,25 @@ impl<'a> NameIndex<'a> {
         &'q self,
         file: u32,
         key: &'q [&'q str],
+        sort: Sort,
     ) -> impl Iterator<Item = NodeId> + 'q {
         let bucket = key
             .last()
             .and_then(|last| self.by_file.get(file as usize)?.get(last));
-        self.matching_bucket(bucket, key)
+        self.matching_bucket(bucket, key, sort)
     }
 
     /// Nodes whose full name ends with `key`: those of `file`'s crate, else
-    /// those anywhere in the tree. None when there are too many.
-    pub(super) fn across(&self, file: u32, key: &[&str]) -> Vec<NodeId> {
-        match collect_bounded(self.matching_in_crate(file, key)) {
+    /// those anywhere in the tree. None when there are too many, and none of
+    /// `tests/` for the code of a crate.
+    pub(super) fn across(&self, file: u32, key: &[&str], sort: Sort) -> Vec<NodeId> {
+        let apart = |file: u32| self.beside.get(file as usize).copied().unwrap_or_default();
+        let seen = |node: &NodeId| apart(file) || !apart(node.file);
+        match collect_bounded(self.matching_in_crate(file, key, sort).filter(seen)) {
             TierMatch::Bounded(nodes) => nodes,
             TierMatch::TooMany => Vec::new(),
-            TierMatch::Empty => match collect_bounded(self.matching_global(key)) {
+            TierMatch::Empty => match collect_bounded(self.matching_global(key, sort).filter(seen))
+            {
                 TierMatch::Bounded(nodes) => nodes,
                 TierMatch::Empty | TierMatch::TooMany => Vec::new(),
             },
@@ -121,37 +185,46 @@ impl<'a> NameIndex<'a> {
         &'q self,
         file: u32,
         key: &'q [&'q str],
+        sort: Sort,
     ) -> impl Iterator<Item = NodeId> + 'q {
         let bucket = key.last().and_then(|last| {
             let crate_id = *self.file_crate.get(file as usize)?;
             self.by_crate.get(crate_id)?.get(last)
         });
-        self.matching_bucket(bucket, key)
+        self.matching_bucket(bucket, key, sort)
     }
 
     /// Nodes anywhere in the tree whose full name ends with `key`.
     pub(super) fn matching_global<'q>(
         &'q self,
         key: &'q [&'q str],
+        sort: Sort,
     ) -> impl Iterator<Item = NodeId> + 'q {
         let bucket = key.last().and_then(|last| self.by_last.get(last));
-        self.matching_bucket(bucket, key)
+        self.matching_bucket(bucket, key, sort)
     }
 
     fn matching_bucket<'q>(
         &'q self,
         bucket: Option<&'q Vec<u32>>,
         key: &'q [&'q str],
+        sort: Sort,
     ) -> impl Iterator<Item = NodeId> + 'q {
         bucket
             .into_iter()
             .flatten()
             .map(|&index| self.entries[index as usize])
             .filter(move |entry| {
-                !key.is_empty()
+                sort.has(entry.kind)
+                    && !key.is_empty()
                     && self.segments[entry.start..entry.start + entry.len].ends_with(key)
             })
             .map(|entry| entry.node)
+    }
+
+    /// Whether a crate or a module of the tree is called `name`.
+    pub(super) fn is_module(&self, name: &str) -> bool {
+        self.modules.contains(name)
     }
 
     /// Whether `nodes` are one item and nothing else but `impl` blocks: a
@@ -165,20 +238,10 @@ impl<'a> NameIndex<'a> {
 
     /// Whether `node` is a type or one of its `impl` blocks.
     pub(super) fn is_type(&self, node: NodeId) -> bool {
-        matches!(
-            self.kind(node),
-            Some(
-                SymbolKind::Struct
-                    | SymbolKind::Enum
-                    | SymbolKind::Union
-                    | SymbolKind::Trait
-                    | SymbolKind::Type
-                    | SymbolKind::Impl
-            )
-        )
+        self.kind(node).is_some_and(is_type)
     }
 
-    fn kind(&self, node: NodeId) -> Option<SymbolKind> {
+    pub(super) fn kind(&self, node: NodeId) -> Option<SymbolKind> {
         // The entries were added in node order.
         let entry = self.entries.binary_search_by_key(&node, |entry| entry.node);
         entry.ok().map(|at| self.entries[at].kind)
@@ -211,26 +274,60 @@ fn collect_bounded(iter: impl Iterator<Item = NodeId>) -> TierMatch {
 pub(super) struct ExpandedImports<'a> {
     segments: Vec<&'a str>,
     ranges: Vec<(usize, usize)>,
+    /// The paths from `self` or `super`, from the crate's name down. A file
+    /// that `#[path]` puts in another module has a wrong one, so one that
+    /// finds nothing doesn't count.
+    whole: HashMap<usize, Vec<&'a str>>,
 }
 
 impl<'a> ExpandedImports<'a> {
-    pub(super) fn new(imports: &'a [Import], own_crate: Option<&'a str>) -> Self {
+    pub(super) fn new(imports: &'a [Import], place: &'a FilePlace) -> Self {
         let mut segments = Vec::new();
         let mut ranges = Vec::with_capacity(imports.len());
         let mut buf = Vec::new();
-        for import in imports {
-            path_key_into(&import.path, own_crate, &mut buf);
+        let mut whole = HashMap::new();
+        for (index, import) in imports.iter().enumerate() {
+            if let Some(path) = whole_path(import, place) {
+                whole.insert(index, path);
+            }
+            path_key_into(&import.path, place.crate_name.as_deref(), &mut buf);
             let start = segments.len();
             segments.extend_from_slice(&buf);
             ranges.push((start, segments.len()));
         }
-        Self { segments, ranges }
+        Self {
+            segments,
+            ranges,
+            whole,
+        }
     }
 
     fn get(&self, index: usize) -> Option<&[&'a str]> {
         let &(start, end) = self.ranges.get(index)?;
         Some(&self.segments[start..end])
     }
+}
+
+/// What `import` names, from the crate's name down, when it says so by `self`
+/// or `super`.
+fn whole_path<'a>(import: &'a Import, place: &'a FilePlace) -> Option<Vec<&'a str>> {
+    let steps = import.path.iter().map(String::as_str);
+    let up = |step: &&str| [SELF_KEYWORD, SUPER_KEYWORD].contains(step);
+    let count = steps.clone().take_while(up).count();
+    if count == 0 {
+        return None;
+    }
+    let mut module: Vec<&str> = place.module.iter().map(String::as_str).collect();
+    module.extend(qualname_segments(&import.scope));
+    for step in steps.clone().take(count) {
+        if step == SUPER_KEYWORD {
+            module.pop()?;
+        }
+    }
+    let mut whole = vec![place.crate_name.as_deref()?];
+    whole.extend(module);
+    whole.extend(steps.skip(count));
+    Some(whole)
 }
 
 /// Visible named aliases (first match in declaration order) and glob imports
@@ -321,6 +418,19 @@ impl<'s, 'p, 'a> ScopeView<'s, 'p, 'a> {
     pub(super) fn named(self, alias: &str) -> Option<&'p [&'a str]> {
         let &index = self.scope.named.get(alias)?;
         self.paths.get(index)
+    }
+
+    /// Like [`Self::named`], from the crate's name down.
+    pub(super) fn named_whole(self, alias: &str) -> Option<&'p [&'a str]> {
+        let index = self.scope.named.get(alias)?;
+        self.paths.whole.get(index).map(Vec::as_slice)
+    }
+
+    /// The globs of `self` or `super`, from the crate's name down.
+    pub(super) fn whole_globs(self) -> impl Iterator<Item = &'p [&'a str]> + use<'s, 'p, 'a> {
+        let paths = self.paths;
+        let globs = self.scope.globs.iter();
+        globs.filter_map(move |index| paths.whole.get(index).map(Vec::as_slice))
     }
 
     pub(super) fn has_globs(self) -> bool {

@@ -280,9 +280,10 @@ pub(crate) fn box_of<'a>(id: &str, nodes: &Nodes, found: &'a mut Nodes) -> Optio
     found.get_mut(id)
 }
 
-/// Adds `text` to the second line of the box `node`.
+/// Adds `text` to the second line of the box `node`, when it has one.
 pub(crate) fn add_to_line(node: &mut Value, text: &str, style: &str) {
-    if let Some(line) = node["card"]["lines"][0].as_array_mut() {
+    let line = node.pointer_mut("/card/lines/0");
+    if let Some(line) = line.and_then(Value::as_array_mut) {
         line.push(json!({ "text": text, "style": style }));
     }
 }

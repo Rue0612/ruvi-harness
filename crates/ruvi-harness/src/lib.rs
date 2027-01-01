@@ -38,6 +38,7 @@ mod chat_marks;
 mod chat_opened;
 #[cfg(unix)]
 mod chat_output;
+mod chat_questions;
 mod chat_queue;
 #[cfg(unix)]
 mod chat_showing;
@@ -85,6 +86,7 @@ mod models_view;
 mod news;
 #[cfg(unix)]
 mod notes;
+mod notes_delete;
 mod notes_edit;
 mod notes_review;
 mod notes_text;
@@ -140,7 +142,6 @@ mod roadmap_import;
 #[cfg(unix)]
 mod roadmap_keep;
 #[cfg(unix)]
-mod roadmap_places;
 #[cfg(unix)]
 mod sign_in_rows;
 #[cfg(unix)]
@@ -152,7 +153,6 @@ mod subcommand;
 mod team_asks;
 mod team_card;
 #[cfg(unix)]
-mod team_lines;
 mod team_list;
 #[cfg(unix)]
 mod team_map;
@@ -166,8 +166,6 @@ mod team_map_tasks;
 #[cfg(unix)]
 mod team_minimap;
 mod team_places;
-mod team_tidy;
-mod team_together;
 #[cfg(unix)]
 mod team_waits;
 #[cfg(all(test, unix))]

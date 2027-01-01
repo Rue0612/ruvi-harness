@@ -1,5 +1,4 @@
-//! A chat with an agent in a tab (harness
-//! decision `0005`, Ruvi ADR 0022).
+//! A chat with an agent in a tab (harness decision `0005`, Ruvi ADR 0022).
 //!
 //! The tab is rooted at the agent's worktree and shows a chat Ruvi draws
 //! (Ruvi ADR 0032), with an input box docked at its bottom. Each line sent
@@ -11,11 +10,10 @@
 //! question, a review, reject reasons not sent yet (`outcome` module) and a
 //! turn that failed.
 //!
-//! Closing the tab while a turn runs **cancels** the turn (`agent/cancel`):
-//! an agent must not keep working where nobody can see it. One that the
-//! project's chat opened goes on, as its line there shows it. The agent itself
-//! keeps running; `:harness chat` lists the chats, and opening one starts its
-//! agent again if it ended (harness decision `0024`).
+//! Closing the tab while a turn runs **cancels** the turn (`agent/cancel`): an
+//! agent must not keep working where nobody can see it. One that the project's
+//! chat opened goes on: its line there shows it. The agent itself keeps running;
+//! opening a chat starts one that ended again (harness decision `0024`).
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -25,8 +23,7 @@ use crate::daemon::{Daemon, DaemonClient};
 use ruvi_harnessd::config::KeysConfig;
 use ruvi_plugin_sdk::protocol::{
     ChatBlockKind, ChatOpenParams, Level, METHOD_NOT_FOUND, TabOpenParams, TabOpenResult, TabRef,
-    UiInputKeyParams, UiInputOpenParams, UiInputOpenResult, UiInputRefParams, UiInputSubmitParams,
-    methods,
+    UiInputKeyParams, UiInputOpenParams, UiInputOpenResult, UiInputRefParams, methods,
 };
 use ruvi_plugin_sdk::tokio::host::{Host, HostError};
 use serde_json::{Value, json};
@@ -35,7 +32,8 @@ use crate::access_view::AccessView;
 use crate::chat_feed::{Feed, Opens};
 use crate::chat_history::Saver;
 use crate::chat_opened::OpenedAgents;
-use crate::chat_output::{self, ChatOut, TurnEnd};
+use crate::chat_output::TurnEnd;
+use crate::chat_questions::Questions;
 use crate::chat_queue::{Message, Outbox};
 use crate::chat_turn::Turn;
 use crate::help::HelpAccess;
@@ -92,6 +90,8 @@ struct Chat {
     keys: KeysConfig,
     /// What it shows of the team its agent is in.
     team: InTeam,
+    /// The names of the goals that its messages were set to be about, by id.
+    goals: HashMap<String, String>,
     /// Signals an active plan-wait loop on block open and tab close.
     plan_wait: ai_plan::PlanWait,
 }
@@ -120,6 +120,7 @@ pub struct Chats {
     pub access: AccessView,
     /// The agents that the chats of projects opened.
     pub opened: OpenedAgents,
+    pub questions: Questions,
 }
 
 impl Chats {
@@ -180,41 +181,6 @@ impl Chats {
         self.outcomes.in_review()
     }
 
-    /// `ui/input/submit`: a new turn, after those the chat still waits for.
-    pub fn submit(&self, host: &Host, params: Value) {
-        let Ok(p) = serde_json::from_value::<UiInputSubmitParams>(params) else {
-            return;
-        };
-        self.send_with(host, p.input.0, (&p.text, p.images), &p.marked);
-    }
-
-    /// Sends `text` from the box `input`, as a reply to the `marked` blocks.
-    pub fn send(&self, host: &Host, input: u64, text: &str, marked: &[u64]) {
-        self.send_with(host, input, (text, Vec::new()), marked);
-    }
-
-    /// [`Self::send`], with the image files that go with the text.
-    fn send_with(&self, host: &Host, input: u64, said: (&str, Vec<String>), marked: &[u64]) {
-        let (text, images) = (said.0.trim(), said.1);
-        let chats = self.lock();
-        let Some(chat) = chats.get(&input) else {
-            return;
-        };
-        if text.is_empty() && images.is_empty() {
-            return;
-        }
-        let message = Message {
-            text: text.to_owned(),
-            images,
-            mode: chat.mode,
-            marked: marked.len(),
-            marks: chat.feed.marked(marked),
-        };
-        if let Some(message) = chat.outbox.take(message, &chat.feed) {
-            self.run(host, input, chat, message);
-        }
-    }
-
     /// Runs `message`'s turn, and then those of the messages sent meanwhile.
     fn run(&self, host: &Host, input: u64, chat: &Chat, message: Message) {
         let (host, chats, outbox) = (host.clone(), self.clone(), chat.outbox.clone());
@@ -247,8 +213,10 @@ impl Chats {
                     mode: message.mode,
                     marked: message.marked,
                     marks: message.marks,
+                    about: message.about,
                     wakes,
                     limit_key: limit_key.clone(),
+                    questions: chats.questions.clone(),
                 };
                 let ended = turn.run(chats.reviews.as_ref(), &chats.outcomes).await;
                 chats.notes.look_aside(&target, &feed);
@@ -311,15 +279,16 @@ impl Chats {
             Opens::Review(review) => {
                 tokio::spawn(async move { reviews::focus(&host, review).await });
             }
+            // Its name is over the message already.
+            Opens::Goal(_) => {}
             Opens::File(words) => drop(tokio::spawn(async move {
                 open_file(&host, &worktree, &words).await;
             })),
         }
     }
 
-    /// Takes a `ui/input/closed`: the tab is gone. A running turn is
-    /// cancelled, since nobody can watch it any more. That of an agent that
-    /// the project's chat opened goes on: its line there tells of it.
+    /// Takes a `ui/input/closed`: the tab is gone, and so is a running turn,
+    /// but for that of an agent that the project's chat opened.
     pub fn closed(&self, params: Value) {
         let Ok(p) = serde_json::from_value::<UiInputRefParams>(params) else {
             return;
@@ -340,17 +309,6 @@ impl Chats {
                 }
             });
         }
-    }
-}
-
-/// Shows a message as its turn starts.
-fn show_sent(feed: &Feed, message: &Message) {
-    feed.settle_failed_turns();
-    if !message.text.is_empty() {
-        feed.show(chat_output::user_text(&message.text));
-    }
-    for path in &message.images {
-        feed.show(ChatOut::Block(ChatBlockKind::Image, path.clone()));
     }
 }
 
@@ -450,6 +408,7 @@ pub async fn open(
         ai,
         keys: start.keys,
         team: InTeam::new(start.asleep),
+        goals: HashMap::new(),
         plan_wait: ai_plan::PlanWait::default(),
     };
     chats.lock().insert(input, chat);
@@ -478,10 +437,14 @@ mod open_agents;
 pub(crate) mod project;
 #[path = "chat_reviews.rs"]
 mod reviews;
+#[path = "chat_send.rs"]
+mod send;
 #[path = "chat_sign_in.rs"]
 mod sign_in;
 #[path = "chat_start_over.rs"]
 mod start_over;
+#[path = "chat_subject.rs"]
+pub(crate) mod subject;
 #[path = "chat_team.rs"]
 mod team;
 #[path = "chat_unfinished.rs"]
@@ -490,10 +453,11 @@ mod unfinished;
 mod watch;
 
 use asks::InTeam;
-pub use asks::{STEP, TEAM_ALLOW, one_line, team_place};
+pub use asks::{STEP, TEAM_ALLOW, agent_of, one_line, team_place};
 pub use locate::{is_running, locate};
 use locate::{open_file, tell};
 pub use open_agents::{AGENT_ALLOW, PlanLine};
+use send::show_sent;
 
 #[cfg(test)]
 #[path = "chat_tests.rs"]

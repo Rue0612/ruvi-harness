@@ -1,6 +1,6 @@
 //! The folders of the timeline.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::HashMap;
 use std::path::Path;
 
 use ruvi_harnessd::config::KeysConfig;
@@ -11,7 +11,6 @@ use crate::agents_map_cards::{Cards, OnMap};
 use crate::roadmap_cards::Plan;
 use crate::team_list::Teams;
 use crate::team_map::{Scene, cards};
-use crate::team_places::Places;
 
 const ROOT: &str = "/p/ruvi";
 
@@ -32,13 +31,13 @@ fn draw(plan: &Plan, agents: &[OnMap]) -> Cards {
         agents,
         teams: &Teams::default(),
         plan,
-        elsewhere: &BTreeSet::new(),
+        others: &std::collections::BTreeMap::new(),
         needs: &HashMap::new(),
         own: Some(Path::new(ROOT)),
         keys: &KeysConfig::default(),
         new: &json!({ "id": "new" }),
     };
-    cards(&scene, &mut Places::default())
+    cards(&scene)
 }
 
 fn node<'a>(map: &'a Cards, id: &str) -> &'a Value {
@@ -104,6 +103,9 @@ fn what_has_no_version_is_in_a_folder_at_the_end() {
     assert_eq!(folders(&map), all.map(|folder| folder.map(str::to_owned)));
     assert_eq!(folder_of(&map, "a"), OTHER);
     assert_eq!(folder_of(&map, "Said to c-1"), OTHER);
+    let lone = map.nodes.iter().find(|node| node["title"] == "Said to c-1");
+    let place = &lone.unwrap()["card"]["place"];
+    assert!(!place.is_null(), "else it is only on the timeline");
 }
 
 #[test]

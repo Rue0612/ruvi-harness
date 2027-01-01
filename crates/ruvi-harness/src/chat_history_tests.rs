@@ -68,6 +68,27 @@ async fn a_chat_opened_again_shows_what_it_did() {
     assert_eq!(all[5], "And now?");
 }
 
+/// A message about a goal still says so, by the goal's name.
+#[tokio::test]
+async fn a_saved_message_keeps_the_goal_it_was_about() {
+    let (daemon, mut ruvi) = (Daemon::new(), Ruvi::new());
+    let target = daemon.chat(ID, "Fix it", 0);
+    let saver = Saver::new(ruvi.host.clone());
+    let first = open(&ruvi, &saver, &target, 1).await;
+    first.show(ChatOut::About {
+        goal: "Save faster".to_owned(),
+        text: "What is missing?".to_owned(),
+    });
+    let shown = ruvi.take(methods::CHAT_APPEND, &Value::Null).await;
+    let user = json!([{ "id": 1, "kind": "user", "text": "What is missing?",
+        "subject": { "label": "GOAL", "text": "Save faster" } }]);
+    assert_eq!(shown["blocks"], user);
+
+    open(&ruvi, &saver, &target, 2).await;
+    let again = ruvi.take(methods::CHAT_APPEND, &Value::Null).await;
+    assert_eq!(again["blocks"], user);
+}
+
 /// A long chat arrives whole, in calls that Ruvi and the daemon take.
 #[tokio::test]
 async fn a_long_chat_comes_back_whole() {

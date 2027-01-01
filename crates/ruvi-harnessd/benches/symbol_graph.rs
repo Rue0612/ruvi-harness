@@ -167,6 +167,7 @@ fn build_synthetic_graph(changed_tag: &str) -> SymbolGraph {
                         from,
                         kind: RefKind::Calls,
                         path: vec![format!("fn_{c}_{f}_{}", s - 1)],
+                        on: None,
                     });
                 }
                 if s + 2 < FUNS_PER_FILE {
@@ -174,6 +175,7 @@ fn build_synthetic_graph(changed_tag: &str) -> SymbolGraph {
                         from,
                         kind: RefKind::ReferencesType,
                         path: vec![format!("fn_{c}_{f}_{}", s + 2)],
+                        on: None,
                     });
                 }
             }
@@ -186,6 +188,7 @@ fn build_synthetic_graph(changed_tag: &str) -> SymbolGraph {
                 from: u32::try_from(FUNS_PER_FILE).expect("test index"),
                 kind: RefKind::Calls,
                 path: vec![format!("fn_{c}_{f}_{}", FUNS_PER_FILE - 1)],
+                on: None,
             });
             refs.sort();
             files.push((
@@ -193,6 +196,7 @@ fn build_synthetic_graph(changed_tag: &str) -> SymbolGraph {
                 FileRefs {
                     refs,
                     imports: Vec::new(),
+                    written: Vec::new(),
                 },
             ));
         }

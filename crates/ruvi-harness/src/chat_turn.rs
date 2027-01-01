@@ -13,10 +13,12 @@ use ruvi_plugin_sdk::tokio::host::Host;
 use serde_json::{Value, json};
 
 use crate::chat::Target;
+use crate::chat::subject::Subject;
 use crate::chat_feed::{Feed, Opens};
 use crate::chat_history::{REMADE, find, start_again};
 use crate::chat_marks::{Mark, Marked};
 use crate::chat_output::{self, TurnEnd};
+use crate::chat_questions::Questions;
 use crate::chat_showing::{Showing, plan_is_out};
 use crate::help::HelpAccess;
 use crate::home_launch::signed_out;
@@ -74,11 +76,15 @@ pub struct Turn {
     /// How many blocks the user marked, and those the chat still has.
     pub marked: usize,
     pub marks: Vec<Mark>,
+    /// The goal it is about.
+    pub about: Option<Subject>,
     pub feedback: Option<Feedback>,
     /// Its agent may have closed, and then starts again first.
     pub wakes: bool,
     /// The key that opens the spending limits.
     pub(super) limit_key: String,
+    /// The questions of all the open chats.
+    pub questions: Questions,
 }
 
 /// What the agent reads: what the harness says `ahead`, then the user's
@@ -111,13 +117,15 @@ impl Turn {
             &self.worktree,
             feed.clone(),
             &self.limit_key,
-        );
+        )
+        .listing(&self.questions);
         let feedback = self.feedback.as_ref().map(|f| f.text.as_str());
         let (feedback, text) = (feedback.unwrap_or_default().to_owned(), self.text.clone());
         let (worktree, count) = (self.worktree.clone(), self.marked);
         let mode = self.mode;
         let images = std::mem::take(&mut self.images);
         let marks = std::mem::take(&mut self.marks);
+        let about = self.about.take();
         let ended = tokio::task::spawn_blocking(move || {
             let marked = Marked::new(&worktree, marks);
             let left_out = count - marked.messages.len();
@@ -135,6 +143,9 @@ impl Turn {
             });
             if !images.is_empty() {
                 params["images"] = json!(images);
+            }
+            if let Some(goal) = about {
+                params["goal"] = json!(goal.id);
             }
             context.attach(&mut params);
             marked.attach(&mut params);

@@ -30,6 +30,7 @@ fn teams(dir: &Path, changes: &Arc<Changes>) -> Goals {
             id: None,
             name: name.to_owned(),
             paths: vec![Item::try_from(path.to_owned()).unwrap()],
+            with: None,
         };
         let wanted = vec![
             area("Daemon", "crates/ruvi-harnessd"),

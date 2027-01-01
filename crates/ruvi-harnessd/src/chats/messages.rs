@@ -46,7 +46,8 @@ pub struct Block {
     pub kind: String,
     /// What it says.
     pub text: String,
-    /// The words of a tool call that may name a file.
+    /// The words of a tool call that may name a file, the agent that a line
+    /// is of, or the goal that the user's message was about.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub names: Option<String>,
     /// When the daemon got it first, in seconds of Unix time. Only the

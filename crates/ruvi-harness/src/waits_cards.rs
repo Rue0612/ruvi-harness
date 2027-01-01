@@ -3,6 +3,7 @@
 //! opens somewhere else.
 
 use std::collections::HashMap;
+use std::time::{Duration, Instant};
 
 use ruvi_harnessd::config::KeysConfig;
 use ruvi_harnessd::hidden_chars::show_hidden;
@@ -17,7 +18,7 @@ use crate::mode::{span, view_key};
 use crate::team_asks::{body, card, heading};
 use crate::team_list::{Access, Ask};
 use crate::team_map_cards::need_you;
-use crate::waits_list::{Everything, Opens, Request, What};
+use crate::waits_list::{Everything, Opens, Request, Takes, What};
 
 /// What the window sends for its keys.
 pub const ALLOW: &str = "allow";
@@ -42,6 +43,8 @@ const LABEL_COLUMNS: usize = 9;
 const GAP: usize = 2;
 /// Beside the text of a request, inside its box.
 const MARGIN: &str = " ";
+/// What the time left is told in.
+const MINUTE: Duration = Duration::from_secs(60);
 
 const ASKS_ACCESS: &str = "Asks for access";
 const YOU_WROTE: &str = "You wrote: ";
@@ -93,6 +96,8 @@ pub struct Shown<'a> {
     pub keys: &'a KeysConfig,
     /// Inline discard warning currently shown, if any.
     pub discard: Option<Discard<'a>>,
+    /// For the minutes that are left.
+    pub now: Instant,
 }
 
 /// Whether all of `ask` can be shown: the same limit as in a chat.
@@ -312,8 +317,45 @@ fn request(one: &Request, answer: Option<&Answer>, shown: &Shown<'_>) -> Vec<Vec
         let why = format!("Your answer did not arrive: {}", show_hidden(why));
         lines.push(vec![span(why, Style::Error)]);
     }
+    lines.extend(time_left(&one.what, answer, shown.now));
     lines.push(answer_line(&one.what, answer, shown.keys));
     lines
+}
+
+/// When `what` becomes a no by itself, if it does.
+fn ends(what: &What) -> Option<Instant> {
+    match what {
+        What::Call {
+            answer: Takes::Chat { until, .. },
+            ..
+        } => Some(*until),
+        _ => None,
+    }
+}
+
+/// How long until the minutes that a card of `all` tells are others.
+pub fn next_minute(all: &Everything, now: Instant) -> Option<Duration> {
+    let ends = all.requests.iter().filter_map(|one| ends(&one.what));
+    let next = |end: Instant| {
+        let left = end.saturating_duration_since(now);
+        let over = Duration::new(left.as_secs() % MINUTE.as_secs(), left.subsec_nanos());
+        // At a whole minute, or the last one: it goes when its chat says so.
+        if over.is_zero() { MINUTE } else { over }
+    };
+    ends.map(next).min()
+}
+
+/// That no answer is a no, and how soon. A mark that isn't sent is none.
+fn time_left(what: &What, answer: Option<&Answer>, now: Instant) -> Option<Vec<Span>> {
+    let left = ends(what)?.saturating_duration_since(now);
+    let minutes = left.as_secs_f64() / MINUTE.as_secs_f64();
+    let within = format!("within {} min", minutes.ceil().max(1.0));
+    let text = match answer {
+        Some(Answer::Sending(_) | Answer::Sent(_) | Answer::Marked(Choice::Deny)) => return None,
+        Some(Answer::Marked(_)) => format!("Not sent {within}, it is a no"),
+        None | Some(Answer::Failed(_)) => format!("With no answer {within}, it is a no"),
+    };
+    Some(vec![span(text, Style::Muted)])
 }
 
 /// The reason of a call, and all of it.

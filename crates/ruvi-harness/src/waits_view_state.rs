@@ -1,6 +1,8 @@
 //! In-memory state of an open waits window (`waits_view.rs`), including staged
 //! marks and any pending inline discard confirmation.
 
+use std::time::Instant;
+
 use ruvi_plugin_sdk::protocol::{View, ViewId};
 
 use crate::singleton_float::FloatState;
@@ -66,6 +68,7 @@ impl Open {
             cols: self.cols.map(usize::from),
             keys: &self.about.keys,
             discard,
+            now: Instant::now(),
         })
     }
 

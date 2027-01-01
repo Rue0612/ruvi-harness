@@ -15,14 +15,18 @@ use tokio::sync::Mutex as Turn;
 
 use crate::review::Work;
 use crate::review_heads::{Agent, lock};
-use crate::review_proofs::{OpenedReview, PROOF_RETRY_ACTION_ID, again_node, proof_change, prove};
+use crate::review_proofs::{OpenedReview, again_node, proof_change, prove};
 use crate::review_rejoin::{
-    REJOIN_ACTION_ID, RejoinOutcome, StaleReason, apply_opened_change, clear_stale_ui, flow_update,
-    nodes_patch, rejoin, replace_opened, show_stale,
+    RejoinOutcome, StaleReason, apply_opened_change, clear_stale_ui, flow_update, nodes_patch,
+    rejoin, replace_opened, show_stale,
 };
 use crate::review_sent::went_to_pull_request;
 use crate::review_stop::{new_run, stop, stop_if_outdated};
 
+#[path = "review_again_direct.rs"]
+mod direct;
+#[path = "review_again_map.rs"]
+mod map;
 #[path = "review_again_pull.rs"]
 mod pull;
 
@@ -43,6 +47,8 @@ struct Waiting {
     running: Option<(String, u64)>,
     /// The nodes its last tests put on the map.
     shown: BTreeSet<String>,
+    /// The `wanted` that the last tests to end are of.
+    proven: Option<u64>,
 }
 
 impl Waiting {
@@ -94,6 +100,7 @@ impl Tests {
             stale: false,
             running: None,
             shown: BTreeSet::new(),
+            proven: None,
             opened: Arc::new(opened),
         };
         let review = waiting.opened.review;
@@ -179,19 +186,6 @@ impl Tests {
             .collect()
     }
 
-    /// Takes a `ui/flow/closed`: without its map a review's results have
-    /// nowhere to go, so its tests stop and it is only joined from now on.
-    pub(crate) fn closed(&self, params: &Value) {
-        for waiting in lock(&self.0).open.values_mut() {
-            let gone = waiting.flow.take_if(|flow| *flow == params["flow"]);
-            if gone.is_some() && waiting.running.is_some() {
-                // Another map of it needs tests of its own.
-                waiting.wanted += 1;
-                waiting.stop();
-            }
-        }
-    }
-
     /// Joins `reviews` with the files as they are now, and tests them. What
     /// is already going is out of date, and starts over when it ends.
     pub(crate) fn again(&self, host: &Host, reviews: &[u64]) {
@@ -206,41 +200,6 @@ impl Tests {
                 tokio::spawn(async move { tests.join(&host, review).await });
             }
         }
-    }
-
-    /// Takes a `ui/flow/action` of an open review's walkthrough: Rejoin
-    /// or Retry proofs.
-    pub(crate) fn action(&self, host: &Host, params: &Value) {
-        let flow = &params["flow"];
-        match params["action"].as_str() {
-            Some(REJOIN_ACTION_ID) => {
-                if let Some(review) = self.review_of(flow) {
-                    self.again(host, &[review]);
-                }
-            }
-            Some(PROOF_RETRY_ACTION_ID) => {
-                let review = lock(&self.0)
-                    .open
-                    .iter_mut()
-                    .find(|(_, w)| w.flow.as_ref() == Some(flow) && !w.stale)
-                    .map(|(&id, w)| {
-                        w.wanted += 1;
-                        id
-                    });
-                if let Some(review) = review {
-                    self.test(host, review);
-                }
-            }
-            _ => {}
-        }
-    }
-
-    /// The review whose map is `flow`.
-    fn review_of(&self, flow: &Value) -> Option<u64> {
-        let state = lock(&self.0);
-        let mut open = state.open.iter();
-        open.find(|(_, w)| w.flow.as_ref() == Some(flow))
-            .map(|(&id, _)| id)
     }
 
     /// Joins `review` until it is up to date, and has it tested unless rejoin
@@ -400,6 +359,7 @@ impl Tests {
                 self.tell_pull_request(host, review);
             }
             if self.tested(review, wanted) {
+                self.ask_direct(host, review).await;
                 return;
             }
         }
@@ -475,6 +435,7 @@ impl Tests {
     fn tested(&self, review: u64, wanted: u64) -> bool {
         lock(&self.0).open.get_mut(&review).is_none_or(|waiting| {
             waiting.testing = !waiting.stale && waiting.wanted != wanted;
+            waiting.proven = (!waiting.testing).then_some(wanted);
             !waiting.testing
         })
     }
