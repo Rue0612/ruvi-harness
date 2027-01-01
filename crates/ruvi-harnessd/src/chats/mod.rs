@@ -275,6 +275,12 @@ impl Chats {
         self.dir(key).join(memory_name(number))
     }
 
+    /// Where the numbers of the chat's agent are kept: they go with the chat.
+    #[must_use]
+    pub fn stats_home(&self, key: &ChatKey) -> PathBuf {
+        self.dir(key)
+    }
+
     /// Deletes every memory of the chat but `kept`, the one its agent has.
     pub fn forget_other_memories(&self, key: &ChatKey, kept: u32) -> io::Result<()> {
         let (dir, kept) = (self.dir(key), memory_name(kept));

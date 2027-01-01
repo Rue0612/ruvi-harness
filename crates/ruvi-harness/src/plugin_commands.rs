@@ -1,4 +1,4 @@
-//! The windows of what agents may run and of their notes, and the text fields
+//! The windows of what agents may run, their notes and what they used, and the text fields
 //! of windows.
 
 use serde_json::Value;
@@ -29,6 +29,15 @@ impl Plugin {
             keys: session.config.keys.clone(),
         };
         tokio::spawn(async move { view.show(&host, of, None).await });
+    }
+
+    /// Opens what the project's agents used.
+    pub(super) fn show_stats(&self) {
+        let Some((root, session)) = self.project().filter(|_| self.needs_ui("stats")) else {
+            return;
+        };
+        let (view, host) = (self.windows.stats.clone(), self.host.clone());
+        tokio::spawn(async move { view.show(&host, session.socket(), root).await });
     }
 
     /// Takes a `ui/closed`. The home counts the commands and notes again.

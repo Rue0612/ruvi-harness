@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use ruvi_harness_sandbox::MCP_SOCKET_NAME;
+use ruvi_harnessd::chats::{ChatKey, Chats};
 use ruvi_harnessd::config::HarnessConfig;
 use ruvi_harnessd::supervisor::Supervisor;
 use serde_json::{Value, json};
@@ -395,7 +396,9 @@ fn start_prompt_cancel_and_stop(fx: &Fixture) {
     assert!(mcp_socket.exists(), "MCP socket on the host while running");
     assert_eq!(turn["proxyKilled"], false);
     // The flight recorder kept the turn the driver reported.
-    let stats = collective::stats::log::replay(&fx.data, &id).unwrap();
+    let key = ChatKey::new(&fx.repo.canonicalize().unwrap(), &id).unwrap();
+    let home = Chats::new(&fx.data).stats_home(&key);
+    let stats = collective::stats::log::replay(&home, &id).unwrap();
     assert_eq!(
         (stats.stats.input(), stats.stats.output()),
         (INPUT_TOKENS, OUTPUT_TOKENS)
