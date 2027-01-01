@@ -71,11 +71,10 @@ pub fn run_with_input(
         return Err(failed(name, err.to_string()));
     }
     match finished.status {
-        Some(status) if status.success() => Ok(output),
-        status => {
-            let status = status.map_or_else(|| "unknown status".to_owned(), |s| s.to_string());
-            Err(failed(name, format!("{status}: {}", stderr.trim())))
-        }
+        Ok(status) if status.success() => Ok(output),
+        Ok(status) => Err(failed(name, format!("{status}: {}", stderr.trim()))),
+        // It printed nothing of its own: the reason is all there is to tell.
+        Err(reason) => Err(failed(name, reason.to_string())),
     }
 }
 
