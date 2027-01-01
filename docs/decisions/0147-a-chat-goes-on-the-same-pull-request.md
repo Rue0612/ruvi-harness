@@ -32,5 +32,5 @@ Accepted, 2026-12-28. Changes [0041](./0041-accepted-code-reaches-running-agents
 - A pull request that was closed without a merge still counts for its chat. Start a new chat to begin again from your files.
 - A clash is solved in a turn that can change files: Plan mode only plans. A file that is no text, or too large, is solved on GitHub.
 - If your own edits, in no commit yet, don't fit what the pull request changed, nothing is tested, and the map names the file.
-- The agent's text is about the whole change, also when you rejected a part. You can edit it on GitHub's page.
+- The agent's text is about the whole change, also when you rejected a part. You can edit it in Ruvi before it is sent, or on GitHub's page.
 - If Ruvi refuses to go on that pull request, for example because `review_pull_request` is off by now, the review starts from your files.
