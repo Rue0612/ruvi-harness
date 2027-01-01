@@ -136,8 +136,9 @@ impl Supervisor {
             reader.tree_of(base).map_err(err_code(REVIEW_ERROR))?,
             reader.tree_of(head).map_err(err_code(REVIEW_ERROR))?,
         ];
+        let objects = store.objects();
         let [old_graph, new_graph] = self
-            .graphs(&mut reader, trees)
+            .graphs(&objects[0], &mut reader, trees)
             .map_err(|why| (REVIEW_ERROR, why))?;
         let before = side(&mut reader, trees[0], &old_graph, &symbol)?;
         let after = side(&mut reader, trees[1], &new_graph, &symbol)?;

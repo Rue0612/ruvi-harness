@@ -248,8 +248,9 @@ impl Supervisor {
         let diff = reader
             .changed_files(base_tree, head_tree)
             .map_err(err_code(REVIEW_ERROR))?;
+        let objects = photo.objects();
         let [base_graph, head_graph] = self
-            .graphs(&mut reader, [base_tree, head_tree])
+            .graphs(&objects[0], &mut reader, [base_tree, head_tree])
             .map_err(|e| (REVIEW_ERROR, e))?;
         let listing = reader
             .list_tree(head_tree)

@@ -41,6 +41,7 @@ use crate::supervisor_project_chat::PROJECT_CHAT_METHODS;
 use crate::supervisor_proof_runs::Proven;
 use crate::supervisor_repo_cache::RepoRootCache;
 use crate::supervisor_roadmap::ROADMAP_METHODS;
+use crate::supervisor_search_cache::SearchReadingCache;
 use crate::supervisor_sign_in::SIGN_IN_METHODS;
 use crate::supervisor_team::TEAM_METHODS;
 use crate::supervisor_turns::TURN_METHODS;
@@ -122,6 +123,8 @@ pub struct Supervisor {
     pub(crate) memories: ProjectMemories,
     /// Bounded cache of verified `repo_path -> repo_root` resolutions.
     pub(crate) repo_cache: RepoRootCache,
+    /// Bounded cache of prepared review-search readings and stamped secret scans.
+    pub(crate) search_cache: SearchReadingCache,
     /// What teams of agents work on.
     pub(crate) goals: Goals,
     /// The commands the user allowed in each project.
@@ -208,6 +211,7 @@ impl Supervisor {
             // Each project asks for itself, so a yes to pay never counts in another.
             plans: PlanLimits::new(collective.data_dir()),
             repo_cache: RepoRootCache::default(),
+            search_cache: SearchReadingCache::default(),
             shared,
             collective,
             config,

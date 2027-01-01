@@ -33,7 +33,7 @@ pub use self::links_cache::{
     CommittedLinks, DEFAULT_LINKS_CACHE_BYTES, RepoTreeLinksCaches, SharedTreeLinksCache,
     TreeLinksCache,
 };
-pub(crate) use self::lru::lock_or_recover;
+pub(crate) use self::lru::{BoundedLru, ENTRY_OVERHEAD_BYTES, lock_or_recover};
 pub use self::tree::{
     FileIndex, Indexer, MAX_BATCH_BYTES, RUST_SOURCE_SUFFIX, TreeIndex, TreeIndexError,
     TreeSymbols, index_tree,

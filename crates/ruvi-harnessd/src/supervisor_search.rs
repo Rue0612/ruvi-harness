@@ -8,7 +8,8 @@
 //! accepts and rejects nothing.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use ruvi_harness_sandbox::{
     CanaryRegistry, ExecutionMode, ScanVerdict, SecretScanner, watch_env, watch_envrc,
@@ -22,6 +23,7 @@ use crate::backend::permission::{PermissionDecision, PermissionRequest};
 use crate::backend::{PromptRequest, SessionOpenRequest, TurnHooks, TurnReport};
 use crate::bare_agent::BareAgent;
 use crate::bare_zone::BareZone;
+use crate::cartography::TreeReader;
 use crate::chats::{Chat, ChatKey};
 use crate::config_backends::BackendConfig;
 use crate::explain::{ExplanationStore, StoredExplanation};
@@ -29,8 +31,7 @@ use crate::git_reader::{BlobRead, ObjectId, ObjectReader};
 use crate::registry::RepoIdentity;
 use crate::review::hex;
 use crate::search::{
-    Change, FileText, Finding, Piece, answer_of, bytes_of, findings_of, one_part, pieces_of,
-    question,
+    Change, FileText, Finding, Piece, answer_of, findings_of, pieces_of, question,
 };
 use crate::spend::{Metered, TurnUsage};
 use crate::supervisor::leases::turn_text;
@@ -39,6 +40,9 @@ use crate::supervisor::{
     Supervisor, WORKTREE_ERROR, err_code, parse_params,
 };
 use crate::supervisor_models::check_name;
+use crate::supervisor_search_cache::{
+    CachedSearchEntry, ScannedReading, SearchCacheKey, SecretFileStamps,
+};
 use crate::worktrees::WorktreeStore;
 use crate::worktrees::closed::delete;
 
@@ -49,16 +53,16 @@ const CACHE_SCHEME: &str = "search2";
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct SearchParams {
-    repo_path: PathBuf,
+pub(crate) struct SearchParams {
+    pub(crate) repo_path: PathBuf,
     /// The agent that did the work.
-    id: String,
+    pub(crate) id: String,
     /// The commits of the review.
-    base: String,
-    head: String,
+    pub(crate) base: String,
+    pub(crate) head: String,
     /// How many parts of the change earlier searches read.
     #[serde(default)]
-    from: usize,
+    pub(crate) from: usize,
 }
 
 #[derive(Deserialize)]
@@ -71,15 +75,15 @@ struct Chosen {
 }
 
 /// What one search reads.
-struct Reading {
-    pieces: Vec<Piece>,
-    tokens: usize,
+pub(crate) struct Reading {
+    pub(crate) pieces: Vec<Piece>,
+    pub(crate) tokens: usize,
     /// All parts of the change that can be read.
-    total: usize,
+    pub(crate) total: usize,
     /// Parts left out because they look like they hold a secret.
-    secret: usize,
+    pub(crate) secret: usize,
     /// What no part may hold.
-    secrets: CanaryRegistry,
+    pub(crate) secrets: Arc<CanaryRegistry>,
 }
 
 /// Every ask of the AI gets a no: all it may use is what it was told.
@@ -186,13 +190,12 @@ impl Supervisor {
     /// The secrets in the `.env` and the `.envrc` of the project and of the
     /// worktree of the agent `id`, which no other AI gets. One that can't be
     /// read stops the search.
-    fn project_secrets(&self, store: &WorktreeStore, id: &str) -> Result<CanaryRegistry, RpcError> {
+    fn project_secrets(&self, dirs: &[PathBuf]) -> Result<CanaryRegistry, RpcError> {
         let mut secrets = CanaryRegistry::new();
-        let worktree = store.get(id).ok().map(|agent| agent.path);
-        for dir in std::iter::once(store.repo_root().to_path_buf()).chain(worktree) {
+        for dir in dirs {
             let max = self.config.max_env_secrets;
-            watch_env(&dir, &mut secrets, max)
-                .and_then(|()| watch_envrc(&dir, &mut secrets, max))
+            watch_env(dir, &mut secrets, max)
+                .and_then(|()| watch_envrc(dir, &mut secrets, max))
                 .map_err(|err| {
                     let why = format!("can't tell which texts are secrets: {err}");
                     (REVIEW_ERROR, why)
@@ -203,19 +206,110 @@ impl Supervisor {
 
     /// What the search `req` reads of the change.
     fn reading(&self, store: &WorktreeStore, req: &SearchParams) -> Result<Reading, RpcError> {
-        let parse = |id: &str| ObjectId::parse(id).map_err(|e| (INVALID_PARAMS, e.to_string()));
+        let objects = store.objects();
         let mut reader = self.shared_store_reader(store);
-        let mut tree = |id: &str| {
-            let commit = parse(id)?;
-            reader.tree_of(commit).map_err(err_code(REVIEW_ERROR))
-        };
-        let trees = [tree(&req.base)?, tree(&req.head)?];
-        let [base, head] = self
-            .graphs(&mut reader, trees)
-            .map_err(|why| (REVIEW_ERROR, why))?;
+        self.reading_with(store, &objects[0], &mut reader, req)
+    }
+
+    /// What the search `req` reads of the change using `reader`, reusing
+    /// cached raw pieces and stamped secret scans when valid.
+    pub(crate) fn reading_with<R: ObjectReader + TreeReader>(
+        &self,
+        store: &WorktreeStore,
+        objects_dir: &Path,
+        reader: &mut R,
+        req: &SearchParams,
+    ) -> Result<Reading, RpcError> {
+        let parse = |id: &str| ObjectId::parse(id).map_err(|e| (INVALID_PARAMS, e.to_string()));
+        let base_commit = parse(&req.base)?;
+        let head_commit = parse(&req.head)?;
+        let trees = [
+            self.resolve_tree_id(objects_dir, reader, base_commit)?,
+            self.resolve_tree_id(objects_dir, reader, head_commit)?,
+        ];
         // The test that judged the work isn't told to anyone.
         let judged_by = self.goals.judged_by(store.repo_root(), &req.id);
-        let hidden = judged_by.as_ref().map(|test| test.file.path());
+        let hidden_path = judged_by.as_ref().map(|test| test.file.path().to_owned());
+        let key = SearchCacheKey {
+            objects_dir: objects_dir.to_path_buf(),
+            base_tree: trees[0],
+            head_tree: trees[1],
+            hidden_path,
+        };
+        let max_tokens = self.config.max_search_tokens;
+
+        if let Some(entry) = self.search_cache.get(&key) {
+            if let Some(scanned) = &entry.scanned
+                && scanned.is_fresh_for(store.repo_root(), store.base(), &req.id, max_tokens)
+            {
+                #[cfg(test)]
+                self.search_cache.record_cache_hit();
+                return Ok(slice_reading(scanned, req.from, max_tokens));
+            }
+            let (scanned, cacheable) = self.scan_and_split(store, &req.id, &entry.raw_pieces)?;
+            let updated = CachedSearchEntry {
+                raw_pieces: entry.raw_pieces,
+                scanned: cacheable.then(|| Arc::clone(&scanned)),
+            };
+            self.search_cache.insert(key, updated);
+            return Ok(slice_reading(&scanned, req.from, max_tokens));
+        }
+
+        let raw_pieces =
+            self.prepare_raw_pieces(objects_dir, reader, trees, key.hidden_path.as_deref())?;
+        match self.scan_and_split(store, &req.id, &raw_pieces) {
+            Ok((scanned, cacheable)) => {
+                self.search_cache.insert(
+                    key,
+                    CachedSearchEntry {
+                        raw_pieces,
+                        scanned: cacheable.then(|| Arc::clone(&scanned)),
+                    },
+                );
+                Ok(slice_reading(&scanned, req.from, max_tokens))
+            }
+            Err(err) => {
+                self.search_cache.insert(
+                    key,
+                    CachedSearchEntry {
+                        raw_pieces,
+                        scanned: None,
+                    },
+                );
+                Err(err)
+            }
+        }
+    }
+
+    /// Resolves `commit` to its tree ID, reusing the per-repository committed
+    /// links cache when available.
+    fn resolve_tree_id(
+        &self,
+        objects_dir: &Path,
+        reader: &mut impl ObjectReader,
+        commit: ObjectId,
+    ) -> Result<ObjectId, RpcError> {
+        let links_cache = self.cartography.links.for_repo(objects_dir);
+        if let Some(links) = links_cache.get_by_commit(&commit) {
+            return Ok(links.index.tree);
+        }
+        let tree = reader.tree_of(commit).map_err(err_code(REVIEW_ERROR))?;
+        links_cache.record_commit_tree(commit, tree);
+        Ok(tree)
+    }
+
+    /// Builds the raw [`Piece`] list for `trees` (excluding `hidden`) from
+    /// symbol graphs, tree diffs, and calling files.
+    fn prepare_raw_pieces<R: ObjectReader + TreeReader>(
+        &self,
+        objects_dir: &Path,
+        reader: &mut R,
+        trees: [ObjectId; 2],
+        hidden: Option<&str>,
+    ) -> Result<Arc<[Piece]>, RpcError> {
+        let [base, head] = self
+            .graphs(objects_dir, reader, trees)
+            .map_err(|why| (REVIEW_ERROR, why))?;
         let diff = reader
             .changed_files(trees[0], trees[1])
             .map_err(err_code(REVIEW_ERROR))?;
@@ -224,10 +318,8 @@ impl Supervisor {
             if Some(change.path.as_str()) == hidden {
                 continue;
             }
-            let (Some(old), Some(new)) = (
-                text_of(&mut reader, change.old),
-                text_of(&mut reader, change.new),
-            ) else {
+            let (Some(old), Some(new)) = (text_of(reader, change.old), text_of(reader, change.new))
+            else {
                 continue;
             };
             files.push(FileText {
@@ -243,42 +335,56 @@ impl Supervisor {
             .filter(|edge| file_of(edge.to).is_some_and(|path| changed.contains(path)))
             .filter_map(|edge| file_of(edge.from))
             .collect();
-        let listing = reader.list_tree(trees[1]).map_err(err_code(REVIEW_ERROR))?;
+        let listing = ObjectReader::list_tree(reader, trees[1]).map_err(err_code(REVIEW_ERROR))?;
         let callers: BTreeMap<String, String> = listing
             .files
             .iter()
             .filter(|file| calling.contains(file.path.as_str()))
-            .filter_map(|file| Some((file.path.clone(), text_of(&mut reader, Some(file.blob))?)))
+            .filter_map(|file| Some((file.path.clone(), text_of(reader, Some(file.blob))?)))
             .collect();
-        let all = pieces_of(&Change {
+        #[cfg(test)]
+        self.search_cache.record_raw_build();
+        Ok(pieces_of(&Change {
             base: &base,
             head: &head,
             files: &files,
             callers: &callers,
-        });
-        let secrets = self.project_secrets(store, &req.id)?;
-        let scanner = SecretScanner::new(&secrets);
-        let found = all.len();
-        let clean = all
-            .into_iter()
-            .filter(|piece| scanner.scan_str(&piece.text) == ScanVerdict::Clean);
-        let clean: Vec<Piece> = clean.collect();
-        let secret = found - clean.len();
-        // Checked whole and split after, so that no secret is cut in two.
-        let max_bytes = bytes_of(self.config.max_search_tokens);
-        let clean = clean.into_iter().flat_map(|piece| piece.split(max_bytes));
-        let clean: Vec<Piece> = clean.collect();
-        let total = clean.len();
-        let mut pieces: Vec<Piece> = clean.into_iter().skip(req.from).collect();
-        let (count, tokens) = one_part(&pieces, self.config.max_search_tokens);
-        pieces.truncate(count);
-        Ok(Reading {
-            pieces,
-            tokens,
-            total,
-            secret,
-            secrets,
         })
+        .into())
+    }
+
+    /// Loads project and worktree secrets, filters `raw_pieces`, and splits
+    /// them for `max_search_tokens`.
+    fn scan_and_split(
+        &self,
+        store: &WorktreeStore,
+        id: &str,
+        raw_pieces: &[Piece],
+    ) -> Result<(Arc<ScannedReading>, bool), RpcError> {
+        let worktree = store.get(id).ok().map(|agent| agent.path);
+        let mut secret_dirs = vec![store.repo_root().to_path_buf()];
+        if let Some(ref dir) = worktree {
+            secret_dirs.push(dir.clone());
+        }
+        let stamps_before = SecretFileStamps::capture(&secret_dirs);
+        let secrets = Arc::new(self.project_secrets(&secret_dirs)?);
+        let stamps_after = SecretFileStamps::capture(&secret_dirs);
+        #[cfg(test)]
+        self.search_cache.record_secret_scan();
+        let (stamps, cacheable) = match (stamps_before, stamps_after) {
+            (Some(before), Some(after)) if before == after => (before, true),
+            _ => (SecretFileStamps::empty(), false),
+        };
+        let scanned = ScannedReading::build(
+            raw_pieces,
+            secrets,
+            self.config.max_search_tokens,
+            store.repo_root().to_path_buf(),
+            id.to_owned(),
+            worktree,
+            stamps,
+        );
+        Ok((scanned, cacheable))
     }
 
     /// Asks the agent `chosen` in a session of its own, in an empty zone.
@@ -360,6 +466,18 @@ impl Supervisor {
     }
 }
 
+/// Slices one page starting at `from` from `scanned`.
+fn slice_reading(scanned: &ScannedReading, from: usize, max_search_tokens: usize) -> Reading {
+    let (pieces, tokens) = scanned.slice_page(from, max_search_tokens);
+    Reading {
+        pieces,
+        tokens,
+        total: scanned.clean_pieces.len(),
+        secret: scanned.secret_count,
+        secrets: Arc::clone(&scanned.secrets),
+    }
+}
+
 /// The text of `blob`, empty without one; `None` when it is no text.
 fn text_of(reader: &mut impl ObjectReader, blob: Option<ObjectId>) -> Option<String> {
     let Some(blob) = blob else {
@@ -370,3 +488,7 @@ fn text_of(reader: &mut impl ObjectReader, blob: Option<ObjectId>) -> Option<Str
         _ => None,
     }
 }
+
+#[cfg(test)]
+#[path = "supervisor_search_tests.rs"]
+mod tests;

@@ -10,7 +10,7 @@ use collective::cartography::symbol::SymbolRecord;
 
 /// Bytes counted for every cached entry on top of its payload (key, map slots,
 /// and shared pointer).
-pub(super) const ENTRY_OVERHEAD_BYTES: usize = 128;
+pub(crate) const ENTRY_OVERHEAD_BYTES: usize = 128;
 
 /// Estimated bytes of one [`SymbolRecord`] including its owned strings.
 pub(super) fn symbol_record_cost(record: &SymbolRecord) -> usize {
@@ -54,7 +54,7 @@ struct LruEntry<V> {
 
 /// A least-recently-used map bounded by an arbitrary per-entry cost (bytes or
 /// entry count).
-pub(super) struct BoundedLru<K, V> {
+pub(crate) struct BoundedLru<K, V> {
     capacity: usize,
     used: usize,
     clock: u64,
@@ -64,7 +64,7 @@ pub(super) struct BoundedLru<K, V> {
 
 impl<K, V> BoundedLru<K, V> {
     /// An empty cache holding at most `capacity` cost units.
-    pub(super) fn new(capacity: usize) -> Self {
+    pub(crate) fn new(capacity: usize) -> Self {
         Self {
             capacity,
             used: 0,
@@ -75,17 +75,17 @@ impl<K, V> BoundedLru<K, V> {
     }
 
     /// Number of cached entries.
-    pub(super) fn len(&self) -> usize {
+    pub(crate) fn len(&self) -> usize {
         self.entries.len()
     }
 
     /// Whether nothing is cached.
-    pub(super) fn is_empty(&self) -> bool {
+    pub(crate) fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
 
     /// Total cost currently held.
-    pub(super) const fn used(&self) -> usize {
+    pub(crate) const fn used(&self) -> usize {
         self.used
     }
 
@@ -100,7 +100,7 @@ where
     K: Clone + Eq + Hash,
 {
     /// Returns the cached value for `key`, marking it most recently used.
-    pub(super) fn get(&mut self, key: &K) -> Option<&V> {
+    pub(crate) fn get(&mut self, key: &K) -> Option<&V> {
         let now = self.tick();
         let entry = self.entries.get_mut(key)?;
         self.by_use.remove(&entry.last_use);
@@ -114,7 +114,7 @@ where
     ///
     /// If `cost > capacity`, any existing entry for `key` is removed and the
     /// new entry is not kept, leaving all other entries untouched.
-    pub(super) fn insert(&mut self, key: K, value: V, cost: usize) {
+    pub(crate) fn insert(&mut self, key: K, value: V, cost: usize) {
         self.remove(&key);
         if cost > self.capacity {
             return;
@@ -141,7 +141,7 @@ where
     }
 
     /// Removes `key` if present and subtracts its cost from `used`.
-    pub(super) fn remove(&mut self, key: &K) {
+    pub(crate) fn remove(&mut self, key: &K) {
         if let Some(entry) = self.entries.remove(key) {
             self.by_use.remove(&entry.last_use);
             self.used -= entry.cost;

@@ -216,6 +216,8 @@ mod supervisor_review_start;
 #[cfg(unix)]
 mod supervisor_roadmap;
 mod supervisor_search;
+#[cfg(unix)]
+mod supervisor_search_cache;
 mod supervisor_sent;
 mod supervisor_shared;
 #[cfg(unix)]

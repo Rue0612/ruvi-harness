@@ -91,8 +91,9 @@ impl Supervisor {
         let mut reader = self.shared_store_reader(&store);
         let base_tree = reader.tree_of(base).map_err(err_code(REVIEW_ERROR))?;
         let head_tree = reader.tree_of(head).map_err(err_code(REVIEW_ERROR))?;
+        let objects = store.objects();
         let [base_graph, head_graph] = self
-            .graphs(&mut reader, [base_tree, head_tree])
+            .graphs(&objects[0], &mut reader, [base_tree, head_tree])
             .map_err(|e| (REVIEW_ERROR, e))?;
         let listing = reader
             .list_tree(head_tree)

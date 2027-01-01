@@ -2,7 +2,8 @@
 //! `review/propose` (`docs/walkthrough-design.md` §2).
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use serde::Deserialize;
 use serde_json::json;
@@ -10,7 +11,8 @@ use serde_json::json;
 use ruvi_harness_sandbox::{SandboxError, Sandboxes};
 
 use crate::cartography::{
-    DEFAULT_BLOB_TIMEOUT, IndexerSandbox, TreeIndex, TreeReader, find_indexer, index_tree_with,
+    CommittedLinks, DEFAULT_BLOB_TIMEOUT, IndexerSandbox, SharedTreeLinksCache, TreeReader,
+    find_indexer, index_tree_with,
 };
 use crate::chats::{Chat, ChatKey, WorksFor};
 use crate::git_reader::{
@@ -114,7 +116,14 @@ impl Supervisor {
             answer["plan"][JUDGING_TEST_FIELD] = json!(test.file.path());
         }
         if !plan.is_empty() {
-            match self.walkthrough(&mut reader, (base_tree, head_tree), files, &plan) {
+            let objects = store.objects();
+            match self.walkthrough(
+                &objects[0],
+                &mut reader,
+                (base_tree, head_tree),
+                files,
+                &plan,
+            ) {
                 Ok(flow) => answer["walkthrough"] = flow,
                 // The review stands without its walkthrough.
                 Err(why) => answer["walkthroughError"] = json!(why),
@@ -217,65 +226,80 @@ impl Supervisor {
         Ok(IndexerSandbox { sandboxes, helper })
     }
 
-    /// The symbol graphs of `trees`, parsing only blobs the shared cache
-    /// lacks.
+    /// The symbol graphs of `trees`, reusing cached committed tree links and
+    /// parsing only blobs the shared cache lacks.
     pub(crate) fn graphs(
         &self,
+        objects_dir: &Path,
         reader: &mut impl TreeReader,
         trees: [ObjectId; 2],
-    ) -> Result<[SymbolGraph; 2], String> {
-        Ok(self.indexes(reader, trees)?.map(|index| index.graph()))
+    ) -> Result<[Arc<SymbolGraph>; 2], String> {
+        let [base, head] = self.indexes(objects_dir, reader, trees)?;
+        Ok([base.graph(), head.graph()])
     }
 
-    /// The indexes of `trees`, as in [`graphs`](Self::graphs).
-    fn indexes(
+    /// The committed tree links of `trees`, as in [`graphs`](Self::graphs).
+    pub(crate) fn indexes(
         &self,
+        objects_dir: &Path,
         reader: &mut impl TreeReader,
         trees: [ObjectId; 2],
-    ) -> Result<[TreeIndex; 2], String> {
+    ) -> Result<[Arc<CommittedLinks>; 2], String> {
+        let links_cache = self.cartography.links.for_repo(objects_dir);
+        let [base, head] = trees;
+        let base = self.index_committed_tree(&links_cache, reader, base)?;
+        let head = self.index_committed_tree(&links_cache, reader, head)?;
+        Ok([base, head])
+    }
+
+    /// Returns cached [`CommittedLinks`] for `tree`, or indexes `tree` and
+    /// inserts it into `links_cache` without holding the cache lock across I/O.
+    fn index_committed_tree(
+        &self,
+        links_cache: &SharedTreeLinksCache,
+        reader: &mut impl TreeReader,
+        tree: ObjectId,
+    ) -> Result<Arc<CommittedLinks>, String> {
+        if let Some(cached) = links_cache.get(&tree) {
+            return Ok(cached);
+        }
         let sandbox = self.indexer_sandbox()?;
         let launch = || sandbox.command();
-        let [base, head] = trees;
-        let base = index_tree_with(
+        let index = index_tree_with(
             reader,
             &self.cartography.blobs,
             &launch,
             DEFAULT_BLOB_TIMEOUT,
-            base,
+            tree,
         )
         .map_err(|e| e.to_string())?;
-        let head = index_tree_with(
-            reader,
-            &self.cartography.blobs,
-            &launch,
-            DEFAULT_BLOB_TIMEOUT,
-            head,
-        )
-        .map_err(|e| e.to_string())?;
-        Ok([base, head])
+        Ok(links_cache.insert(None, CommittedLinks::from_tree(index)))
     }
 
     /// The walkthrough of the change between two trees (harness
     /// `docs/walkthrough-design.md` §3), indexed by the confined helper.
     fn walkthrough(
         &self,
+        objects_dir: &Path,
         reader: &mut impl TreeReader,
         (base, head): (ObjectId, ObjectId),
         mut files: Vec<ChangedFile>,
         plan: &ReviewPlan,
     ) -> Result<serde_json::Value, String> {
-        let [base, head] = self.indexes(reader, [base, head])?;
+        let [base, head] = self.indexes(objects_dir, reader, [base, head])?;
         for file in &mut files {
-            file.build_code = head.build_code.contains(&file.path);
+            file.build_code = head.index.build_code.contains(&file.path);
         }
         let left_for_merge: Vec<(String, String)> = plan
             .left_out
             .iter()
             .map(|l| (l.path.clone(), l.reason.describe().to_owned()))
             .collect();
+        let base_graph = base.graph();
+        let head_graph = head.graph();
         Ok(build_flow(&WalkthroughInput {
-            base: &base.graph(),
-            head: &head.graph(),
+            base: &base_graph,
+            head: &head_graph,
             files: &files,
             held: &left_for_merge,
         }))
