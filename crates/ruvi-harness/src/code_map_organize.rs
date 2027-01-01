@@ -147,17 +147,14 @@ fn view(page: &Page) -> View {
         width: Some(WIDTH),
         height: Some(HEIGHT),
         list: !keys.is_empty(),
-        details: Vec::new(),
-        cards: Vec::new(),
         field: field.map(|at| ViewField {
             label: LABEL.to_owned(),
             mask: None,
             at: Some(at),
         }),
-        cursor: None,
-        copy: None,
         selectable: Some(choices(&rows, |row| *row == Row::Text)),
         keys,
+        ..View::default()
     }
 }
 

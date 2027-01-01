@@ -296,3 +296,66 @@ async fn without_a_daemon_the_others_are_heard_at_once() {
     others.close();
     following.abort();
 }
+
+/// Without this project's teams nobody knows which offers are answered.
+#[tokio::test]
+async fn a_team_that_another_project_shares_waits_until_it_is_joined() {
+    let (dir, mut ruvi, chats) = (tempfile::tempdir().unwrap(), Ruvi::new(), Chats::default());
+    let mut here = place(dir.path());
+    here.others = OtherRuvis::new(chats.news().clone());
+    here.others.start(dir.path()).unwrap();
+    let there = OtherRuvis::default();
+    let team = other_ruvis_said::Team {
+        id: "area-7".to_owned(),
+        name: "Code map".to_owned(),
+        with: Some(ruvi_harnessd::Partner {
+            project: ruvi_harnessd::worktrees::project_key(Path::new("/p")),
+            team: None,
+        }),
+    };
+    there.say(other_ruvis_said::Said::new(
+        Some(Path::new("/q")),
+        other_ruvis_said::There {
+            teams: vec![team],
+            ..Default::default()
+        },
+    ));
+    there.start(dir.path()).unwrap();
+    let start = std::time::Instant::now();
+    while here.others.projects(None).is_empty() {
+        assert!(start.elapsed() < RETRY, "it is told");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+
+    let waits = TeamWaits::default();
+    assert_eq!(waits.offers(here.root.as_deref(), &here), []);
+    waits.lock().told = Known::Agents;
+    assert_eq!(
+        waits.offers(here.root.as_deref(), &here),
+        [],
+        "teams are off"
+    );
+    waits.lock().told = Known::Teams;
+    let (one, host, chats, at) = (waits.clone(), ruvi.host.clone(), chats, here.clone());
+    let show = tokio::spawn(async move { one.show(&host, &chats, &at).await });
+    let sent = ruvi.take(methods::UI_PENDING, &Value::Null).await;
+    show.await.unwrap();
+    let item = &sent["items"][0];
+    assert_eq!(
+        (&item["kind"], &item["text"], &item["place"]),
+        (
+            &json!("team"),
+            &json!("Code map: share this team?"),
+            &json!("q")
+        )
+    );
+    let offer = waits.find_offer(item["id"].as_str().unwrap()).unwrap();
+    assert_eq!(offer.team, "Code map");
+
+    let joined = json!([{ "repoRoot": "/p", "id": "area-1", "name": "Map", "place": 1,
+        "with": offer.with }]);
+    waits.lock().teams.areas = serde_json::from_value(joined).unwrap();
+    assert_eq!(waits.offers(here.root.as_deref(), &here), []);
+    there.close();
+    here.others.close();
+}

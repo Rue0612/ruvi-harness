@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 
 use super::{Plugin, go_to, show};
 use crate::agents_map::{Chosen, OnMap};
+use crate::areas_share::Offer;
 use crate::home::About;
 use crate::roadmap_import::Source;
 use crate::roadmap_keep::{FreeTask, Picked, Work};
@@ -30,16 +31,30 @@ impl Plugin {
     /// Opens the teams of the project, to change and confirm them. Closing
     /// them goes back to the map when they were opened `from_map`.
     pub(in crate::plugin) fn open_teams(&self, from_map: bool) {
-        let Some((root, session)) = self.project().filter(|_| self.needs_ui("teams")) else {
+        let Some(source) = self.teams_source() else {
             return;
-        };
-        let source = areas_state::Source {
-            root,
-            socket: session.socket(),
-            keys: session.config.keys.teams.clone(),
         };
         let (screen, host) = (self.teams.clone(), self.host.clone());
         tokio::spawn(async move { screen.open(&host, source, from_map).await });
+    }
+
+    /// Opens them to answer what another project offers to share.
+    pub(in crate::plugin) fn answer_offer(&self, offer: Offer) {
+        let Some(source) = self.teams_source() else {
+            return;
+        };
+        let (screen, host) = (self.teams.clone(), self.host.clone());
+        tokio::spawn(async move { screen.share(&host, source, offer).await });
+    }
+
+    fn teams_source(&self) -> Option<areas_state::Source> {
+        let (root, session) = self.project().filter(|_| self.needs_ui("teams"))?;
+        Some(areas_state::Source {
+            root,
+            socket: session.socket(),
+            keys: session.config.keys.teams.clone(),
+            others: session.place().others,
+        })
     }
 
     /// Opens the map of the project's code, or goes to the open one.
