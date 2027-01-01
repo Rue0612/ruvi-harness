@@ -194,6 +194,7 @@ mod supervisor_memory;
 mod supervisor_models;
 #[cfg(unix)]
 mod supervisor_mutants;
+mod supervisor_newest;
 #[cfg(unix)]
 mod supervisor_open_agent;
 #[cfg(unix)]
@@ -215,6 +216,7 @@ mod supervisor_review_start;
 #[cfg(unix)]
 mod supervisor_roadmap;
 mod supervisor_search;
+mod supervisor_sent;
 mod supervisor_shared;
 #[cfg(unix)]
 pub mod supervisor_sign_in;

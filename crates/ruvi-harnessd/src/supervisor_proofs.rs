@@ -167,6 +167,7 @@ impl Supervisor {
             .review_range(&agent.id)
             .map_err(err_code(WORKTREE_ERROR))?;
         let done = self.done_before(&store, &agent.id, &range, base.as_str())?;
+        let sent = self.sent_files(&store, &agent.id);
         let _builds = Builds(
             [RED_TARGET_DIR, HEAD_TARGET_DIR]
                 .map(|name| dir.join(name))
@@ -180,6 +181,7 @@ impl Supervisor {
                 done: &done,
                 base: base.as_str(),
                 head: head.as_str(),
+                sent: &sent,
             };
             self.prove(&agent.id, &photo, &req.open, &work, &slot)
         };

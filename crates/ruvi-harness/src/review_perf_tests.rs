@@ -30,6 +30,8 @@ fn work_for(target: Target, changes: Vec<Change>) -> Work {
         base: "b".repeat(40),
         head: "h".repeat(40),
         plan,
+        title: None,
+        of_team: false,
     }
 }
 
@@ -315,7 +317,7 @@ async fn out_of_order_editor_text_preserves_plan_order_and_bounds_concurrency() 
         }
     });
 
-    let review = assemble_review(&host, &work_for(target, changes))
+    let review = assemble_review(&host, &work_for(target, changes), None)
         .await
         .unwrap();
     responder.abort();

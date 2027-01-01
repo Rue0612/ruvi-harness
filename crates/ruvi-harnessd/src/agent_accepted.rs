@@ -8,7 +8,7 @@
 use std::fmt::Debug;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, TryLockError};
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::agent_mcp_service::{AgentToolService, McpCaller, TOOLS_CALL};
@@ -17,7 +17,7 @@ use crate::agent_mcp_service::{AgentToolService, McpCaller, TOOLS_CALL};
 const MAX_TRIES: usize = 3;
 
 /// One file as the user had it before they accepted a change, and after.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub struct AcceptedFile {
     /// Path from the root of the repository.
     pub path: String,

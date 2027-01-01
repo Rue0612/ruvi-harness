@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
+use ruvi_harnessd::chats::sent::SentCode;
 use ruvi_harnessd::join::MarkedSymbol;
 use ruvi_harnessd::review::text_sha256;
 use ruvi_harnessd::worktrees::BRANCH_PREFIX;
@@ -20,9 +21,14 @@ pub(crate) const PROPOSE_BUDGET_BYTES: usize = 7 * 1024 * 1024;
 
 /// Told on the map of a file that needs no change.
 const SAME: &str = "your file has this text already";
+/// Said of [`Review::solves`], before their paths.
+const SOLVES: &str = "The pull request of this chat didn't fit your newest code. This review shows \
+    all that it changes there now, and solves it in:";
+const SAME_THERE: &str = "the pull request of this chat has this text already";
 
 /// `review/prepare`'s answer.
 #[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub(crate) struct Prepared {
     pub base: String,
     pub head: String,
@@ -34,6 +40,15 @@ pub(crate) struct Prepared {
     /// Whether the agent explains its work on the map, for tokens.
     #[serde(default)]
     pub explain: bool,
+    /// What the user asked the chat for first.
+    #[serde(default)]
+    pub title: Option<String>,
+    /// Whether the agent does a task of a team.
+    #[serde(default)]
+    pub of_team: bool,
+    /// The code in the chat's pull request that the user's files lack.
+    #[serde(default)]
+    pub pull_request: Option<SentCode>,
 }
 
 /// `review/propose`'s answer.
@@ -139,6 +154,13 @@ pub(crate) enum Current {
     Unreadable,
 }
 
+impl Current {
+    /// `text` in no buffer, or no file.
+    pub(crate) fn of(text: Option<String>) -> Self {
+        text.map_or(Self::Missing, |text| Self::Text { text, buffer: None })
+    }
+}
+
 /// An open buffer that has a file.
 #[derive(Clone, Debug, Deserialize)]
 pub(crate) struct OpenBuffer {
@@ -193,6 +215,12 @@ pub(crate) struct Review {
     /// Nothing is proposed now, but an open review may change that when it
     /// ends.
     pub waits: bool,
+    /// The files that start from the chat's pull request and not from the
+    /// user's copy.
+    pub from_pull: BTreeSet<String>,
+    /// Those that start from the user's newest code again, because the chat's
+    /// pull request didn't fit it.
+    pub solves: Vec<String>,
     /// Why the daemon could not join the files that need it.
     pub join_failed: Option<String>,
     bytes: usize,
@@ -242,7 +270,9 @@ impl Review {
     pub fn has_already(&mut self, path: &str, current: &Current, text: &str) -> bool {
         let same = matches!(current, Current::Text { text: old, .. } if old == text);
         if same {
-            self.gone.push((path.to_owned(), SAME.to_owned()));
+            let there = self.from_pull.contains(path);
+            let why = if there { SAME_THERE } else { SAME };
+            self.gone.push((path.to_owned(), why.to_owned()));
         }
         same
     }
@@ -292,7 +322,15 @@ impl Review {
         new: &str,
         both_sides: Vec<MarkedSymbol>,
     ) {
-        let proposal = proposal(root, &path, old, buffer, new);
+        let proposal = if self.from_pull.contains(&path) {
+            let created = self
+                .befores
+                .last()
+                .is_some_and(|before| before.text.is_none());
+            on_pull(root, &path, (!created).then_some(old), new)
+        } else {
+            proposal(root, &path, old, buffer, new)
+        };
         if self.push(path.clone(), proposal) && !both_sides.is_empty() {
             self.both_sides.insert(path, both_sides);
         }
@@ -335,6 +373,10 @@ impl Review {
     /// every change is cleanly proposed.
     pub fn summary(&self, branch: &str, skipped: &Skipped) -> Option<String> {
         let mut sections = Vec::new();
+        if !self.solves.is_empty() {
+            let files = self.solves.join(", ");
+            sections.push(format!("{SOLVES} {files}"));
+        }
         if !self.held.is_empty() || skipped.total() > 0 {
             let mut text = format!(
                 "Not in the review. Copy them by hand from {}:",
@@ -381,6 +423,19 @@ fn proposal(root: &Path, path: &str, old: &str, buffer: Option<(u64, u64)>, new:
         Some((buffer, version)) => json!({ "buffer": buffer, "version": version, "edits": edits }),
         None => json!({ "path": root.join(path), "edits": edits }),
     }
+}
+
+/// The same for a file that starts from `old`, as the chat's pull request has
+/// it, or from no file, whatever the user has there.
+fn on_pull(root: &Path, path: &str, old: Option<&str>, new: &str) -> Value {
+    let mut change = proposal(root, path, old.unwrap_or_default(), None, new);
+    change["base"] = base(old);
+    change
+}
+
+/// `base` of a file in `review/propose`.
+pub(crate) fn base(text: Option<&str>) -> Value {
+    text.map_or_else(|| json!({}), |text| json!({ "text": text }))
 }
 
 /// How a text for the user names the worktree of `branch`: what stays there

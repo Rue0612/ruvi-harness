@@ -79,6 +79,7 @@ impl Fixture {
         fx
     }
 
+    /// Keeps a chat for the agent, as one that a chat started has.
     fn call(&self, method: &str, params: &Value) -> Value {
         let request = json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params });
         let answer = self.supervisor.handle_request(&request).expect("an answer");
@@ -228,6 +229,52 @@ fn earlier_reviews_count_and_conflicts_stop_the_proof() {
     assert_eq!(gates["kind"], "risk", "{gates}");
     assert!(body(&gates).contains("src/lib.rs: "), "{gates}");
     assert!(fx.data.path().exists());
+}
+
+/// Harness #55 went to a pull request, so the project's folder lacks it. The
+/// next work of the same chat uses it, and is proven with it. Once the folder
+/// has it, after a merge and a pull, it doesn't count twice.
+#[test]
+fn code_in_the_chats_pull_request_counts() {
+    if !service::is_there("review_proofs_joined") {
+        return;
+    }
+    let fx = Fixture::new();
+    fx.user_is_done(&Value::Null);
+    write(&fx.worktree, "src/lib.rs", SANDBOX_55);
+    let first = fx.prepare(None);
+    assert_eq!(first["pullRequest"], Value::Null);
+    let sent = json!({
+        "branch": "ruvi/bubblewrap", "commit": "c".repeat(40), "ticket": "t-1",
+        "files": [{ "path": "src/lib.rs", "before": SANDBOX_BEFORE, "after": SANDBOX_55 }],
+    });
+    let params = json!({
+        "repoPath": fx.repo.path(), "id": fx.id, "head": first["head"], "pullRequest": sent,
+    });
+    fx.call("chat/reviewed", &params);
+    let bench = BENCH_58.replace(
+        "IndexerSandbox {\n",
+        "IndexerSandbox {\n        bubblewrap: String::new(),\n",
+    );
+    write(&fx.worktree, "benches/cartography.rs", &bench);
+    let second = fx.prepare(None);
+    assert_eq!(second["pullRequest"], sent);
+    let gates = fx.gates(&second, &json!([]));
+    assert_eq!(gates["kind"], "tip", "{gates}");
+
+    // The user's own edit elsewhere in that file stays theirs.
+    let mine = format!("{SANDBOX_BEFORE}\n/// Mine.\npub struct Mine;\n");
+    fx.user_writes("src/lib.rs", &mine);
+    assert_eq!(fx.prepare(None)["pullRequest"], sent);
+    let gates = fx.gates(&second, &json!([]));
+    assert_eq!(gates["kind"], "tip", "{gates}");
+
+    let merged = format!("{SANDBOX_55}\n/// Mine.\npub struct Mine;\n");
+    fx.user_writes("src/lib.rs", &merged);
+    let gates = fx.gates(&second, &json!([]));
+    assert_eq!(gates["kind"], "tip", "{gates}");
+    assert_eq!(fx.prepare(None)["pullRequest"]["files"], json!([]));
+    assert_eq!(fx.prepare(None)["pullRequest"], Value::Null);
 }
 
 /// The user rejected the first version, and the agent did the lines again:

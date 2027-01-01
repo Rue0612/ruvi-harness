@@ -16,9 +16,11 @@ use ruvi_plugin_sdk::tokio::host::Host;
 use serde_json::{Value, json};
 
 use crate::outcome::Outcomes;
-use crate::review::{Review, Work, point_into};
+use crate::review::{Review, Work};
 use crate::review_accepted::Accepted;
 use crate::review_checks::Checks;
+use crate::review_points::point_into;
+use crate::review_pull_text::Pull;
 
 /// Daemon method that runs the proofs.
 const REVIEW_PROOFS: &str = "review/proofs";
@@ -56,6 +58,8 @@ pub(crate) struct OpenedReview {
     pub outcomes: Outcomes,
     /// The maps that can test their tests.
     pub checks: Checks,
+    /// Its pull request.
+    pub pull: Pull,
 }
 
 /// Runs the proofs of `opened` as `run`: the nodes to add to its walkthrough, and the

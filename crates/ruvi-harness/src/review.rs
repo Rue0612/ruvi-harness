@@ -10,28 +10,28 @@
 //! agent's branch. A file the agent deleted is proposed as a
 //! deletion while the user's copy is the one the agent started from.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::fmt::Write as _;
 use std::path::Path;
 use std::sync::Arc;
 
 use crate::daemon::DaemonClient;
-use ruvi_harnessd::join::MarkedSymbol;
+use ruvi_harnessd::chats::sent::SentCode;
 #[cfg(test)]
 use ruvi_harnessd::review::{MAX_REVIEW_BYTES, text_sha256};
-use ruvi_harnessd::walkthrough::{MAX_NODE_BODY_CHARS, clip, file_node_id, symbol_node_id};
 use ruvi_harnessd::worktrees::BRANCH_PREFIX;
 #[cfg(test)]
 use ruvi_plugin_sdk::protocol::Position;
-use ruvi_plugin_sdk::protocol::methods;
+use ruvi_plugin_sdk::protocol::{PULL_REQUEST_REFUSED, methods};
 use ruvi_plugin_sdk::tokio::host::{Host, HostError};
 use serde_json::{Value, json};
 
 use crate::chat::Target;
-use crate::review_delete::GOES;
 pub use crate::review_heads::Reviews;
 use crate::review_io;
+use crate::review_points::point_into;
 use crate::review_proofs::OpenedReview;
+use crate::review_pull_text::Pull;
 use crate::review_rejoin::nothing_in;
 pub(crate) use crate::review_wire::{
     Change, Current, JoinFileResult, JoinResponse, OpenBuffer, Opened, Plan, Prepared, Review,
@@ -40,7 +40,6 @@ pub(crate) use crate::review_wire::{
 pub(crate) use crate::review_wire::{
     LeftOut, PROPOSE_BUDGET_BYTES, Skipped, end_of, json_byte_len,
 };
-use crate::review_words::with_line;
 
 /// The daemon's `writePolicy` under which a turn ends in a review.
 pub(crate) const REVIEW_POLICY: &str = "review";
@@ -50,6 +49,9 @@ const REVIEW_TITLE_PREFIX: &str = "Review";
 const NOTHING_LEFT: &str = "nothing left to apply";
 /// Said when the user's files already have all that a turn changed.
 const NOTHING_NEW: &str = "Nothing changed: your files already have this work.";
+/// The same when it is the chat's pull request that has it.
+const NOTHING_NEW_THERE: &str =
+    "Nothing changed: the pull request of this chat already has this work.";
 /// Said of such work while an open review changes the same files.
 const NOTHING_YET: &str = "Your files already have this work. It waits here because an open \
     review changes the same files: if you accept that one, this one shows the difference.";
@@ -72,7 +74,7 @@ pub async fn after_turn(
     opened: impl FnOnce(u64, String) + Send,
     again: bool,
 ) -> Result<Option<String>, String> {
-    let since = reviews.since(target);
+    let (since, added) = (reviews.since(target), reviews.sent.added(target));
     let prepared = {
         let target = target.clone();
         tokio::task::spawn_blocking(move || prepare(&target, since))
@@ -85,6 +87,9 @@ pub async fn after_turn(
         plan,
         walkthrough,
         explain,
+        title,
+        of_team,
+        pull_request,
     } = match prepared {
         PrepareOutcome::Prepared(prepared) => *prepared,
         PrepareOutcome::UnsupportedPolicy(policy) => {
@@ -95,6 +100,7 @@ pub async fn after_turn(
             )));
         }
     };
+    reviews.sent.prepared(target, added, pull_request);
     if plan.is_empty() {
         reviews.reviewed(target, head).await;
         return Ok(None);
@@ -104,31 +110,29 @@ pub async fn after_turn(
         base,
         head,
         plan,
+        title,
+        of_team,
     });
     // Read before the files: a review that ends meanwhile still counts.
     let also_changed = reviews.tests.also_changed(&work);
-    let mut review = assemble_review(host, &work).await?;
-    let mut changes = review.proposed.clone();
-    if changes.is_empty() {
-        let mut same = review.gone.iter().map(|(path, _)| path);
-        review.waits = same.any(|path| also_changed.contains(path));
-        if !review.waits {
+    let mut on = reviews.sent.of(target);
+    let (shown, review, pull) = loop {
+        let (review, changes) = to_show(host, &work, on.as_ref(), &also_changed).await?;
+        if changes.is_empty() {
             reviews.reviewed(target, work.head.clone()).await;
             return Ok(work.summary(&review));
         }
-        changes = nothing_in(&work, review.gone.iter().map(|(path, _)| path));
-    }
-    let shown: Opened = host
-        .request(
-            methods::REVIEW_PROPOSE,
-            &json!({
-                "title": format!("{REVIEW_TITLE_PREFIX} {}", target.id),
-                "description": work.summary(&review),
-                "changes": changes,
-            }),
-        )
-        .await
-        .map_err(|err| err.message)?;
+        let mut pull = Pull {
+            on: on.take(),
+            sent: reviews.sent.clone(),
+            ..Pull::default()
+        };
+        match propose(host, &work, &review, &changes, &mut pull).await {
+            // The review is on the user's files then, as without one.
+            Err(err) if err.code == PULL_REQUEST_REFUSED && pull.on.is_some() => {}
+            shown => break (shown.map_err(|err| err.message)?, review, pull),
+        }
+    };
     let note = work.note(shown.review, &review);
     reviews.tests.opened(OpenedReview {
         work: Arc::clone(&work),
@@ -139,6 +143,7 @@ pub async fn after_turn(
         accepted: reviews.accepted.clone(),
         outcomes: reviews.outcomes.clone(),
         checks: reviews.checks.clone(),
+        pull,
     });
     let head = work.head.clone();
     reviews
@@ -167,6 +172,48 @@ pub async fn after_turn(
     }
 }
 
+/// The review of `work` and the changes Ruvi shows for it: none when the user
+/// has it all already, unless a review that changes a file of `also_changed`
+/// may end that.
+async fn to_show(
+    host: &Host,
+    work: &Work,
+    on: Option<&SentCode>,
+    also_changed: &BTreeSet<String>,
+) -> Result<(Review, Vec<Value>), String> {
+    let mut review = assemble_review(host, work, on).await?;
+    if !review.proposed.is_empty() {
+        let changes = review.proposed.clone();
+        return Ok((review, changes));
+    }
+    let same = review.gone.iter().map(|(path, _)| path);
+    review.waits = same.clone().any(|path| also_changed.contains(path));
+    let changes = if review.waits {
+        nothing_in(work, same, on)
+    } else {
+        Vec::new()
+    };
+    Ok((review, changes))
+}
+
+/// Opens `review` in Ruvi with `changes`, on what `pull` has.
+async fn propose(
+    host: &Host,
+    work: &Work,
+    review: &Review,
+    changes: &[Value],
+    pull: &mut Pull,
+) -> Result<Opened, HostError> {
+    pull.told = pull.wire(work, &[]);
+    let params = json!({
+        "title": format!("{REVIEW_TITLE_PREFIX} {}", work.target.id),
+        "description": work.summary(review),
+        "changes": changes,
+        "pullRequest": pull.told,
+    });
+    host.request(methods::REVIEW_PROPOSE, &params).await
+}
+
 /// The agent's commits a review is about, and what they changed.
 pub(crate) struct Work {
     pub target: Target,
@@ -174,6 +221,10 @@ pub(crate) struct Work {
     pub base: String,
     pub head: String,
     pub plan: Plan,
+    /// What the user asked the agent's chat for first.
+    pub title: Option<String>,
+    /// Whether the agent does a task of a team.
+    pub of_team: bool,
 }
 
 impl Work {
@@ -191,7 +242,14 @@ impl Work {
         } else if review.waits {
             Some(NOTHING_YET.to_owned())
         } else {
-            rest.is_none().then(|| NOTHING_NEW.to_owned())
+            let mut gone = review.gone.iter();
+            let there = gone.all(|(path, _)| review.from_pull.contains(path));
+            let nothing = if there {
+                NOTHING_NEW_THERE
+            } else {
+                NOTHING_NEW
+            };
+            rest.is_none().then(|| nothing.to_owned())
         };
         let parts: Vec<String> = test.into_iter().chain(rest).chain(nothing).collect();
         (!parts.is_empty()).then(|| parts.join("\n\n"))
@@ -217,15 +275,22 @@ pub(crate) fn nodes_of(flow: &Value) -> Vec<Value> {
     flow["nodes"].as_array().cloned().unwrap_or_default()
 }
 
-/// What `work` proposes on the user's files as they are now: inspects open
+/// What `work` proposes on the user's files as they are now, or for the files
+/// in `sent` on what the chat's pull request has: inspects open
 /// buffers/disk for each changed file, sends diverged files through `review/join`, and returns the populated [`Review`].
-pub(crate) async fn assemble_review(host: &Host, work: &Work) -> Result<Review, String> {
+pub(crate) async fn assemble_review(
+    host: &Host,
+    work: &Work,
+    sent: Option<&SentCode>,
+) -> Result<Review, String> {
     let target = &work.target;
     let buffers = open_buffers(host).await.map_err(|err| err.message)?;
     let changes = work.plan.changes.clone();
     let non_delete_paths: Vec<String> = changes
         .iter()
-        .filter(|change| !change.delete)
+        .filter(|change| {
+            !change.delete && sent.is_none_or(|sent| sent.file(&change.path).is_none())
+        })
         .map(|change| change.path.clone())
         .collect();
     let currents = if non_delete_paths.is_empty() {
@@ -241,16 +306,29 @@ pub(crate) async fn assemble_review(host: &Host, work: &Work) -> Result<Review, 
     };
     let root = target.project_root.clone();
     let left_out = work.plan.left_out.clone();
+    let solving = sent.map(|sent| sent.solving.clone()).unwrap_or_default();
+    let sent = sent.cloned();
     let (mut review, diverged) = tokio::task::spawn_blocking(move || {
         let mut review = Review::default();
         let mut diverged = Vec::new();
         let mut currents = currents.into_iter();
         for change in changes {
+            let there = sent.as_ref().and_then(|sent| sent.file(&change.path));
             if change.delete {
-                review.add_deletion(&root, &buffers, change);
+                match there {
+                    Some(file) => {
+                        review.add_deletion_on_pull(&root, change, file.after.as_deref());
+                    }
+                    None => review.add_deletion(&root, &buffers, change),
+                }
                 continue;
             }
-            let current = currents.next().unwrap_or(Current::Unreadable);
+            let current = if let Some(file) = there {
+                review.from_pull.insert(change.path.clone());
+                Current::of(file.after.clone())
+            } else {
+                currents.next().unwrap_or(Current::Unreadable)
+            };
             let text = change.text.as_deref();
             if text.is_some_and(|text| review.has_already(&change.path, &current, text)) {
                 continue;
@@ -274,6 +352,10 @@ pub(crate) async fn assemble_review(host: &Host, work: &Work) -> Result<Review, 
         .map_err(|err| err.to_string())?;
     }
     review.left_out(left_out);
+    let solving = solving.into_iter();
+    review.solves = solving
+        .filter(|path| review.proposed_paths.contains(path))
+        .collect();
     Ok(review)
 }
 
@@ -318,86 +400,6 @@ fn apply_joined(
             review.join_failed = Some(err);
         }
     }
-}
-
-/// Points the walkthrough's review targets into review `id`. A node whose
-/// file is not in the review loses its target and says why. Dual-edited symbols
-/// (or file-level nodes for dual-edited files) are escalated to `risk`.
-pub(crate) fn point_into(flow: &mut Value, id: &Value, review: &Review) {
-    let Some(nodes) = flow["nodes"].as_array_mut() else {
-        return;
-    };
-    for node in nodes {
-        if node["target"]["kind"] != "review" {
-            continue;
-        }
-        let file = node["target"]["file"]
-            .as_str()
-            .unwrap_or_default()
-            .to_owned();
-        if review.proposed_paths.contains(&file) {
-            node["target"]["review"] = id.clone();
-            if let Some(symbols) = review.both_sides.get(&file) {
-                mark_both_sides(node, &file, symbols);
-            }
-            if review.deletions.contains(&file) {
-                add_to_body(node, GOES);
-            }
-            continue;
-        }
-        let gone = review.gone.iter().find(|(path, _)| *path == file);
-        if let Some((_, why)) = gone.filter(|_| review.waits) {
-            // The review has the file, with nothing to change.
-            node["target"]["review"] = id.clone();
-            add_to_body(node, &format!("Nothing to change now: {why}."));
-            continue;
-        }
-        let why = review
-            .held
-            .iter()
-            .chain(gone)
-            .find(|(path, _)| *path == file)
-            .map_or("not proposed", |(_, why)| why.as_str());
-        add_to_body(node, &format!("Not in the review: {why}."));
-        node["target"] = json!({ "kind": "none" });
-    }
-}
-
-/// Escalates a walkthrough node to `risk` when it represents a dual-edited
-/// symbol (or a collapsed file node containing dual-edited symbols).
-fn mark_both_sides(node: &mut Value, file: &str, symbols: &[MarkedSymbol]) {
-    let node_id = node["id"].as_str().unwrap_or_default();
-    let is_node = |symbol: &MarkedSymbol| symbol_node_id(&symbol.key(file)) == node_id;
-    let detail = if symbols.iter().any(is_node) {
-        "Both sides changed this symbol.".to_owned()
-    } else if node_id != file_node_id(file) {
-        return;
-    } else {
-        let names = symbols
-            .iter()
-            .map(|sym| sym.qualname.as_str())
-            .collect::<Vec<_>>()
-            .join(", ");
-        format!("Both sides changed: {names}.")
-    };
-    node["kind"] = json!("risk");
-    let has_risk = node["tags"]
-        .as_array()
-        .is_some_and(|tags| tags.iter().any(|tag| tag == "risk"));
-    if !has_risk {
-        if let Some(tags) = node["tags"].as_array_mut() {
-            tags.push(json!("risk"));
-        } else {
-            node["tags"] = json!(["risk"]);
-        }
-    }
-    add_to_body(node, &detail);
-}
-
-/// Adds `line` to what `node` says.
-fn add_to_body(node: &mut Value, line: &str) {
-    let body = node["body"].as_str().unwrap_or_default();
-    node["body"] = json!(clip(&with_line(body, line), MAX_NODE_BODY_CHARS));
 }
 
 /// Result of checking `daemon/status` and calling `review/prepare`.

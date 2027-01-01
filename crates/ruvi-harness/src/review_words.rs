@@ -5,6 +5,7 @@
 use std::collections::BTreeMap;
 
 use crate::daemon::DaemonClient;
+use ruvi_harnessd::explain::words::{PULL_TEXT_ID, PULL_TITLE_ID};
 use ruvi_harnessd::proofs::PROOFS_TAG;
 use ruvi_harnessd::walkthrough::{MAX_NODE_BODY_CHARS, SUMMARY_NODE_ID, clip};
 use serde_json::{Value, json};
@@ -31,19 +32,27 @@ pub(crate) struct Words {
     by_node: BTreeMap<String, String>,
     /// What the review's block in the chat says of it, if anything.
     pub note: Option<String>,
+    /// The title and the text of the review's pull request.
+    pub pull_title: Option<String>,
+    pub pull_text: Option<String>,
 }
 
 /// Asks the agent of `opened` about its nodes, or with `kept_only` only for
 /// what it wrote before. A failure is a note: the map has its facts anyway.
 pub(crate) async fn ask(opened: &OpenedReview, kept_only: bool) -> Words {
     let work = &opened.work;
+    let mut nodes = questions(&opened.raw_nodes);
+    if !work.of_team && !nodes.is_empty() {
+        let extra = [PULL_TITLE_ID, PULL_TEXT_ID];
+        nodes.extend(extra.map(|id| json!({ "id": id, "title": id })));
+    }
     let socket = work.target.socket.clone();
     let params = json!({
         "repoPath": work.target.project_root,
         "id": work.target.id,
         "base": work.base,
         "head": work.head,
-        "nodes": questions(&opened.raw_nodes),
+        "nodes": nodes,
         "keptOnly": kept_only,
     });
     let call = move || DaemonClient::new(socket).call(REVIEW_WORDS, &params);
@@ -52,7 +61,7 @@ pub(crate) async fn ask(opened: &OpenedReview, kept_only: bool) -> Words {
         Ok(Err(err)) => return no_words(&err.to_string()),
         Err(err) => return no_words(&err.to_string()),
     };
-    let by_node: BTreeMap<String, String> =
+    let mut by_node: BTreeMap<String, String> =
         serde_json::from_value(answer["words"].clone()).unwrap_or_default();
     let spend = turn_spend(&answer["turnUsage"]);
     let note = match (by_node.is_empty(), spend) {
@@ -61,13 +70,22 @@ pub(crate) async fn ask(opened: &OpenedReview, kept_only: bool) -> Words {
         (false, None) => Some("Explained by the agent".to_owned()),
         (false, Some(spend)) => Some(format!("Explained by the agent · {spend}")),
     };
-    Words { by_node, note }
+    let mut pull = |id| by_node.remove(id).map(|text: String| one_line(&text));
+    let (pull_title, pull_text) = (pull(PULL_TITLE_ID), pull(PULL_TEXT_ID));
+    Words {
+        by_node,
+        note,
+        pull_title,
+        pull_text,
+    }
 }
 
 fn no_words(why: &str) -> Words {
     Words {
         by_node: BTreeMap::new(),
         note: Some(format!("Not explained by the agent: {}", clean(why))),
+        pull_title: None,
+        pull_text: None,
     }
 }
 
@@ -116,6 +134,10 @@ pub(crate) fn with_line(body: &str, line: &str) -> String {
     format!("{body}{gap}{line}")
 }
 
+fn one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 /// `body` with the checked fact `line` after it. When a node has no room for
 /// both, what the agent says is cut, and the facts stay.
 pub(crate) fn with_fact(body: &str, line: &str) -> String {
@@ -160,7 +182,7 @@ pub(crate) fn with_found(body: &str, found: &str) -> String {
 
 /// What the agent says, cut to the room `facts` leave in a node, then them.
 fn with_words(text: &str, facts: String) -> String {
-    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let text = one_line(text);
     let after = if facts.is_empty() {
         String::new()
     } else {

@@ -8,6 +8,7 @@ use ruvi_harnessd::socket::{DEFAULT_SOCKET_NAME, DaemonSocket};
 use tokio::sync::mpsc;
 
 use super::*;
+use crate::review_delete::GOES;
 
 const ROOT: &str = "/p";
 const OLD: &str = "fn a() {}\n";
@@ -118,6 +119,16 @@ fn a_review_without_held_files_has_no_summary() {
     assert_eq!(review.summary("b", &Skipped::default()), None);
 }
 
+/// More of a file shows than the last review left, so the user reads why.
+#[test]
+fn a_review_that_solves_a_pull_request_says_so() {
+    let mut review = Review::default();
+    review.solves = vec!["a.rs".to_owned(), "b.rs".to_owned()];
+    let said = review.summary("b", &Skipped::default()).unwrap();
+    assert!(said.starts_with("The pull request of this chat didn't fit"));
+    assert!(said.ends_with("solves it in: a.rs, b.rs"), "{said}");
+}
+
 #[test]
 fn the_review_says_which_file_is_the_test_that_judged_the_work() {
     let mut review = Review::default();
@@ -126,6 +137,8 @@ fn the_review_says_which_file_is_the_test_that_judged_the_work() {
         base: "b".repeat(40),
         head: "h".repeat(40),
         plan: serde_json::from_value(json!({ "judgingTest": "tests/a.rs" })).unwrap(),
+        title: None,
+        of_team: false,
     };
     assert_eq!(work.summary(&review), None, "you have it already");
     let test = write("tests/a.rs", None, NEW);
@@ -332,6 +345,24 @@ async fn other_write_policies_emit_a_visible_notice_and_open_no_review() {
     assert!(notice.contains("ruvi/agent/a-1"), "{notice}");
     assert_eq!(served.join().unwrap(), None);
     assert_eq!(reviews.since(&target), None);
+}
+
+/// A file of the chat's pull request starts from the text it has there, or
+/// from no file when it was deleted there.
+#[test]
+fn a_file_of_the_pull_request_says_what_it_starts_from() {
+    let mut review = Review::default();
+    review.from_pull = ["a.rs", "b.rs"].map(str::to_owned).into();
+    add(&mut review, write("a.rs", Some(OLD), NEW), on_disk(OLD));
+    add(&mut review, write("b.rs", None, NEW), Current::Missing);
+    add(&mut review, write("c.rs", Some(OLD), NEW), on_disk(OLD));
+    let bases: Vec<_> = review
+        .proposed
+        .iter()
+        .map(|file| file.get("base"))
+        .collect();
+    let (text, none) = (json!({ "text": OLD }), json!({}));
+    assert_eq!(bases, [Some(&text), Some(&none), None]);
 }
 
 #[tokio::test]

@@ -161,6 +161,21 @@ impl WorktreeStore {
         Ok(tree(one)? == tree(other)?)
     }
 
+    /// What changed from the commit `one` to `other`, as `git diff` shows it.
+    ///
+    /// # Errors
+    /// When git fails.
+    pub fn change_between(&self, one: &str, other: &str) -> Result<String, WorktreeError> {
+        let plain = [
+            "--no-ext-diff",
+            "--no-textconv",
+            "--no-color",
+            "--no-renames",
+        ];
+        let args = [&["diff"], &plain[..], &["--end-of-options", one, other]].concat();
+        Ok(self.repo().run(&args)?)
+    }
+
     /// Whether `branch` has work of its own that `known`, a commit, does not
     /// have. Accepted code is the user's already.
     ///

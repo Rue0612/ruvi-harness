@@ -2,6 +2,7 @@
 //! the agent's work joined in (`docs/collective-design.md` §8, decision
 //! 0029).
 
+use crate::agent_accepted::AcceptedFile;
 use crate::git_reader::{ObjectId, ObjectReader};
 use crate::join::{JoinOutcome, describe_hold_reason};
 use crate::supervisor::{REVIEW_ERROR, RpcError, Supervisor, WORKTREE_ERROR, err_code};
@@ -23,6 +24,8 @@ pub(crate) struct Work<'a> {
     pub base: &'a str,
     /// Where it ends.
     pub head: &'a str,
+    /// What a pull request of the agent's chat has and the user's files lack.
+    pub sent: &'a [AcceptedFile],
 }
 
 /// The two versions the proofs compare, as commits of the copy.
@@ -39,7 +42,7 @@ pub(crate) type Held = (String, String);
 
 impl Supervisor {
     /// Copies the user's files into `photo`, with `open` in place of what is
-    /// on disk, and joins `work` to them. When a file can't be joined there
+    /// on disk and with what a pull request has, and joins `work` to them. When a file can't be joined there
     /// is nothing whole to test: answers those files instead.
     pub(crate) fn join_with_files<R: ObjectReader>(
         &self,
@@ -55,6 +58,10 @@ impl Supervisor {
         let files = photo
             .take(open, &ignored, &self.config.identity())
             .map_err(err_code(WORKTREE_ERROR))?;
+        let files = match self.with_sent(photo, joiner, files, work.sent)? {
+            Ok(files) => files,
+            Err(held) => return Ok(Err(held)),
+        };
         let before = if work.done == work.base {
             files.clone()
         } else {

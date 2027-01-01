@@ -120,9 +120,12 @@ mod review_heads;
 #[cfg(unix)]
 mod review_io;
 mod review_mutants;
+mod review_points;
 mod review_proofs;
+mod review_pull_text;
 mod review_rejoin;
 mod review_search;
+mod review_sent;
 mod review_share;
 mod review_stop;
 #[cfg(unix)]

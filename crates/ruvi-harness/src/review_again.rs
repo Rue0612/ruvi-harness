@@ -15,15 +15,16 @@ use tokio::sync::Mutex as Turn;
 
 use crate::review::Work;
 use crate::review_heads::{Agent, lock};
-#[cfg(test)]
-use crate::review_proofs::AGAIN_TITLE;
 use crate::review_proofs::{OpenedReview, PROOF_RETRY_ACTION_ID, again_node, proof_change, prove};
 use crate::review_rejoin::{
     REJOIN_ACTION_ID, RejoinOutcome, StaleReason, apply_opened_change, clear_stale_ui, flow_update,
     nodes_patch, rejoin, replace_opened, show_stale,
 };
+use crate::review_sent::went_to_pull_request;
 use crate::review_stop::{new_run, stop, stop_if_outdated};
-use crate::review_words::{WRITING, ask};
+
+#[path = "review_again_pull.rs"]
+mod pull;
 
 /// One open review.
 struct Waiting {
@@ -113,31 +114,14 @@ impl Tests {
             let opened = Arc::make_mut(&mut waiting.opened);
             (opened.raw_nodes, opened.nodes) = (raw_nodes, nodes);
         }
+        self.tell_pull_request(host, review);
         self.test(host, review);
     }
 
-    /// Has the agent of `review` explain its work on its map, or with
-    /// `kept_only` shows what it explained before.
-    pub(crate) fn explain(&self, host: &Host, review: u64, kept_only: bool) {
-        let Some(opened) = self.waiting(review) else {
-            return;
-        };
-        if !kept_only {
-            opened.outcomes.explained(review, Some(WRITING.to_owned()));
-        }
-        let (tests, host) = (self.clone(), host.clone());
-        tokio::spawn(async move {
-            let words = ask(&opened, kept_only).await;
-            opened.outcomes.explained(review, words.note.clone());
-            tests
-                .show_nodes(&host, review, false, |now| words.add_to(&mut now.raw_nodes))
-                .await;
-        });
-    }
-
     /// Takes the `review/resolved` of `agent`'s `review` and returns the
-    /// reviews it touches: all of the project when code was accepted, and
-    /// otherwise the agent's later ones, which counted on this one.
+    /// reviews it touches: all of the project when code was accepted, all of
+    /// the agent's when that went to a pull request, and otherwise the
+    /// agent's later ones, which counted on this one.
     pub(crate) fn ended(&self, agent: Agent, review: u64, params: &Value) -> Vec<u64> {
         let agent = resolve(agent);
         let mut state = lock(&self.0);
@@ -149,11 +133,14 @@ impl Tests {
             .into_iter()
             .flatten()
             .any(|file| file["acceptedHunks"].as_u64().is_some_and(|n| n > 0));
+        let sent = went_to_pull_request(params);
+        let accepted = accepted && !sent;
         if accepted {
             state.accepted.insert(review, agent.0.clone());
         }
         let touched = state.open.iter().filter(|(id, other)| {
-            (accepted && other.agent.0 == agent.0) || (other.agent == agent && **id > review)
+            (accepted && other.agent.0 == agent.0)
+                || (other.agent == agent && (sent || **id > review))
         });
         touched.map(|(id, _)| *id).collect()
     }
@@ -268,6 +255,7 @@ impl Tests {
                     let id = joined.review;
                     self.show_nodes(host, id, true, |now| replace_opened(now, *joined))
                         .await;
+                    self.tell_pull_request(host, id);
                     false
                 }
                 RejoinOutcome::Unchanged => {
@@ -406,8 +394,10 @@ impl Tests {
                 let Some(gone) = self.show(review, &nodes) else {
                     return;
                 };
+                self.tested_with(review, &nodes);
                 let change = proof_change(&opened, &flow, nodes, &groups, gone);
                 flow_update(host, &flow, &change).await;
+                self.tell_pull_request(host, review);
             }
             if self.tested(review, wanted) {
                 return;

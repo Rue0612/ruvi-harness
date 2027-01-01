@@ -243,6 +243,7 @@ impl Supervisor {
             .review_range(&agent.id)
             .map_err(err_code(WORKTREE_ERROR))?;
         let done = self.done_before(&store, &agent.id, &range, base.as_str())?;
+        let sent = self.sent_files(&store, &agent.id);
         let photo =
             Photo::new(&store, &look, &[], head.as_str()).map_err(err_code(WORKTREE_ERROR))?;
         let work = Work {
@@ -250,6 +251,7 @@ impl Supervisor {
             done: &done,
             base: base.as_str(),
             head: head.as_str(),
+            sent: &sent,
         };
         let joined = self.joined_trees(&photo, &review.open, &work)?;
         Ok(stop_unless(&dir, run, joined.ok().map(|j| j.trees)))

@@ -24,8 +24,10 @@ pub(super) enum Call {
     Words(Asked),
     /// `review/proofs_stop`, with its params.
     Stop(Value),
-    /// `chat/reviewed`.
-    Saved,
+    /// `chat/reviewed`, and what it says of a pull request.
+    Saved(Value),
+    /// `agent/accepted`.
+    Accepted,
 }
 
 pub(super) fn daemon(dir: &Path) -> UnboundedReceiver<Call> {
@@ -89,8 +91,11 @@ pub(super) fn daemon(dir: &Path) -> UnboundedReceiver<Call> {
                 } else if request["method"] == "review/proofs_stop" {
                     let _ = tx.send(Call::Stop(params.clone()));
                     json!({ "stopped": true })
+                } else if request["method"] == "agent/accepted" {
+                    let _ = tx.send(Call::Accepted);
+                    json!({})
                 } else {
-                    let _ = tx.send(Call::Saved);
+                    let _ = tx.send(Call::Saved(params["pullRequest"].clone()));
                     json!({})
                 };
                 let reply = json!({ "jsonrpc": "2.0", "id": request["id"], "result": result });

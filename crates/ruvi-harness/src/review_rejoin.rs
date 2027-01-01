@@ -4,6 +4,7 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
+use ruvi_harnessd::chats::sent::SentCode;
 use ruvi_harnessd::hidden_chars::show_hidden;
 use ruvi_harnessd::walkthrough::{MAX_NODE_BODY_CHARS, clip};
 use ruvi_harnessd::worktrees::BRANCH_PREFIX;
@@ -12,9 +13,11 @@ use serde_json::{Value, json};
 
 use ruvi_plugin_sdk::protocol::{Level, STALE_VERSION, methods};
 
-use crate::review::{Review, Work, assemble_review, nodes_of, point_into};
+use crate::review::{Review, Work, assemble_review, nodes_of};
+use crate::review_points::point_into;
 use crate::review_proofs::OpenedReview;
-use crate::review_wire::worktree;
+use crate::review_pull_text::Pull;
+use crate::review_wire::{base, worktree};
 
 /// How often a join starts over because the user was typing in the file.
 const MAX_TRIES: usize = 3;
@@ -54,7 +57,8 @@ pub(crate) enum StaleReason {
 pub(crate) async fn rejoin(host: &Host, opened: &OpenedReview) -> RejoinOutcome {
     let mut tries = 1;
     loop {
-        let files = match assemble_review(host, &opened.work).await {
+        let on = opened.pull.sent.of(&opened.work.target);
+        let files = match assemble_review(host, &opened.work, on.as_ref()).await {
             Ok(files) => files,
             Err(err) => return RejoinOutcome::Failed(err),
         };
@@ -62,7 +66,7 @@ pub(crate) async fn rejoin(host: &Host, opened: &OpenedReview) -> RejoinOutcome 
             // Without the join the agent's changes would vanish from the tab.
             return RejoinOutcome::Failed(err);
         }
-        if is_as_before(&opened.files, &files) {
+        if is_as_before(&opened.files, &files) && on == opened.pull.on {
             return RejoinOutcome::Unchanged;
         }
         // What the user has already is not held.
@@ -76,15 +80,26 @@ pub(crate) async fn rejoin(host: &Host, opened: &OpenedReview) -> RejoinOutcome 
         let changes = if !files.proposed.is_empty() {
             files.proposed.clone()
         } else if opened.files.proposed.is_empty() {
-            nothing_in(&opened.work, files.gone.iter().map(|(path, _)| path))
+            let gone = files.gone.iter().map(|(path, _)| path);
+            nothing_in(&opened.work, gone, on.as_ref())
         } else {
             // Ruvi can't show a review of no file, nor close one.
-            nothing_in(&opened.work, opened.files.proposed_paths.iter())
+            nothing_in(
+                &opened.work,
+                opened.files.proposed_paths.iter(),
+                on.as_ref(),
+            )
         };
+        let mut pull = Pull {
+            on,
+            ..opened.pull.clone()
+        };
+        pull.told = pull.wire(&opened.work, &opened.nodes);
         let update = json!({
             "review": opened.review,
             "description": opened.work.summary(&files).unwrap_or_default(),
             "changes": changes,
+            "pullRequest": pull.told,
         });
         match host
             .request::<_, Value>(methods::REVIEW_UPDATE, &update)
@@ -93,6 +108,7 @@ pub(crate) async fn rejoin(host: &Host, opened: &OpenedReview) -> RejoinOutcome 
             Ok(_) => {
                 let joined = OpenedReview {
                     files,
+                    pull,
                     ..opened.clone()
                 };
                 if all_held {
@@ -116,11 +132,22 @@ fn is_as_before(before: &Review, now: &Review) -> bool {
 }
 
 /// Changes that propose nothing for each of `paths` in the review of `work`:
-/// its description says why, and the user can end it.
-pub(crate) fn nothing_in<'a>(work: &Work, paths: impl Iterator<Item = &'a String>) -> Vec<Value> {
+/// its description says why, and the user can end it. A file that `on` has
+/// starts from there.
+pub(crate) fn nothing_in<'a>(
+    work: &Work,
+    paths: impl Iterator<Item = &'a String>,
+    on: Option<&SentCode>,
+) -> Vec<Value> {
     let root = &work.target.project_root;
     paths
-        .map(|path| json!({ "path": root.join(path), "edits": [] }))
+        .map(|path| {
+            let mut change = json!({ "path": root.join(path), "edits": [] });
+            if let Some(file) = on.and_then(|on| on.file(path)) {
+                change["base"] = base(file.after.as_deref());
+            }
+            change
+        })
         .collect()
 }
 
@@ -290,11 +317,18 @@ pub(crate) async fn show_stale(
     }
 }
 
-/// Replaces `now` with `joined` while keeping `now.raw_nodes`.
+/// Replaces `now` with `joined`, but keeps what the agent explained and the
+/// tests told since the review was read.
 pub(crate) fn replace_opened(now: &mut OpenedReview, joined: OpenedReview) {
     let raw_nodes = std::mem::take(&mut now.raw_nodes);
+    let before = std::mem::take(&mut now.pull);
     *now = joined;
     now.raw_nodes = raw_nodes;
+    now.pull = Pull {
+        on: now.pull.on.take(),
+        told: now.pull.told.take(),
+        ..before
+    };
 }
 
 /// Points `raw_nodes`, as the daemon sent them, into `joined`, and returns

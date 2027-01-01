@@ -45,6 +45,8 @@ fn opened(dir: &Path) -> OpenedReview {
             base: "b".repeat(40),
             head: "h".repeat(40),
             plan: Plan::default(),
+            title: None,
+            of_team: false,
         }),
         review: 5,
         files,
@@ -53,6 +55,7 @@ fn opened(dir: &Path) -> OpenedReview {
         accepted: Accepted::default(),
         outcomes: Outcomes::default(),
         checks: Checks::default(),
+        pull: crate::review_pull_text::Pull::default(),
     }
 }
 
@@ -161,7 +164,7 @@ async fn retry_runs_the_proofs_again() {
     tests.mapped(&host, 5, &json!(42), (Vec::new(), Vec::new()));
 
     // First run fails and upserts `proof-problems`.
-    let first = rx.recv().await.unwrap();
+    let first = flow_update(&mut rx).await;
     assert_eq!(first["method"], methods::UI_FLOW_UPDATE);
     assert_eq!(
         first["params"]["upsertNodes"][0]["id"],
@@ -176,10 +179,10 @@ async fn retry_runs_the_proofs_again() {
         &host,
         &json!({ "flow": 42, "action": PROOF_RETRY_ACTION_ID }),
     );
-    let again = rx.recv().await.unwrap();
+    let again = flow_update(&mut rx).await;
     assert_eq!(again["method"], methods::UI_FLOW_UPDATE);
     host.complete(&json!({ "jsonrpc": "2.0", "id": again["id"], "result": null }));
-    let passed = rx.recv().await.unwrap();
+    let passed = flow_update(&mut rx).await;
     assert_eq!(passed["method"], methods::UI_FLOW_UPDATE);
     assert_eq!(
         passed["params"]["removeNodes"],
@@ -188,4 +191,14 @@ async fn retry_runs_the_proofs_again() {
     assert_eq!(passed["params"]["actions"], json!([]));
     host.complete(&json!({ "jsonrpc": "2.0", "id": passed["id"], "result": null }));
     served.join().unwrap();
+}
+
+/// The next update of a map. What Ruvi hears of the pull request is not one.
+async fn flow_update(rx: &mut mpsc::UnboundedReceiver<Value>) -> Value {
+    loop {
+        let sent = rx.recv().await.unwrap();
+        if sent["method"] == methods::UI_FLOW_UPDATE {
+            return sent;
+        }
+    }
 }

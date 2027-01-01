@@ -101,6 +101,8 @@ async fn turn(files: &[(&str, &str)], plan: Value, joined: &'static str, open: V
                 base: "a".repeat(40),
                 head: "b".repeat(40),
                 plan: serde_json::from_value(json!({ "changes": open })).unwrap(),
+                title: None,
+                of_team: false,
             }),
             review: REVIEW - 1,
             files: Review::default(),
@@ -109,6 +111,7 @@ async fn turn(files: &[(&str, &str)], plan: Value, joined: &'static str, open: V
             accepted: reviews.accepted.clone(),
             outcomes: reviews.outcomes.clone(),
             checks: reviews.checks.clone(),
+            pull: Pull::default(),
         });
     }
     let own = (host.clone(), target.clone(), reviews.clone());
@@ -245,7 +248,9 @@ async fn work_that_an_open_review_would_change_is_shown() {
     end.reviews.resolved(&end.host, &accepted);
     let update = loop {
         let request = end.ruvi.recv().await.unwrap();
-        if request["method"] == methods::REVIEW_UPDATE {
+        // One without changes only says what its pull request is called.
+        let of_files = request["params"]["changes"] != json!([]);
+        if request["method"] == methods::REVIEW_UPDATE && of_files {
             break request["params"].clone();
         }
         let result = json!({ "buffers": [] });
@@ -258,4 +263,29 @@ async fn work_that_an_open_review_would_change_is_shown() {
     let elsewhere = json!([change("b.md", Some(ACCEPTED), REJECTED)]);
     let end = turn(&[("a.md", ACCEPTED)], plan, "never joined", elsewhere).await;
     assert_eq!(end.proposed, None);
+}
+
+/// The agent wrote back what the user accepted for the pull request, which
+/// their files don't have.
+#[test]
+fn work_that_the_pull_request_has_is_not_said_to_be_in_the_files() {
+    let mut review = Review::default();
+    review.from_pull.insert("a.md".to_owned());
+    let there = Current::of(Some(ACCEPTED.to_owned()));
+    assert!(review.has_already("a.md", &there, ACCEPTED));
+    let target = Target {
+        id: "a-1".to_owned(),
+        project_root: "/p".into(),
+        socket: Path::new("/p/socket").into(),
+    };
+    let work = Work {
+        target,
+        base: String::new(),
+        head: String::new(),
+        plan: Plan::default(),
+        title: None,
+        of_team: false,
+    };
+    assert_eq!(work.summary(&review).as_deref(), Some(NOTHING_NEW_THERE));
+    assert!(review.gone[0].1.contains("pull request"));
 }

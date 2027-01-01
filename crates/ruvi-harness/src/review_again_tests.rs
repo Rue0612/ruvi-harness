@@ -13,6 +13,8 @@ use crate::chat::Target;
 use crate::review::{Work, assemble_review};
 use crate::review_accepted::Accepted;
 use crate::review_heads::Reviews;
+use crate::review_proofs::AGAIN_TITLE;
+use crate::review_pull_text::Pull;
 
 #[path = "review_again_tests_daemon.rs"]
 mod fake;
@@ -43,6 +45,8 @@ struct Fixture {
     dir: tempfile::TempDir,
     host: Host,
     ruvi: UnboundedReceiver<Value>,
+    /// What Ruvi was told of pull requests.
+    pulls: UnboundedReceiver<Value>,
     calls: UnboundedReceiver<Call>,
     reviews: Reviews,
     /// What the agents change besides `a.rs`.
@@ -56,6 +60,7 @@ impl Fixture {
         let calls = daemon(dir.path());
         let (tx, mut sent) = unbounded_channel::<Value>();
         let (forward, ruvi) = unbounded_channel();
+        let (told, pulls) = unbounded_channel();
         let host = Host::new(tx);
         // Ruvi has no open file; what else it is asked is up to the test.
         let answers = host.clone();
@@ -65,6 +70,14 @@ impl Fixture {
                     answers.complete(&json!({
                         "jsonrpc": "2.0", "id": message["id"], "result": { "buffers": [] },
                     }));
+                } else if message["method"] == methods::REVIEW_UPDATE
+                    && message["params"]["changes"] == json!([])
+                {
+                    // The text of its pull request, which says nothing of files.
+                    answers.complete(&json!({
+                        "jsonrpc": "2.0", "id": message["id"], "result": null,
+                    }));
+                    let _ = told.send(message["params"].clone());
                 } else if forward.send(message).is_err() {
                     return;
                 }
@@ -74,6 +87,7 @@ impl Fixture {
             dir,
             host,
             ruvi,
+            pulls,
             calls,
             reviews: Reviews::default(),
             more: Vec::new(),
@@ -97,8 +111,10 @@ impl Fixture {
             base: format!("base-{review}"),
             head: format!("head-{review}"),
             plan: plan.unwrap(),
+            title: None,
+            of_team: false,
         });
-        let mut files = assemble_review(&self.host, &work).await.unwrap();
+        let mut files = assemble_review(&self.host, &work, None).await.unwrap();
         files.waits = files.proposed.is_empty();
         self.reviews.tests.opened(OpenedReview {
             work: Arc::clone(&work),
@@ -109,11 +125,15 @@ impl Fixture {
             accepted: Accepted::default(),
             outcomes: self.reviews.outcomes.clone(),
             checks: self.reviews.checks.clone(),
+            pull: Pull {
+                sent: self.reviews.sent.clone(),
+                ..Pull::default()
+            },
         });
         self.reviews
             .proposed(&target, review, &work.base, work.head.clone())
             .await;
-        assert!(matches!(self.calls.recv().await, Some(Call::Saved)));
+        assert!(matches!(self.calls.recv().await, Some(Call::Saved(_))));
         let test = json!({ "id": "sym:t", "title": "t", "target": { "kind": "none" } });
         let file = json!({
             "id": "file:a.rs", "title": "a.rs", "body": "Changed.",
@@ -163,7 +183,7 @@ impl Fixture {
                     return asked;
                 }
                 Call::Words(_) => panic!("asked the agent"),
-                Call::Stop(_) | Call::Saved => {}
+                Call::Stop(_) | Call::Saved(_) | Call::Accepted => {}
             }
         }
     }
@@ -193,7 +213,10 @@ impl Fixture {
     async fn quiet(&mut self) {
         tokio::time::sleep(QUIET).await;
         while let Ok(call) = self.calls.try_recv() {
-            assert!(matches!(call, Call::Saved), "tested for nothing");
+            assert!(
+                matches!(call, Call::Saved(_) | Call::Accepted),
+                "tested for nothing"
+            );
         }
         assert!(self.ruvi.try_recv().is_err());
     }
@@ -233,7 +256,7 @@ async fn accepting_one_review_tests_the_other_again() {
 
     fx.end(1, 1);
     // The daemon knows how far the user is before it joins again.
-    assert!(matches!(fx.calls.recv().await, Some(Call::Saved)));
+    assert!(matches!(fx.calls.recv().await, Some(Call::Saved(_))));
     let again = fx.updated(2).await;
     assert_eq!(again["upsertNodes"][0]["id"], GATES_NODE_ID);
     assert_eq!(again["upsertNodes"][0]["title"], AGAIN_TITLE);
@@ -329,37 +352,5 @@ async fn a_closed_map_is_not_tested_and_still_counts_when_accepted() {
     fx.quiet().await;
 }
 
-/// The agent's text comes at any time: it waits for no test, leaves the
-/// tests' nodes alone, and stays when the review is joined again.
-#[tokio::test]
-async fn the_agents_explanation_stays_on_the_map() {
-    let mut fx = Fixture::new();
-    fx.open("a", 1).await;
-    fx.asked(1).await.answer.send(green()).unwrap();
-    fx.updated(1).await;
-    fx.reviews.tests.explain(&fx.host, 1, false);
-    let Some(Call::Words(asked)) = fx.calls.recv().await else {
-        panic!("the agent was not asked");
-    };
-    let words = json!({ "file:a.rs": "Now louder.", "sym:t": "Tests it." });
-    let answer = json!({ "words": words, "turnUsage": null });
-    asked.answer.send(answer).unwrap();
-    let map = fx.updated(1).await;
-    let nodes = map["upsertNodes"].as_array().unwrap();
-    assert_eq!(nodes.len(), 1, "the test's node has its result");
-    assert_eq!(
-        nodes[0]["body"],
-        "The agent says: Now louder.\n\nChecked, not from the agent:\nChanged."
-    );
-    assert_eq!(nodes[0]["target"]["review"], 1);
-
-    std::fs::write(fx.dir.path().join("a.rs"), MOVED).unwrap();
-    fx.reviews.tests.again(&fx.host, &[1]);
-    let update = fx.joined(1).await;
-    fx.host
-        .complete(&json!({ "jsonrpc": "2.0", "id": update["id"], "result": null }));
-    let map = fx.updated(1).await;
-    let body = map["upsertNodes"][0]["body"].as_str().unwrap();
-    assert!(body.contains("The agent says: Now louder."), "{body}");
-    assert!(body.contains("Both sides changed"), "{body}");
-}
+#[path = "review_again_pull_tests.rs"]
+mod pull;
