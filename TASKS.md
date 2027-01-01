@@ -56,7 +56,7 @@ Daemon, three zones, quotas, worktrees, driver agents, tool permission dialog, `
 - [x] Explanations and their cache, in the daemon
 - [x] A call by a name that the standard library has too is not a sure link ([decision 0108](./docs/decisions/0108-a-common-name-proves-no-link.md))
 - [x] Links follow a module's `use`, and a path through a type uses the type ([decision 0109](./docs/decisions/0109-links-through-use-and-types.md))
-- [ ] The review map tells an unsure link from a sure one
+- [x] The review map tells an unsure link from a sure one ([decision 0150](./docs/decisions/0150-only-a-sure-link-is-drawn-in-a-review.md))
 - [x] Whose method a call is, from the types written in the code ([decision 0149](./docs/decisions/0149-the-types-written-say-whose-method-a-call-is.md))
 - [x] The code map, in this order. First, agents can ask it who uses something and what may break (`find_uses`)
 - [x] Then your own map: the parts of a program, by module and from above, with what changed since your last look ([decision 0115](./docs/decisions/0115-the-code-map-opens-on-what-changed.md))
