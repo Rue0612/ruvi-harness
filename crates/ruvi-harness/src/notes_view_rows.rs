@@ -29,17 +29,41 @@ pub(crate) fn has(note: &KeptNote, asked: &str) -> bool {
     asked.to_lowercase().split_whitespace().all(has)
 }
 
+fn who(note: &KeptNote) -> String {
+    show_hidden(note.agent.as_deref().unwrap_or(HARNESS))
+}
+
+/// How long before `now` it was written, or that no agent gets it.
+fn when(note: &KeptNote, now: u64) -> String {
+    if note.quarantined {
+        NOT_USED.to_owned()
+    } else {
+        age(note.at_ms / MILLIS, now)
+    }
+}
+
+const fn when_style(note: &KeptNote) -> Style {
+    if note.quarantined {
+        Style::Warn
+    } else {
+        Style::Muted
+    }
+}
+
+fn text(note: &KeptNote) -> impl Iterator<Item = Vec<Span>> + '_ {
+    let lines = note.note.text.lines();
+    lines.map(|line| vec![span(show_hidden(line), Style::Normal)])
+}
+
+fn places(note: &KeptNote) -> impl Iterator<Item = Vec<Span>> + '_ {
+    let places = note.note.at.iter();
+    places.map(|at| vec![span(format!("{AT}{}", show_hidden(at)), Style::Muted)])
+}
+
 /// One line for each note, in a window of `cols` columns: its title, who
 /// wrote it and when, `now` in seconds since 1970.
 pub(crate) fn titles(notes: &[&KeptNote], now: u64, cols: Option<u16>) -> Vec<Vec<Span>> {
-    let who = |note: &KeptNote| show_hidden(note.agent.as_deref().unwrap_or(HARNESS));
-    let when = |note: &KeptNote| {
-        if note.quarantined {
-            NOT_USED.to_owned()
-        } else {
-            age(note.at_ms / MILLIS, now)
-        }
-    };
+    let when = |note: &KeptNote| when(note, now);
     let title = |note: &KeptNote| show_hidden(&note.note.title);
     let widest = |of: &dyn Fn(&KeptNote) -> String| {
         let widths = notes.iter().map(|note| fit::width(&of(note)));
@@ -54,17 +78,12 @@ pub(crate) fn titles(notes: &[&KeptNote], now: u64, cols: Option<u16>) -> Vec<Ve
     let line = |note: &&KeptNote| {
         let title = fit::pad(&fit::cut_end(&title(note), room), room + GAP);
         let who = fit::pad(&who(note), whos + GAP);
-        let style = if note.quarantined {
-            Style::Warn
-        } else {
-            Style::Muted
-        };
         // The end of the line is at the edge of the window.
         let when = format!("{:>whens$}", when(note));
         vec![
             span(title, Style::Normal),
             span(who, Style::Muted),
-            span(when, style),
+            span(when, when_style(note)),
         ]
     };
     notes.iter().map(line).collect()
@@ -78,11 +97,31 @@ pub(crate) fn details(notes: &[&KeptNote], first: usize) -> Vec<ViewDetail> {
         if note.quarantined {
             lines.push(vec![span(WHY_NOT_USED, Style::Warn)]);
         }
-        let text = note.note.text.lines();
-        lines.extend(text.map(|line| vec![span(show_hidden(line), Style::Normal)]));
-        let places = note.note.at.iter();
-        lines.extend(places.map(|at| vec![span(format!("{AT}{}", show_hidden(at)), Style::Muted)]));
+        lines.extend(text(note));
+        lines.extend(places(note));
         ViewDetail { line, lines }
     };
     (first..).zip(notes).map(detail).collect()
+}
+
+/// All of `note`: its whole title, who wrote it and when, its text and its
+/// places.
+pub(crate) fn whole(note: &KeptNote, now: u64) -> Vec<Vec<Span>> {
+    let mut lines = vec![
+        vec![span(show_hidden(&note.note.title), Style::Title)],
+        vec![
+            span(who(note) + &" ".repeat(GAP), Style::Muted),
+            span(when(note, now), when_style(note)),
+        ],
+    ];
+    if note.quarantined {
+        lines.push(vec![span(WHY_NOT_USED, Style::Warn)]);
+    }
+    for part in [text(note).collect::<Vec<_>>(), places(note).collect()] {
+        if !part.is_empty() {
+            lines.push(Vec::new());
+            lines.extend(part);
+        }
+    }
+    lines
 }

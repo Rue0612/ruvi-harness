@@ -8,7 +8,7 @@ use crate::roadmap_keep::{FreeTask, KEEP, Work, Worker};
 use crate::team_list::{Goal, OnTeam};
 use crate::team_map_cards::action;
 
-impl Drawing<'_, '_> {
+impl Drawing<'_> {
     /// The tasks that nobody works on and are not done, in the plan's order.
     pub(super) fn free_to_take(&self) -> Vec<FreeTask> {
         let rows = self.scene.plan.rows();

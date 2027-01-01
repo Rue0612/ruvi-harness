@@ -28,6 +28,7 @@ fn go_on(sent: &Message) -> Message {
         marked: 0,
         marks: Vec::new(),
         mode: sent.mode,
+        about: sent.about.clone(),
     }
 }
 

@@ -27,7 +27,6 @@ Daemon, three zones, quotas, worktrees, driver agents, tool permission dialog, `
 - [x] The daily limit counts tokens read again from the cache apart ([decision 0094](./docs/decisions/0094-cached-tokens-count-only-in-the-cost.md))
 - [ ] The Antigravity driver, brought forward from 3.2. Its pull request 10 has the install and the sign-in, tried only against a stand-in of Google. The real `agy` was never tried
 - [ ] Sign in with a pasted code, when the browser's answer can't reach this computer. Then `paste_code = true` in each driver that takes a code. Started in #353
-- [ ] The Claude driver keeps a chat's context when its first turn failed, without creating the conversation twice. Look first at whether starting a lost conversation again already covers it. Started in pull request 44 of the driver
 - [ ] A page for every screen and each choice on it (Ruvi `T8.5`). Missing: sign-in and the pages of a team's plan
 
 - [ ] One chat per project: you talk in one place, it starts the agents and brings back their answers. Each new agent shows as one thin line under the reply. Approved. It includes the orchestrator of 1.C part D
@@ -115,7 +114,7 @@ Daemon, three zones, quotas, worktrees, driver agents, tool permission dialog, `
 
 - [ ] 3.1 Opt-in remote access (Tailscale, SSH or mTLS, no TCP port by default) and a queue that survives restarts
 - [ ] 3.2 Choosing a model by task, local models, more drivers (Antigravity moved to v1), and an optional native mode
-- [ ] 3.3 CI attack suite: null byte in a host, symlink escape, CVE-2026-25725, UDP and DNS from Zone C, canary, quotas across projects
+- [x] 3.3 CI attack suite (`attacks_zone.rs` in `ruvi-harnessd`): null byte in a host, symlink escape, CVE-2026-25725, UDP and DNS from Zone C, canary, quotas across projects
 - [ ] 3.3 CI token benchmarks, and a decision on moving `collective` to its own repository
 - [ ] README and demo GIF for v3
 
@@ -127,17 +126,17 @@ No version yet.
 - [ ] A/B Duel: two models on the same task
 - [ ] `:harnessteach`: skip what you already know
 - [ ] Tool plugins, like the agent ones: engines, tools and others, for example to test in a browser or take screenshots of what an agent is testing in its sandbox. Needs its own proposal first. The proposal starts with letting agents test terminal programs. Plugins speak MCP, and the terminal tool comes first, in five pull requests: two in Ruvi, two here and one in a new repository. Approved to start on 2026-12-29; the two in Ruvi are merged. The harness can already take tools you add ([decision 0114](./docs/decisions/0114-tools-you-add-speak-mcp.md)); the terminal tool is written, in its own repository, `ruvi-terminal`. Missing: a picture that looks like your own terminal, then short recordings, and its first release. Watching the agent opens a new terminal window. A live picture-in-picture inside Ruvi is for the graphical version only
-- [ ] Open Ruvis tell each other their teams and goals, together with the screen that uses it: several projects on one map. Started in #435
+- [x] Open Ruvis tell each other their teams and goals, and the project's tab has every open project as a folder ([decision 0144](./docs/decisions/0144-open-projects-are-folders-of-one-map.md))
 - [ ] Test a program together with the agent, smallest version, after the terminal tool: the agent takes it up to the point you ask, in a shared terminal; you use it; you give it back with a note
 - [ ] History mode of the team map: finished goals, search in them, ask the AI about them, and let the AI build a map from old ones. How long they are kept is decided then
 - [ ] The map of the plan, next to the architecture map. The plan lives in the harness: drawn by code from the plan, with no AI, so it costs no tokens and updates by itself. The first screens are done (`:Harness project`, [screen](./docs/screens/project.md)): the teams, a board and a timeline of the same work, with what each agent is doing. A `NEW` card can be kept as a task. The board is approved: a columns layout of Ruvi's map (Ruvi `T8.20`, done). A task can carry an optional source and its id in an outside service. The plan is already saved for each project and can take the tasks of `TASKS.md`. The service lists the project's decisions, and a task can have the number of one ([decision 0129](./docs/decisions/0129-decisions-beside-the-plan.md)), which the timeline shows in a folder
 - [ ] One connection plugin for each outside service, Jira first: it brings its tasks to the board and, if you allow it, sends the state back
 - [ ] A warning for text that is not real English, as one more layer against prompt injection. No design yet
-- [ ] Read a whole note in its own window, with its full title. Started in #424
-- [ ] Smaller release files: `lto = "fat"`, `opt-level = "z"` for the small programs, and a local copy of the few ACP messages in place of its crate. Measure again first. Started in #164, #166 and #167
+- [x] Read a whole note in its own window, with its full title
+- [x] Smaller release files: `lto = "fat"`, and `opt-level = "z"` for the small programs
+- [ ] A local copy of the few ACP messages in place of their crate, which brings many others. Measure again first. Started in #166
 - [ ] Clean the harness's own Git repository of a project ([decision 0084](./docs/decisions/0084-a-repository-of-the-harness.md)), which only grows today
 - [ ] Two agents that changed the same line, and a change of only a file's permissions, without copying by hand
 - [ ] Reviews follow the path of the code: what starts it, what it calls, where it ends, then tests and help. Comes after Ruvi's `T8.25`
 - [ ] A researcher agent that reads the web for the others, and a session without internet that stays open between commands, for tests that need a server
 - [ ] A cache for builds and tests, much later. An agent must not be able to change what a review reads from it
-- [ ] A review's tests stop when the last Ruvi of the project closes. Today they go on, and their result, kept only in memory, is lost. [Decision 0121](./docs/decisions/0121-a-review-is-tested-only-for-someone.md) says that a run stops when nobody waits for it, but only `review/proofs_stop` stops one. The daemon should do it when it sees the last Ruvi leave

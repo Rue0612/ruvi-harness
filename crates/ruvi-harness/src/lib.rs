@@ -140,7 +140,6 @@ mod roadmap_import;
 #[cfg(unix)]
 mod roadmap_keep;
 #[cfg(unix)]
-mod roadmap_places;
 #[cfg(unix)]
 mod sign_in_rows;
 #[cfg(unix)]
@@ -152,7 +151,6 @@ mod subcommand;
 mod team_asks;
 mod team_card;
 #[cfg(unix)]
-mod team_lines;
 mod team_list;
 #[cfg(unix)]
 mod team_map;
@@ -166,8 +164,6 @@ mod team_map_tasks;
 #[cfg(unix)]
 mod team_minimap;
 mod team_places;
-mod team_tidy;
-mod team_together;
 #[cfg(unix)]
 mod team_waits;
 #[cfg(all(test, unix))]

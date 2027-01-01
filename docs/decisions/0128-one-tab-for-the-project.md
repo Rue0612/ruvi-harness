@@ -1,6 +1,6 @@
 # 0128. One tab for the project
 
-Accepted, 2026-12-31. Builds on [0119](./0119-one-list-of-tasks.md) and Ruvi's [0116](https://github.com/Rue0612/ruvi/blob/main/docs/decisions/0116-one-flow-seen-three-ways.md). Replaces the tab of [0113](./0113-the-plan-as-map-and-board.md) and the cards without teams of [0023](./0023-map-of-agents.md).
+Accepted, 2026-12-31. How `Teams` looks is now in [0136](./0136-the-project-and-its-teams-are-open-folders.md). Builds on [0119](./0119-one-list-of-tasks.md) and Ruvi's [0116](https://github.com/Rue0612/ruvi/blob/main/docs/decisions/0116-one-flow-seen-three-ways.md). Replaces the tab of [0113](./0113-the-plan-as-map-and-board.md) and the cards without teams of [0023](./0023-map-of-agents.md).
 
 **Decision:** `:Harness project` opens one tab in place of `:Harness map` and `:Harness plan`. `Tab` goes to the next of its three views:
 - **Teams:** the project among its teams, agents and tasks, as in [0039](./0039-the-map-of-teams.md). A task is on the map of its team. The tasks of no team, and the done ones, are on a map of their own, behind the card `Other tasks`.

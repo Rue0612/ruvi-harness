@@ -165,6 +165,14 @@ A request for a command is asked here as well. `w` opens the window where you wr
 
 The agent's own chat starts with your message and, as a notice, the part it got.
 
+#### About one goal
+
+`<CR>` on a goal's line in the [project's tab](project.md#2-inside-a-team) opens this chat about that goal ([0130](../decisions/0130-the-projects-chat-about-one-goal.md)). A line over the box names it until you press `<BS>` in the empty box. Each message about a goal keeps the goal's name over its text, also when the chat opens again. For such a message, the AI is told how each task of the goal is doing, and it opens no agents.
+
+![A message about a goal, one about the whole project, and the line over the box](https://raw.githubusercontent.com/Rue0612/ruvi-media/773e73793b7bc1eb31c64ed9758e242028207d6b/ruvi-harness/chat-about-a-goal/chat.png)
+
+![From the goal to the chat, and back to the whole project](https://raw.githubusercontent.com/Rue0612/ruvi-media/773e73793b7bc1eb31c64ed9758e242028207d6b/ruvi-harness/chat-about-a-goal/goal-chat.gif)
+
 #### The plans it proposes
 
 With `teams` on, big work can come back as a plan for a team ([0139](../decisions/0139-the-projects-chat-plans-teams.md)). The plan is one line under the answer, named `plan`, and nothing starts before your yes. It says `needs you`, `working`, `paused`, `finished` or `stopped`. `<CR>` opens what waits for you: the pages of the plan, the stuck task, or the agent that asks. `m` goes to its card on the map, where you start it.

@@ -18,8 +18,14 @@ fn said(project: &str, agent: &str) -> Said {
         state: Does::Idle,
         task: None,
         now: None,
+        goal: None,
+        team: None,
     };
-    Said::new(Some(Path::new(project)), vec![agent], Vec::new())
+    let what = There {
+        agents: vec![agent],
+        ..There::default()
+    };
+    Said::new(Some(Path::new(project)), what)
 }
 
 /// A Ruvi of a test, which closes with it.
@@ -157,6 +163,7 @@ fn a_stopped_ruvi_holds_up_nobody() {
         text: "x".repeat(256),
         place: "y".repeat(256),
         agent: None,
+        goal: None,
     };
     let start = Instant::now();
     for turn in 0..60 {
