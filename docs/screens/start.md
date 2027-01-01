@@ -40,7 +40,7 @@ The same screen, before the project's chat exists ([0110](../decisions/0110-one-
 | Notifications, with `teams` on | `o` | `notifications` |
 | Move and open a line; close | `j` `k` `<CR>`; `q` | Ruvi |
 
-With a login kept by the harness, the menu has a line for sign-ins too. That screen is changing and has no page yet. `home.animation = false` keeps the logo still.
+With a login kept by the harness, the menu has a line for sign-ins too ([sign-in.md](sign-in.md)). `home.animation = false` keeps the logo still.
 
 ## Colors
 

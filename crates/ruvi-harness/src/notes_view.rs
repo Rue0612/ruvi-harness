@@ -12,7 +12,8 @@ use ruvi_harnessd::config::KeysConfig;
 use ruvi_harnessd::hidden_chars::show_hidden;
 use ruvi_plugin_sdk::protocol::{
     ConfirmChoice, ConfirmKind, Level, Style, UiConfirmParams, UiConfirmResult,
-    UiFieldSubmitParams, UiKeyParams, UiUpdateParams, View, ViewField, ViewId, ViewKind, methods,
+    UiFieldSubmitParams, UiKeyParams, UiOpenResult, UiUpdateParams, View, ViewField, ViewId,
+    ViewKind, methods,
 };
 use ruvi_plugin_sdk::tokio::host::Host;
 use serde::Deserialize;
@@ -24,16 +25,19 @@ use crate::mode::{span, view_key};
 use crate::models_view::ask;
 use crate::notes_edit::{Changed, Edits};
 use crate::notes_review::NoteFiles;
-use crate::notes_view_rows::{details, has, titles};
+use crate::notes_view_rows::{details, has, titles, whole};
 use crate::singleton_float::{self, FloatState};
 
 /// What the menu sends for its line.
 pub const NOTES: &str = "notes";
 const TITLE: &str = "Notes of this project";
+const WHOLE_TITLE: &str = "Note";
 const NONE_YET: &str = "No notes yet. Agents write them while they work, and you say which stay.";
 const NONE_FOUND: &str = "No note has these words.";
 const LABEL: &str = "Words to look for";
 /// What the window sends for its keys.
+const READ: &str = "read";
+const BACK: &str = "back";
 const EDIT: &str = "edit";
 const DELETE: &str = "delete";
 const FIND: &str = "find";
@@ -77,6 +81,8 @@ struct Open {
     asks: bool,
     /// The note the cursor goes to when the window is drawn next.
     goes_to: Option<String>,
+    /// The note that is read whole, in the place of the list.
+    whole: Option<KeptNote>,
     /// Ruvi may still show the lines from before, so no key counts.
     busy: bool,
 }
@@ -99,6 +105,25 @@ impl Open {
     }
 
     fn view(&self) -> View {
+        self.whole
+            .as_ref()
+            .map_or_else(|| self.list(), |note| self.page(note))
+    }
+
+    /// All of `note`.
+    fn page(&self, note: &KeptNote) -> View {
+        View {
+            kind: ViewKind::Float,
+            title: Some(WHOLE_TITLE.to_owned()),
+            lines: whole(note, now()),
+            width: Some(WIDTH),
+            height: Some(HEIGHT),
+            keys: vec![view_key(&self.of.keys.back, BACK, "back")],
+            ..View::default()
+        }
+    }
+
+    fn list(&self) -> View {
         let (found, first) = (self.found(), self.first());
         let mut lines = Vec::new();
         if self.asks {
@@ -120,6 +145,7 @@ impl Open {
         let keys = &self.of.keys;
         let mut shown = Vec::new();
         if !found.is_empty() {
+            shown.push(view_key(&keys.read_note, READ, "read"));
             shown.push(view_key(&keys.edit_note, EDIT, "edit as text"));
             shown.push(view_key(&keys.delete_note, DELETE, "delete"));
         }
@@ -246,6 +272,7 @@ impl NotesView {
             words: String::new(),
             asks: false,
             goes_to: note,
+            whole: None,
             busy: false,
         };
         if let Some((view, cols)) = singleton_float::show(&self.open, host, open).await {
@@ -271,6 +298,11 @@ impl NotesView {
             if open.busy {
                 return None;
             }
+            if open.whole.is_some() {
+                // Its lines are no titles.
+                open.busy = action == BACK;
+                return open.busy.then(|| (open.of.clone(), None));
+            }
             let note = open.note(line).cloned();
             open.goes_to = note.as_ref().map(|note| note.note.id.clone());
             match action.as_str() {
@@ -278,7 +310,7 @@ impl NotesView {
                     open.words.clear();
                     open.asks = action == FIND;
                 }
-                EDIT | DELETE if note.is_some() => {}
+                READ | EDIT | DELETE if note.is_some() => {}
                 _ => return None,
             }
             open.busy = true;
@@ -293,12 +325,47 @@ impl NotesView {
         let (this, host) = (self.clone(), host.clone());
         tokio::spawn(async move {
             match (action.as_str(), note) {
+                (READ | BACK, whole) => this.turn(&host, view, whole).await,
                 (EDIT, Some(note)) => this.edit(&host, view, of, note).await,
                 (DELETE, Some(note)) => this.delete(&host, view, &of, &note).await,
                 _ => this.draw(&host, view).await,
             }
         });
         true
+    }
+
+    /// Shows all of `whole` in the place of the list, or the list again. In a
+    /// new window, since Ruvi keeps how far down the old one was.
+    async fn turn(&self, host: &Host, view: u64, whole: Option<KeptNote>) {
+        let shown = self.on(view, |open| match &whole {
+            Some(note) => open.page(note),
+            None => open.list(),
+        });
+        let Some(shown) = shown else {
+            return;
+        };
+        let opened = host
+            .request::<_, UiOpenResult>(methods::UI_OPEN, &shown)
+            .await;
+        let (next, cols) = match opened {
+            Ok(UiOpenResult { view, cols, .. }) => (view, cols),
+            Err(err) => {
+                tell(host, Level::Error, err.message).await;
+                self.on(view, |open| open.busy = false);
+                return;
+            }
+        };
+        let turned = self.on(view, |open| {
+            open.view = next.0;
+            open.whole = whole;
+            open.busy = false;
+        });
+        // The user closed the old one meanwhile, so nobody waits for this one.
+        let gone = turned.map_or(next, |()| ViewId(view));
+        singleton_float::close(host, gone).await;
+        if let Some(cols) = cols {
+            singleton_float::lay_out(&self.open, host, next, cols);
+        }
     }
 
     /// Takes the text of the field. `false` when it isn't of this window.

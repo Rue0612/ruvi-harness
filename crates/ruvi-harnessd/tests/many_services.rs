@@ -5,6 +5,8 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::Barrier;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -23,6 +25,7 @@ const LOCKED_FILE: &str = "locked";
 const CONFIG: &str = r#"
 [plugin.ruvi-harness.config]
 max_global_agents = 2
+max_global_commands = 2
 max_session_tokens = 1000
 max_disk_bytes = 1000000
 
@@ -192,6 +195,48 @@ fn a_limit_chosen_in_one_window_counts_in_all() {
         let problem = service.agent().unwrap_err().to_string();
         assert!(problem.contains("10"), "{problem}");
     }
+}
+
+/// All projects ask at the same moment, many times more than there are places.
+#[test]
+fn projects_that_ask_at_once_get_no_place_too_many() {
+    const ASKERS: usize = 4;
+    let home = Home::new();
+    let services: Vec<Service> = (0..SERVICES).map(|n| home.start(&n.to_string())).collect();
+    for kind in ["agent", "command"] {
+        let got = AtomicUsize::new(0);
+        let start = Barrier::new(SERVICES * ASKERS);
+        thread::scope(|scope| {
+            for service in &services {
+                for _ in 0..ASKERS {
+                    scope.spawn(|| {
+                        start.wait();
+                        let place = json!({ "taskId": "task", "kind": kind });
+                        if service.ask("quota/acquire", &place).is_ok() {
+                            got.fetch_add(1, Ordering::SeqCst);
+                        }
+                    });
+                }
+            }
+        });
+        // One may be told to try again while another looks, never the reverse.
+        assert!((1..=2).contains(&got.into_inner()), "{kind}");
+    }
+}
+
+/// A project can give back only its own places, whatever number it says.
+#[test]
+fn a_project_cannot_free_the_places_of_another() {
+    let home = Home::new();
+    let (one, other) = (home.start("one"), home.start("other"));
+    let taken = [one.agent().unwrap(), one.agent().unwrap()];
+    for lease in taken {
+        let lease = json!({ "leaseId": lease["leaseId"] });
+        assert!(lease["leaseId"].is_u64(), "{lease}");
+        other.ask("quota/release", &lease).unwrap_err();
+    }
+    assert!(other.agent().is_err());
+    assert_eq!(one.usage()["active_agents"], 2);
 }
 
 #[test]

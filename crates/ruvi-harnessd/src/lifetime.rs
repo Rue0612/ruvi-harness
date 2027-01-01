@@ -55,6 +55,8 @@ pub enum Leaving {
 struct State {
     running: [usize; KINDS],
     attached: usize,
+    /// Ruvis were open, and the last one closed.
+    left_alone: bool,
     retiring: bool,
     leaving: Option<Leaving>,
     /// Since when nobody uses it, as far as is known.
@@ -134,6 +136,7 @@ impl Drop for Attached {
         let mut dropped = false;
         self.0.change(|state| {
             state.attached -= 1;
+            state.left_alone = state.attached == 0;
             state.unused_since = Instant::now();
             // Nobody is left to start the next daemon.
             if state.attached == 0 && state.leaving.is_none() {
@@ -155,6 +158,7 @@ impl Lifetime {
             state: Mutex::new(State {
                 running: [0; KINDS],
                 attached: 0,
+                left_alone: false,
                 retiring: false,
                 leaving: None,
                 unused_since: Instant::now(),
@@ -213,7 +217,14 @@ impl Lifetime {
             return None;
         }
         state.attached += 1;
+        state.left_alone = false;
         Some(Attached(Arc::clone(&self.0)))
+    }
+
+    /// Whether the last open Ruvi closed. `false` when none was ever open.
+    #[must_use]
+    pub fn left_alone(&self) -> bool {
+        self.0.lock().left_alone
     }
 
     /// Takes no new turn, and leaves once nothing runs any more, or at once

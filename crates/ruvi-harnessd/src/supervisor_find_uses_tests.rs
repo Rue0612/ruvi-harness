@@ -36,6 +36,7 @@ fn indexed(text: &str) -> BlobIndex {
                 from: 0,
                 kind: RefKind::Calls,
                 path: vec![(*other).to_owned()],
+                on: None,
             };
             (*name, vec![call])
         }
@@ -51,6 +52,7 @@ fn indexed(text: &str) -> BlobIndex {
         refs: FileRefs {
             refs,
             imports: Vec::new(),
+            written: Vec::new(),
         },
     }
 }

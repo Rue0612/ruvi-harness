@@ -101,6 +101,7 @@ fn results_have_a_stable_json_shape() {
                 from: 0,
                 kind: RefKind::ReferencesType,
                 path: vec!["Vec".to_owned()],
+                on: None,
             }],
             imports: vec![Import {
                 scope: String::new(),
@@ -111,6 +112,7 @@ fn results_have_a_stable_json_shape() {
                     "HashMap".to_owned(),
                 ],
             }],
+            written: Vec::new(),
         },
     };
     let encoded = encode_json(&ok).unwrap();
@@ -119,7 +121,7 @@ fn results_have_a_stable_json_shape() {
         r#"{"status":"ok","symbols":[{"qualname":"f","kind":"fn","hash":"sha256-ast1:"#
     ));
     assert!(text.ends_with(
-        r#""refs":{"refs":[{"from":0,"kind":"references_type","path":["Vec"]}],"imports":[{"scope":"","alias":"Map","path":["std","collections","HashMap"]}]}}"#
+        r#""refs":{"refs":[{"from":0,"kind":"references_type","path":["Vec"]}],"imports":[{"scope":"","alias":"Map","path":["std","collections","HashMap"]}],"written":[]}}"#
     ));
     assert_eq!(decode_json::<BlobResult>(&encoded).unwrap(), ok);
 }
@@ -151,7 +153,12 @@ fn hello_must_match_this_build_exactly() {
     let mut other = Hello::current();
     other.parser = "syn-3.0.11".to_owned();
     assert!(matches!(other.check(), Err(WireError::Incompatible)));
-    let mut newer = Hello::current();
-    newer.version += 1;
-    assert!(matches!(newer.check(), Err(WireError::Incompatible)));
+    for version in [WIRE_VERSION - 1, WIRE_VERSION + 1] {
+        let of_another_release = Hello {
+            version,
+            ..Hello::current()
+        };
+        let refused = of_another_release.check();
+        assert!(matches!(refused, Err(WireError::Incompatible)));
+    }
 }

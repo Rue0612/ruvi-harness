@@ -35,15 +35,18 @@ mod index;
 pub mod join_check;
 mod lookup;
 pub mod names;
+mod owners;
 pub mod parts;
 pub mod places;
 pub mod reach;
 mod reexports;
 pub mod refs;
 mod std_names;
+mod std_types;
 pub mod stubs;
 pub mod symbol;
 pub mod wire;
+pub mod written;
 
 #[cfg(test)]
 mod ambient_tests;

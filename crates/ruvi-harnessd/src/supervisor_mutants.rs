@@ -20,7 +20,6 @@ use crate::mutation::{Target, answer, plan_mutation};
 use crate::supervisor::{
     REVIEW_ERROR, RpcResult, Supervisor, WORKTREE_ERROR, err_code, parse_params,
 };
-use crate::supervisor_proof_runs::RunSlot;
 use crate::supervisor_proofs::{
     Builds, PROOF_RUN_TIMEOUT, PROOFS_DIR, ReviewProofsParams, crate_infos,
 };
@@ -81,7 +80,7 @@ impl Supervisor {
         // Also checks that `id` names an agent, so it is safe in a path.
         let agent = store.get(&req.id).map_err(err_code(WORKTREE_ERROR))?;
         let dir = self.agents_dir(&store).join(&agent.id).join(PROOFS_DIR);
-        let slot = RunSlot::take_for(&dir.join(MUTANT_DIR), req.run.as_deref());
+        let slot = self.take_run(&dir.join(MUTANT_DIR), req.run.as_deref());
         let slot = slot.ok_or_else(|| {
             (
                 REVIEW_ERROR,

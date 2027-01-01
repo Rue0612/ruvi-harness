@@ -7,6 +7,7 @@ use super::graph::*;
 use super::names::CrateNames;
 use super::refs::{FileRefs, Import, RefKind, SymbolRef};
 use super::symbol::{FileSymbols, LineSpan, SymbolKind, SymbolRecord};
+use super::written::Receiver;
 use crate::memory::anchor::TaggedHash;
 
 #[path = "graph_index_tests.rs"]
@@ -37,6 +38,15 @@ pub(crate) fn reference(from: u32, kind: RefKind, path: &[&str]) -> SymbolRef {
         from,
         kind,
         path: path.iter().map(|s| (*s).to_owned()).collect(),
+        on: None,
+    }
+}
+
+/// A call of the method `name` on a value whose type nothing says.
+pub(crate) fn method_call(from: u32, name: &str) -> SymbolRef {
+    SymbolRef {
+        on: Some(Receiver::default()),
+        ..reference(from, RefKind::Calls, &[name])
     }
 }
 
@@ -97,6 +107,7 @@ pub(super) fn tree() -> Vec<(FileSymbols, FileRefs)> {
             import("", "Store", &["other", "Store"]),
             import("tests", "", &["crate", "store"]),
         ],
+        written: Vec::new(),
     };
     let store = symbols(
         STORE,
@@ -116,6 +127,7 @@ pub(super) fn tree() -> Vec<(FileSymbols, FileRefs)> {
             reference(1, RefKind::Calls, &["crate", "helper"]),
         ],
         imports: Vec::new(),
+        written: Vec::new(),
     };
     let other = symbols(
         OTHER,
@@ -128,6 +140,7 @@ pub(super) fn tree() -> Vec<(FileSymbols, FileRefs)> {
     let other_refs = FileRefs {
         refs: vec![reference(2, RefKind::ReferencesType, &["Disk"])],
         imports: Vec::new(),
+        written: Vec::new(),
     };
     vec![(lib, lib_refs), (store, store_refs), (other, other_refs)]
 }
@@ -320,13 +333,14 @@ fn called_from_follows_calls_and_marks_ambiguous_chains() {
         FileRefs {
             refs: vec![
                 reference(0, RefKind::Calls, &["run"]),
-                reference(0, RefKind::Calls, &["twin"]),
+                method_call(0, "twin"),
                 reference(0, RefKind::ReferencesType, &["Disk"]),
                 reference(1, RefKind::Calls, &["leaf"]),
                 reference(4, RefKind::Calls, &["deep"]),
                 reference(4, RefKind::Calls, &["leaf"]),
             ],
             imports: Vec::new(),
+            written: Vec::new(),
         },
     )];
     let graph = build(&files);
@@ -361,6 +375,7 @@ fn a_test_reaches_the_crate_at_the_repository_root() {
             FileRefs {
                 refs: vec![reference(1, RefKind::Calls, &["parse"])],
                 imports: Vec::new(),
+                written: Vec::new(),
             },
         ),
         (
@@ -368,6 +383,7 @@ fn a_test_reaches_the_crate_at_the_repository_root() {
             FileRefs {
                 refs: vec![reference(0, RefKind::Calls, &["average"])],
                 imports: vec![import("", "average", &["calc", "average"])],
+                written: Vec::new(),
             },
         ),
     ];
@@ -427,6 +443,7 @@ fn synthetic_multi_crate_ubiquitous_new_stress() {
                 FileRefs {
                     refs,
                     imports: Vec::new(),
+                    written: Vec::new(),
                 },
             ));
         }
@@ -445,8 +462,9 @@ fn synthetic_multi_crate_ubiquitous_new_stress() {
     files.push((
         symbols(FOCUS_CALL, &[("entry", SymbolKind::Fn, "entry")]),
         FileRefs {
-            refs: vec![reference(0, RefKind::Calls, &["new"])],
+            refs: vec![method_call(0, "new")],
             imports: Vec::new(),
+            written: Vec::new(),
         },
     ));
 

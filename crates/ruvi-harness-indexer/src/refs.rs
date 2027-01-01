@@ -19,23 +19,45 @@ use collective::cartography::refs::{
     Import, MAX_PATH_SEGMENTS, MAX_SEGMENT_BYTES, PRIMITIVE_TYPES, RefKind, SymbolRef,
 };
 use collective::cartography::symbol::QUALNAME_SEPARATOR;
+use collective::cartography::written::{Receiver, Step, Written};
 use syn::parse::Parser;
 use syn::punctuated::Punctuated;
 use syn::visit_mut::{self, VisitMut};
 
-/// The names `walk` finds, as references from symbol `from`.
-pub fn collect(from: u32, walk: impl FnOnce(&mut Collector)) -> Vec<SymbolRef> {
-    let mut collector = Collector::default();
+use crate::types::{self, Names};
+use crate::values::{Values, step};
+
+/// The names and the written types `walk` finds, for symbol `from`. `names`
+/// is what stands for what around it.
+pub fn collect(
+    from: u32,
+    names: &Names,
+    walk: impl FnOnce(&mut Collector),
+) -> (Vec<SymbolRef>, Vec<Written>) {
+    let mut collector = Collector {
+        of: from,
+        found: BTreeSet::new(),
+        written: Vec::new(),
+        values: Values::within(names.clone()),
+    };
     walk(&mut collector);
-    collector
-        .found
-        .into_iter()
-        .map(|(kind, path)| SymbolRef { from, kind, path })
-        .collect()
+    let refs = collector.found.into_iter();
+    let refs = refs.map(|(kind, path, on)| SymbolRef {
+        from,
+        kind,
+        path,
+        on,
+    });
+    (refs.collect(), collector.written)
 }
 
 /// Walks the parts of an `impl` block that belong to the block itself.
 pub fn walk_impl(collector: &mut Collector, item: &mut syn::ItemImpl) {
+    let names = &collector.values.names;
+    if !names.is_param(&item.self_ty) {
+        let this = names.this.clone().unwrap_or_default();
+        collector.written.extend(types::one(collector.of, "", this));
+    }
     collector.visit_generics_mut(&mut item.generics);
     collector.visit_type_mut(&mut item.self_ty);
     if let Some((path, _)) = &mut item.trait_ {
@@ -52,14 +74,68 @@ pub fn walk_trait(collector: &mut Collector, item: &mut syn::ItemTrait) {
     }
 }
 
+/// Walks a whole item that has no symbols inside.
+pub fn walk_item(collector: &mut Collector, item: &mut syn::Item) {
+    let names = &mut collector.values.names;
+    let written = types::of_item(names, collector.of, item);
+    collector.written.extend(written);
+    collector.visit_item_mut(item);
+}
+
+/// Walks a member of an `impl` block.
+pub fn walk_impl_item(collector: &mut Collector, member: &mut syn::ImplItem) {
+    match &*member {
+        syn::ImplItem::Fn(item) => collector.write_signature(&item.sig),
+        syn::ImplItem::Const(item) => collector.write(&item.ty),
+        syn::ImplItem::Type(item) => collector.write(&item.ty),
+        _ => {}
+    }
+    collector.visit_impl_item_mut(member);
+}
+
+/// Walks a member of a `trait`.
+pub fn walk_trait_item(collector: &mut Collector, member: &mut syn::TraitItem) {
+    match &*member {
+        syn::TraitItem::Fn(item) => collector.write_signature(&item.sig),
+        syn::TraitItem::Const(item) => collector.write(&item.ty),
+        _ => {}
+    }
+    collector.visit_trait_item_mut(member);
+}
+
 /// Collects references while walking a node.
-#[derive(Default)]
 pub struct Collector {
-    found: BTreeSet<(RefKind, Vec<String>)>,
+    /// The symbol it is for.
+    of: u32,
+    found: BTreeSet<(RefKind, Vec<String>, Option<Receiver>)>,
+    written: Vec<Written>,
+    values: Values,
 }
 
 impl Collector {
+    fn write(&mut self, ty: &syn::Type) {
+        let ty = self.values.names.written(ty);
+        self.written.extend(types::one(self.of, "", ty));
+    }
+
+    fn write_signature(&mut self, signature: &syn::Signature) {
+        let names = &mut self.values.names;
+        let written = types::of_signature(names, self.of, signature);
+        self.written.extend(written);
+    }
+
+    /// Runs `walk` in a scope of its own.
+    fn scoped(&mut self, walk: impl FnOnce(&mut Self)) {
+        let seen = self.values.enter();
+        walk(self);
+        self.values.leave(seen);
+    }
+
     fn add(&mut self, kind: RefKind, path: &syn::Path) {
+        self.add_on(kind, path, None);
+    }
+
+    fn add_on(&mut self, kind: RefKind, path: &syn::Path, on: Option<Receiver>) {
         let segments: Vec<String> = path
             .segments
             .iter()
@@ -72,17 +148,112 @@ impl Collector {
             && segments.len() == 1
             && PRIMITIVE_TYPES.contains(&segments[0].as_str());
         if fits && !primitive {
-            self.found.insert((kind, segments));
+            self.found.insert((kind, segments, on));
         }
     }
 }
 
 impl VisitMut for Collector {
+    fn visit_item_fn_mut(&mut self, item: &mut syn::ItemFn) {
+        self.scoped(|this| {
+            this.values.bind_signature(&item.sig);
+            visit_mut::visit_item_fn_mut(this, item);
+        });
+    }
+
+    fn visit_impl_item_fn_mut(&mut self, item: &mut syn::ImplItemFn) {
+        self.scoped(|this| {
+            this.values.bind_signature(&item.sig);
+            visit_mut::visit_impl_item_fn_mut(this, item);
+        });
+    }
+
+    fn visit_trait_item_fn_mut(&mut self, item: &mut syn::TraitItemFn) {
+        self.scoped(|this| {
+            this.values.bind_signature(&item.sig);
+            visit_mut::visit_trait_item_fn_mut(this, item);
+        });
+    }
+
+    /// Only an `impl` inside a function gets here.
+    fn visit_item_impl_mut(&mut self, item: &mut syn::ItemImpl) {
+        let inner = Names::of_impl(item);
+        let outer = std::mem::replace(&mut self.values.names, inner);
+        visit_mut::visit_item_impl_mut(self, item);
+        self.values.names = outer;
+    }
+
+    fn visit_block_mut(&mut self, block: &mut syn::Block) {
+        self.scoped(|this| visit_mut::visit_block_mut(this, block));
+    }
+
+    fn visit_local_mut(&mut self, local: &mut syn::Local) {
+        visit_mut::visit_local_mut(self, local);
+        let init = local.init.as_ref();
+        let value = init.and_then(|init| self.values.of(&init.expr));
+        self.values.bind(&local.pat, value);
+    }
+
+    fn visit_expr_let_mut(&mut self, condition: &mut syn::ExprLet) {
+        visit_mut::visit_expr_let_mut(self, condition);
+        let value = self.values.of(&condition.expr);
+        self.values.bind(&condition.pat, value);
+    }
+
+    /// What `if let` binds is in sight until the `else`.
+    fn visit_expr_if_mut(&mut self, branch: &mut syn::ExprIf) {
+        self.scoped(|this| {
+            this.visit_expr_mut(&mut branch.cond);
+            this.visit_block_mut(&mut branch.then_branch);
+        });
+        if let Some((_, other)) = &mut branch.else_branch {
+            self.visit_expr_mut(other);
+        }
+    }
+
+    fn visit_expr_while_mut(&mut self, run: &mut syn::ExprWhile) {
+        self.scoped(|this| visit_mut::visit_expr_while_mut(this, run));
+    }
+
+    fn visit_expr_for_loop_mut(&mut self, run: &mut syn::ExprForLoop) {
+        self.visit_expr_mut(&mut run.expr);
+        self.scoped(|this| {
+            this.visit_pat_mut(&mut run.pat);
+            let each = step(this.values.of(&run.expr), Step::Inner);
+            this.values.bind(&run.pat, each);
+            this.visit_block_mut(&mut run.body);
+        });
+    }
+
+    fn visit_expr_match_mut(&mut self, choice: &mut syn::ExprMatch) {
+        self.visit_expr_mut(&mut choice.expr);
+        let value = self.values.of(&choice.expr);
+        for arm in &mut choice.arms {
+            self.scoped(|this| {
+                this.values.bind(&arm.pat, value.clone());
+                this.visit_arm_mut(arm);
+            });
+        }
+    }
+
+    fn visit_expr_closure_mut(&mut self, closure: &mut syn::ExprClosure) {
+        self.scoped(|this| {
+            for input in &closure.inputs {
+                this.values.bind(input, None);
+            }
+            visit_mut::visit_expr_closure_mut(this, closure);
+        });
+    }
+
     fn visit_expr_call_mut(&mut self, call: &mut syn::ExprCall) {
         let syn::Expr::Path(callee) = &mut *call.func else {
             return visit_mut::visit_expr_call_mut(self, call);
         };
-        self.add(RefKind::Calls, &callee.path);
+        // A closure is a value, and no function of its name.
+        if self.values.local(&callee.path).is_none() {
+            let owner = self.values.owner_of_call(&callee.path);
+            self.add_on(RefKind::Calls, &callee.path, owner);
+        }
         visit_mut::visit_expr_path_mut(self, callee);
         for arg in &mut call.args {
             self.visit_expr_mut(arg);
@@ -100,7 +271,9 @@ impl VisitMut for Collector {
     }
 
     fn visit_expr_method_call_mut(&mut self, call: &mut syn::ExprMethodCall) {
-        self.add(RefKind::Calls, &call.method.clone().into());
+        // Unknown is said too: it is still a method, never a function.
+        let on = self.values.of(&call.receiver).unwrap_or_default();
+        self.add_on(RefKind::Calls, &call.method.clone().into(), Some(on));
         visit_mut::visit_expr_method_call_mut(self, call);
     }
 

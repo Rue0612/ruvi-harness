@@ -8,7 +8,7 @@ use std::collections::HashMap;
 
 use super::ambient::join_strs;
 use super::graph::{GraphFile, NodeId};
-use super::index::NameIndex;
+use super::index::{NameIndex, Sort};
 use super::names::{path_key_into, qualname_segments};
 use super::refs::{FileRefs, Import};
 
@@ -69,7 +69,7 @@ impl<'a> Reexports<'a> {
 
     /// What `key` names through the `use` items of its modules, when no
     /// symbol has that full name.
-    pub(super) fn follow(&self, names: &NameIndex<'a>, key: &[&'a str]) -> Vec<NodeId> {
+    pub(super) fn follow(&self, names: &NameIndex<'a>, key: &[&'a str], sort: Sort) -> Vec<NodeId> {
         let mut found = Vec::new();
         let mut waiting = vec![key.to_vec()];
         let mut followed = 0;
@@ -81,7 +81,7 @@ impl<'a> Reexports<'a> {
                 }
                 let mut full = Vec::new();
                 join_strs(&reexport.path, rest, &mut full);
-                let nodes = names.across(reexport.file, &full);
+                let nodes = names.across(reexport.file, &full, sort);
                 if nodes.is_empty() {
                     waiting.push(full);
                 }

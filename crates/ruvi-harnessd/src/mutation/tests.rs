@@ -201,26 +201,31 @@ fn tests_reaching_follows_transitive_calls_cycles_and_ignores_non_calls() {
             from: 1,
             kind: RefKind::Calls,
             path: vec!["leaf".to_owned()],
+            on: None,
         },
         SymbolRef {
             from: 1,
             kind: RefKind::Calls,
             path: vec!["mid_b".to_owned()],
+            on: None,
         },
         SymbolRef {
             from: 2,
             kind: RefKind::Calls,
             path: vec!["mid_a".to_owned()],
+            on: None,
         },
         SymbolRef {
             from: 3,
             kind: RefKind::Calls,
             path: vec!["mid_b".to_owned()],
+            on: None,
         },
         SymbolRef {
             from: 4,
             kind: RefKind::ReferencesType,
             path: vec!["leaf".to_owned()],
+            on: None,
         },
     ];
     head_refs.sort();
@@ -229,6 +234,7 @@ fn tests_reaching_follows_transitive_calls_cycles_and_ignores_non_calls() {
         &FileRefs {
             refs: head_refs,
             imports: Vec::new(),
+            written: Vec::new(),
         },
     )]);
 
@@ -280,6 +286,7 @@ fn plan_mutation_scales_on_large_synthetic_graph() {
                         from: u32::try_from(s).unwrap(),
                         kind: RefKind::Calls,
                         path: vec![format!("f_{f}_{}", s - 1)],
+                        on: None,
                     });
                 }
             }
@@ -288,6 +295,7 @@ fn plan_mutation_scales_on_large_synthetic_graph() {
                 from: u32::try_from(FUNS_PER_FILE).unwrap(),
                 kind: RefKind::Calls,
                 path: vec![format!("f_{f}_{}", FUNS_PER_FILE - 1)],
+                on: None,
             });
             refs.sort();
             files.push((
@@ -295,6 +303,7 @@ fn plan_mutation_scales_on_large_synthetic_graph() {
                 FileRefs {
                     refs,
                     imports: Vec::new(),
+                    written: Vec::new(),
                 },
             ));
         }
@@ -352,6 +361,7 @@ fn graph(functions: &[(&str, &[&str])]) -> SymbolGraph {
                 from: u32::try_from(from).unwrap(),
                 kind: RefKind::Calls,
                 path: vec![(*name).to_owned()],
+                on: None,
             })
         })
         .collect();
@@ -360,6 +370,7 @@ fn graph(functions: &[(&str, &[&str])]) -> SymbolGraph {
     let refs = FileRefs {
         refs,
         imports: Vec::new(),
+        written: Vec::new(),
     };
     SymbolGraph::build(&[(&symbols, &refs)])
 }
