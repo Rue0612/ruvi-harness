@@ -115,7 +115,7 @@ Daemon, three zones, quotas, worktrees, driver agents, tool permission dialog, `
 
 - [ ] 3.1 Opt-in remote access (Tailscale, SSH or mTLS, no TCP port by default) and a queue that survives restarts
 - [ ] 3.2 Choosing a model by task, local models, more drivers (Antigravity moved to v1), and an optional native mode
-- [ ] 3.3 CI attack suite: null byte in a host, symlink escape, CVE-2026-25725, UDP and DNS from Zone C, canary, quotas across projects
+- [x] 3.3 CI attack suite (`attacks_zone.rs` in `ruvi-harnessd`): null byte in a host, symlink escape, CVE-2026-25725, UDP and DNS from Zone C, canary, quotas across projects
 - [ ] 3.3 CI token benchmarks, and a decision on moving `collective` to its own repository
 - [ ] README and demo GIF for v3
 
