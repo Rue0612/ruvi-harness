@@ -69,6 +69,12 @@ Sent, it leaves the window, and the chat goes on as if you had answered there. A
 
 ![The chat after the answer: allowed once](https://raw.githubusercontent.com/Rue0612/ruvi-media/e50a280846985f8737d5f3ce9a34f604034bbba7/ruvi-harness/all-that-waits-chats/chat.png)
 
+### 8. A narrow window
+
+A line under `Open one after the other` has its place on a row of its own when the text would have fewer than 12 cells beside it.
+
+![The window in 40 columns](https://raw.githubusercontent.com/Rue0612/ruvi-media/2da8e10542d8120b752d3090b7c4bb1f9c4ca367/ruvi-harness/stitch-january/narrow.png)
+
 ## Actions
 
 | Action | Default key | Set in |
