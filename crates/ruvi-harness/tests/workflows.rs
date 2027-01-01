@@ -173,3 +173,52 @@ fn the_readme_allows_what_the_manifest_asks_for() {
     assert_eq!(optional, [OPTIONAL]);
     assert!(readme.contains(&format!("Add `\"{OPTIONAL}\"` to the `allow`")));
 }
+
+/// Extract a single top-level job block from a workflow file.
+fn job_block<'a>(workflow: &'a str, job_name: &str) -> &'a str {
+    let header = format!("\n  {job_name}:\n");
+    let (_, rest) = workflow
+        .split_once(&header)
+        .unwrap_or_else(|| panic!("missing job `{job_name}`"));
+    let end = rest
+        .match_indices("\n  ")
+        .find_map(|(idx, _)| {
+            let line = &rest[idx + 3..];
+            let first = line.as_bytes().first().copied()?;
+            first.is_ascii_alphabetic().then_some(idx)
+        })
+        .unwrap_or(rest.len());
+    &rest[..end]
+}
+
+/// Linux releases must run on Ubuntu 22.04 LTS and Debian 12 (glibc 2.35+,
+/// Ruvi ADR 0030), so the Linux `build` job builds on `ubuntu-22.04` runners
+/// and verifies every binary's `.gnu.version_r` entries with `readelf`.
+#[test]
+fn linux_release_builds_on_ubuntu_22_04_with_glibc_gate() {
+    let text = workflow_text("release.yml");
+    let build = job_block(&text, "build");
+
+    assert!(
+        build.contains("target: x86_64-linux\n            os: ubuntu-22.04\n"),
+        "Linux x86_64 build must use ubuntu-22.04"
+    );
+    assert!(
+        build.contains("target: aarch64-linux\n            os: ubuntu-22.04-arm\n"),
+        "Linux aarch64 build must use ubuntu-22.04-arm"
+    );
+    assert!(
+        !build.contains("ubuntu-24.04"),
+        "Linux build job must not use ubuntu-24.04 runners"
+    );
+    assert!(
+        build.contains("readelf") && build.contains(".gnu.version_r") && build.contains("(2, 35)"),
+        "Linux build job must enforce the GLIBC_2.35 ceiling via readelf"
+    );
+    for name in programs() {
+        assert!(
+            build.contains(&format!("\"./target/release/{name}\"")),
+            "glibc compatibility gate must check {name}"
+        );
+    }
+}
