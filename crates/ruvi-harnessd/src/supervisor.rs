@@ -27,6 +27,7 @@ use crate::models::Models;
 use crate::notices::Notices;
 use crate::organizing::Organizing;
 use crate::peer::PeerAsk;
+use crate::plan_left::LastPlans;
 use crate::plan_limits::PlanLimits;
 use crate::project_chat::ProjectChats;
 use crate::project_memory::ProjectMemories;
@@ -135,6 +136,8 @@ pub struct Supervisor {
     pub(crate) notices: Notices,
     /// The plans that ran out.
     pub(crate) plans: PlanLimits,
+    /// What was left of the plans, when somebody last looked.
+    pub(crate) last_plans: LastPlans,
     /// The AI models the user chose.
     pub(crate) models: Models,
     /// The sign-in that waits for the user.
@@ -210,6 +213,7 @@ impl Supervisor {
             notices: Notices::of(&shared),
             // Each project asks for itself, so a yes to pay never counts in another.
             plans: PlanLimits::new(collective.data_dir()),
+            last_plans: LastPlans::default(),
             repo_cache: RepoRootCache::default(),
             shared,
             collective,
@@ -364,6 +368,7 @@ impl Supervisor {
             "model/list" => Ok(self.handle_model_ask(&params)),
             "model/set" => self.handle_model_set(params),
             _ if method.starts_with(SIGN_IN_METHODS) => self.dispatch_sign_in(method, params, peer),
+            "plan/left" => Ok(self.handle_plan_left()),
             "plan/answer" => self.handle_plan_answer(params),
             "memory/waiting" => self.handle_memory_waiting(params),
             "memory/notes" => self.handle_memory_notes(params),

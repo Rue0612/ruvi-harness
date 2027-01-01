@@ -9,6 +9,7 @@ use ruvi_harnessd::backend::driver::{
 };
 use ruvi_harnessd::backend::mcp_server::McpServerSpec;
 use ruvi_harnessd::backend::permission::PermissionRequest;
+use ruvi_harnessd::backend::plan_usage::PlanUsageAnswer;
 use ruvi_harnessd::backend::{
     AgentEvent, ModelDescriptor, PromptRequest, QuotaExhaustedEvent, SessionOpenRequest,
 };
@@ -29,6 +30,7 @@ fn protocol_version_and_methods_match_contract() {
     assert_eq!(f["methods"]["prompt"], methods::PROMPT);
     assert_eq!(f["methods"]["cancel"], methods::CANCEL);
     assert_eq!(f["methods"]["fork"], methods::FORK);
+    assert_eq!(f["methods"]["plan_usage"], methods::PLAN_USAGE);
     assert_eq!(f["methods"]["shutdown"], methods::SHUTDOWN);
     assert_eq!(f["methods"]["event"], methods::EVENT);
     assert_eq!(
@@ -71,6 +73,16 @@ fn initialize_contract_matches_model_descriptor() {
         serde_json::to_value(&models).unwrap(),
         f["initialize"]["response"]["models"]
     );
+}
+
+#[test]
+fn plan_usage_contract_decodes_a_plan_and_no_plan() {
+    let f = fixture();
+    for answer in ["response", "response_without_a_plan"] {
+        let answer = &f["plan_usage"][answer];
+        let decoded: PlanUsageAnswer = serde_json::from_value(answer.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&decoded).unwrap(), *answer);
+    }
 }
 
 #[test]

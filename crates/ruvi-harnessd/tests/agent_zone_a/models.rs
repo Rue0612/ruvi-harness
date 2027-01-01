@@ -44,7 +44,7 @@ pub fn a_driver_is_asked_for_its_models(fx: &Fixture) {
 pub fn capabilities() -> Value {
     let mut models = [SMALL, LARGE, REFUSED].map(|id| json!({ "id": id, "label": id }));
     models[0]["resolved_model"] = json!(SMALL_EXACT);
-    json!({ "protocolVersion": 1, "models": models })
+    json!({ "protocolVersion": 1, "models": models, "supportsPlanUsage": true })
 }
 
 fn change(sup: &Supervisor, fx: &Fixture, id: &str, model: &str) -> Result<Value, String> {

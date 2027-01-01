@@ -33,6 +33,7 @@ use super::models::{REFUSED, capabilities};
 use super::opened::{is_open_prompt, open_or_work};
 use super::organize;
 use super::plan::{self, PLAN_PROMPT};
+use super::plan_left;
 use super::project_chat::{CHANGE_PROMPT, HEARD_PROMPT, change};
 use super::rules::{TOLD_PROMPT, told};
 use super::saved_chats::{REMEMBER_PROMPT, remember};
@@ -52,6 +53,15 @@ use super::{
 
 /// How long the fake agent takes from its words to its call.
 const TO_WRITE_A_CALL: Duration = Duration::from_millis(500);
+
+/// What it says of itself, before any session.
+fn own(msg: &Value) -> Value {
+    if msg["method"] == "driver/plan_usage" {
+        plan_left::usage()
+    } else {
+        capabilities()
+    }
+}
 
 /// The fake driver: speaks driver protocol v1 and reports what it sees.
 pub fn run_fake_driver() {
@@ -75,7 +85,7 @@ pub fn run_fake_driver() {
             "driver/prompt" if lost::is_lost(&msg, &opened) => lost::refuse(&mut out, id.as_ref()),
             _ if must_fail(&msg) => fail(&mut out, &msg),
             "driver/initialize" if sees_login_it_must_not() => fail(&mut out, &msg),
-            "driver/initialize" => reply(&mut out, &id.unwrap(), capabilities()),
+            "driver/initialize" | "driver/plan_usage" => reply(&mut out, &id.unwrap(), own(&msg)),
             "driver/session_open" => {
                 opened = msg["params"].clone();
                 reply(&mut out, &id.unwrap(), json!({ "sessionId": "s-1" }));

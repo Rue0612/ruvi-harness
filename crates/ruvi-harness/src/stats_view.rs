@@ -6,7 +6,8 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use ruvi_harnessd::chat_stats::ChatStats;
-use ruvi_plugin_sdk::protocol::{Level, Style, View, ViewId, ViewKind};
+use ruvi_harnessd::plan_left::PlanLeft;
+use ruvi_plugin_sdk::protocol::{Level, Style, UiUpdateParams, View, ViewId, ViewKind, methods};
 use ruvi_plugin_sdk::tokio::host::Host;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -14,14 +15,22 @@ use serde_json::{Value, json};
 use crate::daemon::Daemon;
 use crate::mode::span;
 use crate::models_view::ask;
+use crate::plan_rows;
 use crate::singleton_float::{self, FloatState};
-use crate::stats_rows::{FIRST, details, table};
+use crate::stats_rows::{BEFORE_FIRST, details, table};
 
 const TITLE: &str = "What the agents used";
 const NONE_YET: &str = "Nothing yet. The numbers of a chat show here after its first answer.";
 /// Size of the window, in percent of the screen.
 const WIDTH: u8 = 80;
 const HEIGHT: u8 = 80;
+/// Its height with what is left of a plan in it.
+const HEIGHT_WITH_PLANS: u8 = 90;
+
+#[derive(Deserialize)]
+struct Plans {
+    plans: Vec<PlanLeft>,
+}
 
 #[derive(Deserialize)]
 struct List {
@@ -34,11 +43,22 @@ async fn fetch(socket: &Daemon, root: PathBuf) -> Result<Vec<ChatStats>, String>
     Ok(list.chats)
 }
 
+/// What is left of the user's plans. Without an answer, as from an older
+/// daemon, the window only shows what was used.
+async fn fetch_plans(socket: &Daemon) -> Vec<PlanLeft> {
+    let answer = ask(socket, "plan/left", json!({})).await;
+    let plans = answer
+        .ok()
+        .and_then(|answer| serde_json::from_value::<Plans>(answer).ok());
+    plans.map_or_else(Vec::new, |answer| answer.plans)
+}
+
 struct Open {
     view: u64,
     /// The columns of the window, when Ruvi says them.
     cols: Option<u16>,
     chats: Vec<ChatStats>,
+    plans: Vec<PlanLeft>,
 }
 
 impl FloatState for Open {
@@ -59,25 +79,30 @@ impl FloatState for Open {
     }
 
     fn render(&mut self) -> View {
+        let height = if self.plans.is_empty() {
+            HEIGHT
+        } else {
+            HEIGHT_WITH_PLANS
+        };
+        let mut lines = plan_rows::lines(&self.plans, self.cols);
         let window = View {
             kind: ViewKind::Float,
             title: Some(TITLE.to_owned()),
             width: Some(WIDTH),
-            height: Some(HEIGHT),
+            height: Some(height),
             ..View::default()
         };
         if self.chats.is_empty() {
-            return View {
-                lines: vec![vec![span(NONE_YET, Style::Normal)]],
-                ..window
-            };
+            lines.push(vec![span(NONE_YET, Style::Normal)]);
+            return View { lines, ..window };
         }
-        let lines = table(&self.chats, self.cols);
+        let first = lines.len() + BEFORE_FIRST;
+        lines.extend(table(&self.chats, self.cols));
         View {
             list: true,
-            selectable: Some((FIRST..lines.len()).collect()),
-            cursor: Some(FIRST),
-            details: details(&self.chats),
+            selectable: Some((first..lines.len()).collect()),
+            cursor: Some(first),
+            details: details(&self.chats, first),
             lines,
             ..window
         }
@@ -101,10 +126,39 @@ impl StatsView {
             view: 0,
             cols: None,
             chats,
+            plans: Vec::new(),
         };
         if let Some((view, cols)) = singleton_float::show(&self.open, host, open).await {
             singleton_float::lay_out(&self.open, host, view, cols);
         }
+        let Some(view) = singleton_float::lock(&self.open)
+            .as_ref()
+            .map(FloatState::view_id)
+        else {
+            return;
+        };
+        let (this, host) = (self.clone(), host.clone());
+        tokio::spawn(async move { this.add_plans(&host, &socket, view).await });
+    }
+
+    /// Asks what is left of the plans, which takes a moment, and adds it to
+    /// `view` if it is still open.
+    async fn add_plans(&self, host: &Host, socket: &Daemon, view: ViewId) {
+        let plans = fetch_plans(socket).await;
+        if plans.is_empty() {
+            return;
+        }
+        let content = {
+            let mut open = singleton_float::lock(&self.open);
+            let Some(shown) = open.as_mut().filter(|open| open.view_id() == view) else {
+                return;
+            };
+            shown.plans = plans;
+            // The lines moved down, and the cursor goes to the first choice.
+            shown.render()
+        };
+        let update = UiUpdateParams { view, content };
+        let _ = host.request::<_, Value>(methods::UI_UPDATE, &update).await;
     }
 
     /// Takes a `ui/resized`.

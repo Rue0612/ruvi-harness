@@ -19,6 +19,7 @@ pub mod driver;
 mod error_text_tests;
 pub mod mcp_server;
 pub mod permission;
+pub mod plan_usage;
 pub mod stdio;
 mod transport;
 
@@ -411,6 +412,11 @@ pub trait AgentBackend {
     fn initialize(&mut self) -> Result<BackendCapabilities, BackendError>;
     /// Opens a session (or attaches to a resume session handle).
     fn open_session(&mut self, req: &SessionOpenRequest) -> Result<SessionHandle, BackendError>;
+    /// How much of the user's plan is used. It runs no turn. `None` when the
+    /// backend can't tell, or the login has no plan.
+    fn plan_usage(&mut self) -> Result<Option<plan_usage::PlanUsage>, BackendError> {
+        Ok(None)
+    }
     /// Sends one prompt turn and streams events until completion or exhaustion.
     /// Tool permission asks are denied.
     fn send_prompt(&mut self, req: &PromptRequest) -> Result<TurnReport, BackendError> {

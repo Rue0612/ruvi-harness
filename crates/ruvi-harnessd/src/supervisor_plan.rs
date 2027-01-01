@@ -27,9 +27,13 @@ const STOP_QUOTA: &str = "quota_exhausted";
 const DATE_PROGRAM: &str = "date";
 /// How `date` writes a time of the next hours, and a later one.
 const TODAY: &str = "+at %H:%M";
+const THIS_WEEK: &str = "+%a at %H:%M";
+const CLOCK: &str = "+%H:%M";
 const ANOTHER_DAY: &str = "+on %a %-d %b at %H:%M";
 /// A time is told with its day from here on.
 const DAY_SECS: u64 = 24 * 60 * 60;
+/// From here on a day of the week could be the wrong one.
+const WEEK_SECS: u64 = 7 * DAY_SECS;
 const HOUR_SECS: u64 = 60 * 60;
 
 #[derive(Deserialize)]
@@ -254,6 +258,26 @@ fn was_cut(event: &QuotaExhaustedEvent, stop: Option<&str>) -> bool {
 /// The time `secs` after `now` in the user's zone.
 fn renews(now: u64, secs: u64) -> String {
     let format = if secs < DAY_SECS { TODAY } else { ANOTHER_DAY };
+    renews_as(now, secs, format)
+}
+
+/// Like [`renews`], in fewer words: for a time in the next days.
+pub(crate) fn renews_this_week(now: u64, at: u64) -> String {
+    let secs = at.saturating_sub(now);
+    let format = match secs {
+        ..DAY_SECS => TODAY,
+        DAY_SECS..WEEK_SECS => THIS_WEEK,
+        _ => ANOTHER_DAY,
+    };
+    renews_as(now, secs, format)
+}
+
+/// The time `at` on the user's clock.
+pub(crate) fn clock(at: u64) -> Option<String> {
+    local_time(DATE_PROGRAM, at, CLOCK)
+}
+
+fn renews_as(now: u64, secs: u64, format: &str) -> String {
     local_time(DATE_PROGRAM, now.saturating_add(secs), format).unwrap_or_else(|| {
         let hours = secs.div_ceil(HOUR_SECS);
         format!("in about {hours} h")
