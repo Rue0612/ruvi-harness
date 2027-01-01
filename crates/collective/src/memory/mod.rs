@@ -8,6 +8,7 @@ pub mod history;
 pub mod note;
 pub mod proposals;
 pub mod provenance;
+pub mod quarantine;
 pub mod scoring;
 pub mod search;
 pub mod store;

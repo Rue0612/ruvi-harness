@@ -16,7 +16,8 @@ const WHOLE: u64 = 9;
 fn note(id: &str, title: &str, agent: Option<&str>) -> Value {
     json!({
         "id": id, "title": title, "text": format!("Text of {id}."), "at": ["src/a.rs open"],
-        "agent": agent, "atMs": now() * 1000, "quarantined": false,
+        "agent": agent, "chat": agent.map(|name| format!("chat-{name}")),
+        "atMs": now() * 1000, "quarantined": false, "goesIn": null,
     })
 }
 
@@ -157,7 +158,7 @@ async fn a_note_goes_only_after_a_yes() {
     rig.open().await;
     rig.key(DELETE, 0);
     let asked = rig.ruvi.take(methods::UI_CONFIRM, &json!({})).await;
-    assert_eq!(asked["defaultId"], KEEP);
+    assert_eq!(asked["defaultId"], "keep");
     assert!(asked["message"].as_str().unwrap().contains("The picker"));
     rig.drawn().await;
     assert_eq!(rig.calls.lock().unwrap().len(), 1, "no answer is a no");
@@ -416,4 +417,31 @@ async fn a_line_without_a_note_opens_nothing() {
     rig.open().await;
     rig.key(READ, 3);
     assert!(rig.ruvi.is_quiet());
+}
+
+/// Deletes the notes that the question was about, and no others.
+#[tokio::test]
+async fn the_notes_of_one_chat_go_together() {
+    let mut notes = three();
+    notes["notes"][0]["chat"] = json!("chat-claude-2");
+    notes["notes"][2]["goesIn"] = json!(3);
+    let left = json!({ "notes": [note("n2", "A test failed", None)] });
+    let mut rig = Rig::new(&[
+        ("memory/notes", notes),
+        ("memory/forget", json!({ "forgotten": ["n3", "n1"] })),
+        ("memory/notes", left),
+    ]);
+    let page = rig.open().await;
+    let why = page["details"][2]["lines"][1][0]["text"].as_str().unwrap();
+    assert!(why.contains("deleted after 3 more days"), "{why}");
+    rig.key(DELETE_SEVERAL, 2);
+    let yes = json!({ "choice": "chat" });
+    rig.ruvi.take(methods::UI_CONFIRM, &yes).await;
+    let page = rig.drawn().await;
+    assert_eq!(lines(&page).len(), 1);
+    let forgot = rig.calls.lock().unwrap()[1].clone();
+    assert_eq!(forgot["params"]["ids"], json!(["n3", "n1"]));
+    rig.key(DELETE_SEVERAL, 0);
+    let told = rig.ruvi.take(methods::UI_NOTIFY, &Value::Null).await;
+    assert_eq!(told["message"], NO_AGENTS);
 }
