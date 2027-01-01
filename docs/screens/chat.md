@@ -79,7 +79,7 @@ No key answers by accident:
 
 Then: `y` says yes, an answer's letter picks it (`d` denies), `<CR>` starts choosing (`j` `k` move, `<CR>` picks, `<Esc>` goes back), and a click on an answer picks it. The safe answer is first.
 
-No answer in 5 minutes is a no. **An agent of a team is different:** its call waits as long as it takes, and is answered in its chat ([0049](../decisions/0049-a-team-waits-for-your-yes.md)). So does that of an agent opened from the project's chat, which can be [answered there](#the-agents-it-opens) too.
+No answer in 5 minutes is a no. You can also answer from [everything that waits](everything-that-waits.md). **An agent of a team is different:** its call waits as long as it takes, and is answered in its chat ([0049](../decisions/0049-a-team-waits-for-your-yes.md)). So does that of an agent opened from the project's chat, which can be [answered there](#the-agents-it-opens) too.
 
 ![A question before it was read whole](https://raw.githubusercontent.com/Rue0612/ruvi-media/4c6092dc2ea5ec1a51532b71aac4ce3f436de5bb/ruvi-harness/screens-chat/01-question.png)
 

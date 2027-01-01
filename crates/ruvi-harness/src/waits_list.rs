@@ -3,6 +3,7 @@
 //! answered there, and what opens somewhere else.
 
 use std::path::PathBuf;
+use std::time::Instant;
 
 use ruvi_harnessd::hidden_chars::show_hidden;
 use serde_json::{Value, json};
@@ -11,6 +12,7 @@ use crate::access_waits::InChat;
 use crate::agents_map_cards::SEPARATOR;
 use crate::chat::{AGENT_ALLOW, TEAM_ALLOW, one_line};
 use crate::chat_opened::OpenedAgent;
+use crate::chat_questions::{About, Question};
 use crate::outcome::Agent;
 use crate::review_waits::ToReview;
 use crate::team_list::{Access, Ask, Goal, Task, TaskState, Teams, uses};
@@ -40,18 +42,24 @@ pub struct Sources<'a> {
     pub reviews: &'a [ToReview],
     /// What the agents of open chats need.
     pub chats: &'a [(Agent, String)],
+    /// What open chats ask, the oldest first.
+    pub questions: &'a [Question],
+}
+
+/// Who takes the answer to a call.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Takes {
+    /// The daemon: its method, and what names the agent.
+    Daemon(&'static str, Value),
+    /// The open chat that asks question `number`, until no answer is a no.
+    Chat { number: u64, until: Instant },
 }
 
 /// What an agent asks for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum What {
     /// To make this call.
-    Call {
-        ask: Ask,
-        /// How the daemon takes the answer: its method, and what names the
-        /// agent.
-        answer: (&'static str, Value),
-    },
+    Call { ask: Ask, answer: Takes },
     /// A command, which the user writes, or one that changed since they
     /// allowed it.
     Access(Access),
@@ -60,14 +68,16 @@ pub enum What {
 /// Something of an agent that is answered in the window.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Request {
-    /// Its name in the pending list. It has the hash of the call or the id of
-    /// the request, so another one never has it.
+    /// Its name, in the pending list too when it is there. It has the hash of
+    /// the call, the id of the request or the number of the question, so
+    /// another one never has it.
     pub id: String,
     /// The agent that asks.
     pub agent: String,
     /// `Team · agent · task`, as far as it has them.
     pub place: String,
     pub what: What,
+    pub goes: Goes,
 }
 
 /// Where something opens.
@@ -109,10 +119,8 @@ impl Everything {
     /// Where the thing `id` opens.
     pub fn goes(&self, id: &str) -> Option<Goes> {
         let opens = || self.opens.iter().find(|one| one.id == id);
-        match self.request(id) {
-            Some(_) => Some(Goes::Pending),
-            None => opens().map(|one| one.goes.clone()),
-        }
+        let request = self.request(id).map(|one| &one.goes);
+        request.or_else(|| opens().map(|one| &one.goes)).cloned()
     }
 }
 
@@ -159,21 +167,73 @@ fn place(teams: &Teams, agent: &Agent) -> String {
     steps.join(SEPARATOR)
 }
 
-/// All that `from` has in `scope`: who asks for a command first, then what
-/// the teams want, then the other agents.
+/// All that `from` has in `scope`: what becomes a no by itself first, then who
+/// asks for a command, then what the teams want, then the other agents.
 pub fn everything(from: &Sources<'_>, scope: &Scope) -> Everything {
     let mut all = Everything {
-        requests: access(from.teams, scope),
+        requests: of_open_chats(from, scope),
         opens: Vec::new(),
     };
+    all.requests.extend(access(from.teams, scope));
     of_teams(from.teams, scope, &mut all);
     if scope.team.is_none() {
         let here = from.opened.iter().filter(|one| one.repo_root == scope.root);
         all.requests.extend(here.flat_map(of_opened));
         all.opens.extend(from.reviews.iter().map(of_review));
     }
+    all.opens.extend(only_in_chats(from, scope));
     all.opens.extend(of_chats(from, scope));
     all
+}
+
+/// The questions of the chats in `scope`.
+fn in_scope<'a>(from: &'a Sources<'a>, scope: &'a Scope) -> impl Iterator<Item = &'a Question> {
+    let all = from.questions.iter();
+    all.filter(|one| scope.has_agent(from.teams, &one.agent))
+}
+
+fn question_id(one: &Question) -> String {
+    one_line(&format!("question {} {}", one.number, one.agent.1))
+}
+
+/// The calls that open chats ask about.
+fn of_open_chats(from: &Sources<'_>, scope: &Scope) -> Vec<Request> {
+    let request = |one: &Question| {
+        let About::Call { ask, until } = &one.about else {
+            return None;
+        };
+        Some(Request {
+            id: question_id(one),
+            agent: one.agent.1.clone(),
+            place: place(from.teams, &one.agent),
+            what: What::Call {
+                ask: ask.clone(),
+                answer: Takes::Chat {
+                    number: one.number,
+                    until: *until,
+                },
+            },
+            goes: Goes::Chat(one.agent.clone()),
+        })
+    };
+    in_scope(from, scope).filter_map(request).collect()
+}
+
+/// What open chats ask and only they can answer.
+fn only_in_chats(from: &Sources<'_>, scope: &Scope) -> Vec<Opens> {
+    let line = |one: &Question| {
+        let About::InChat(title) = &one.about else {
+            return None;
+        };
+        Some(Opens {
+            id: question_id(one),
+            label: CHAT,
+            text: shown(title),
+            place: place(from.teams, &one.agent),
+            goes: Goes::Chat(one.agent.clone()),
+        })
+    };
+    in_scope(from, scope).filter_map(line).collect()
 }
 
 fn access(teams: &Teams, scope: &Scope) -> Vec<Request> {
@@ -188,6 +248,7 @@ fn access(teams: &Teams, scope: &Scope) -> Vec<Request> {
             .id(),
             agent: one.id.clone(),
             what: What::Access(one.clone()),
+            goes: Goes::Pending,
         })
     };
     teams.access.iter().filter_map(request).collect()
@@ -216,8 +277,9 @@ fn of_teams(teams: &Teams, scope: &Scope, all: &mut Everything) {
                 agent,
                 what: What::Call {
                     ask,
-                    answer: (TEAM_ALLOW, json!({ "goal": goal, "task": task.id })),
+                    answer: Takes::Daemon(TEAM_ALLOW, json!({ "goal": goal, "task": task.id })),
                 },
+                goes: Goes::Pending,
             });
             continue;
         }
@@ -250,8 +312,9 @@ fn of_opened(agent: &OpenedAgent) -> impl Iterator<Item = Request> {
         place: shown(&its.1),
         what: What::Call {
             ask: ask.clone(),
-            answer: (AGENT_ALLOW, json!({ "repoPath": its.0, "id": its.1 })),
+            answer: Takes::Daemon(AGENT_ALLOW, json!({ "repoPath": its.0, "id": its.1 })),
         },
+        goes: Goes::Pending,
     };
     agent.asks.iter().map(one)
 }

@@ -1,5 +1,4 @@
-//! A chat with an agent in a tab (harness
-//! decision `0005`, Ruvi ADR 0022).
+//! A chat with an agent in a tab (harness decision `0005`, Ruvi ADR 0022).
 //!
 //! The tab is rooted at the agent's worktree and shows a chat Ruvi draws
 //! (Ruvi ADR 0032), with an input box docked at its bottom. Each line sent
@@ -11,11 +10,10 @@
 //! question, a review, reject reasons not sent yet (`outcome` module) and a
 //! turn that failed.
 //!
-//! Closing the tab while a turn runs **cancels** the turn (`agent/cancel`):
-//! an agent must not keep working where nobody can see it. One that the
-//! project's chat opened goes on, as its line there shows it. The agent itself
-//! keeps running; `:harness chat` lists the chats, and opening one starts its
-//! agent again if it ended (harness decision `0024`).
+//! Closing the tab while a turn runs **cancels** the turn (`agent/cancel`): an
+//! agent must not keep working where nobody can see it. One that the project's
+//! chat opened goes on: its line there shows it. The agent itself keeps running;
+//! opening a chat starts one that ended again (harness decision `0024`).
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -36,6 +34,7 @@ use crate::chat_feed::{Feed, Opens};
 use crate::chat_history::Saver;
 use crate::chat_opened::OpenedAgents;
 use crate::chat_output::{self, ChatOut, TurnEnd};
+use crate::chat_questions::Questions;
 use crate::chat_queue::{Message, Outbox};
 use crate::chat_turn::Turn;
 use crate::help::HelpAccess;
@@ -120,6 +119,7 @@ pub struct Chats {
     pub access: AccessView,
     /// The agents that the chats of projects opened.
     pub opened: OpenedAgents,
+    pub questions: Questions,
 }
 
 impl Chats {
@@ -249,6 +249,7 @@ impl Chats {
                     marks: message.marks,
                     wakes,
                     limit_key: limit_key.clone(),
+                    questions: chats.questions.clone(),
                 };
                 let ended = turn.run(chats.reviews.as_ref(), &chats.outcomes).await;
                 chats.notes.look_aside(&target, &feed);
@@ -317,9 +318,8 @@ impl Chats {
         }
     }
 
-    /// Takes a `ui/input/closed`: the tab is gone. A running turn is
-    /// cancelled, since nobody can watch it any more. That of an agent that
-    /// the project's chat opened goes on: its line there tells of it.
+    /// Takes a `ui/input/closed`: the tab is gone, and so is a running turn,
+    /// but for that of an agent that the project's chat opened.
     pub fn closed(&self, params: Value) {
         let Ok(p) = serde_json::from_value::<UiInputRefParams>(params) else {
             return;
@@ -490,7 +490,7 @@ mod unfinished;
 mod watch;
 
 use asks::InTeam;
-pub use asks::{STEP, TEAM_ALLOW, one_line, team_place};
+pub use asks::{STEP, TEAM_ALLOW, agent_of, one_line, team_place};
 pub use locate::{is_running, locate};
 use locate::{open_file, tell};
 pub use open_agents::{AGENT_ALLOW, PlanLine};

@@ -104,6 +104,7 @@ impl TeamWaits {
             opened: &known.agents(),
             reviews: &reviews,
             chats: &owed,
+            questions: &chats.questions.list(),
         };
         everything(&from, scope)
     }
