@@ -7,6 +7,7 @@ use ruvi_harnessd::socket::DEFAULT_SOCKET_NAME;
 
 use super::*;
 use crate::areas_state::{NOT_YET, READING};
+use crate::other_ruvis::OtherRuvis;
 use crate::test_daemon::{Ruvi, fake};
 
 const FLOW: u64 = 4;
@@ -40,6 +41,7 @@ fn source(dir: &Path) -> Source {
         root: "/p/demo".into(),
         socket: dir.join(DEFAULT_SOCKET_NAME).into(),
         keys: TeamKeys::default(),
+        others: OtherRuvis::default(),
     }
 }
 
@@ -306,3 +308,6 @@ async fn a_second_team_closes_the_window_of_the_first() {
     };
     assert_eq!(closed, first);
 }
+
+#[path = "areas_screen_share_tests.rs"]
+mod share;

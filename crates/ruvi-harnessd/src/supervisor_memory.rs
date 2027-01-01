@@ -11,6 +11,7 @@ use crate::agent_test_record::{TestMemory, TestRecord};
 use crate::agent_zone_c::CommandConsole;
 use crate::agents::AgentSlot;
 use crate::supervisor::Supervisor;
+use crate::supervisor_project_chat::is_project_chat;
 use crate::supervisor_surgical_map::WorktreeMap;
 use crate::worktrees::WorktreeStore;
 
@@ -46,12 +47,13 @@ impl Supervisor {
         reads: &Arc<SurgicalReads>,
     ) -> Option<Arc<AgentNotes>> {
         let memory = self.memories.of(root, &self.config.memory)?;
-        Some(Arc::new(AgentNotes::new(
-            memory,
-            Box::new(map),
-            Box::new(Arc::clone(reads)),
-            id.to_owned(),
-        )))
+        let texts = Box::new(Arc::clone(reads));
+        let notes = AgentNotes::new(memory, Box::new(map), texts, id.to_owned());
+        Some(Arc::new(if is_project_chat(id) {
+            notes.of_project_chat()
+        } else {
+            notes
+        }))
     }
 
     /// `message` as the agent of `slot` gets it, after the notes that fit it

@@ -18,7 +18,7 @@
 #![cfg_attr(not(test), warn(clippy::disallowed_methods))]
 
 /// The last number a card of the map can be put at.
-pub use collective::team::areas::{MAX_PLACE, Partner};
+pub use collective::team::areas::{MAX_NAME_CHARS, MAX_PLACE, Partner};
 
 #[cfg(unix)]
 pub mod agent_accepted;

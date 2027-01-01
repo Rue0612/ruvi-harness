@@ -120,3 +120,14 @@ fn a_note_that_the_user_kept_waits_for_their_answer() {
     };
     assert_eq!(reason, PurgeReason::Canary, "the log says why it went");
 }
+
+/// A chat that never ends could go on writing notes that nobody gets.
+#[test]
+fn a_stopped_session_is_known_also_without_a_note() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut memory = Memory::open(tmp.path()).unwrap();
+    memory.quarantine(1, "s").unwrap();
+    assert!(memory.is_stopped("s") && !memory.is_stopped("other"));
+    drop(memory);
+    assert!(Memory::open(tmp.path()).unwrap().is_stopped("s"));
+}

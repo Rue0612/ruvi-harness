@@ -11,6 +11,7 @@ A page doesn't repeat what [`docs/decisions/`](../decisions/README.md) and the [
 | Start screen | [start.md](start.md) |
 | Chat with an agent, and the saved chats | [chat.md](chat.md) |
 | The project: teams, board and timeline | [project.md](project.md) |
+| The teams of a project | [teams.md](teams.md) |
 | Everything that waits | [everything-that-waits.md](everything-that-waits.md) |
 | Code map | [code-map.md](code-map.md) |
 | The plan of a team | [team-plan.md](team-plan.md) |

@@ -1,7 +1,7 @@
-//! The tools of the project's chat: those that only read, the one that
-//! proposes a plan (decision `0139`), and three of its own, one of which opens
-//! an agent (decision `0117`). What is not on the list doesn't exist for its
-//! agent, also when the service behind it has it.
+//! The tools of the project's chat: those that only read, those that propose
+//! a plan (decision `0139`) and a note (decision `0157`), and three of its own,
+//! one of which opens an agent (decision `0117`). What is not on the list
+//! doesn't exist for its agent, also when the service behind it has it.
 
 use std::fmt::Write as _;
 use std::path::PathBuf;
@@ -16,6 +16,7 @@ use crate::agent_diagnostics::TOOL_LSP_DIAGNOSTICS;
 use crate::agent_file_search::{TOOL_LIST_FILES, TOOL_SEARCH_TEXT};
 use crate::agent_help::TOOL_RUVI_HELP;
 use crate::agent_mcp_service::{AgentToolService, McpCaller, TOOLS_CALL, TOOLS_LIST};
+use crate::agent_memory_propose::TOOL_MEMORY_PROPOSE;
 use crate::agent_memory_search::TOOL_MEMORY_SEARCH;
 use crate::agent_output_read::{TOOL_OUTPUT_READ, tool_error, tool_text};
 use crate::agent_surgical::{TOOL_READ_SLICE, TOOL_READ_SYMBOL};
@@ -48,8 +49,10 @@ const READING_TOOLS: &[&str] = &[
     TOOL_RUVI_HELP,
 ];
 /// Those that only the project's chat has too: the project's notes, and a
-/// plan, which waits for the user.
-const PROJECT_TOOLS: &[&str] = &[TOOL_MEMORY_SEARCH, TOOL_PROPOSE_TEAM];
+/// plan and a note, which wait for the user.
+const PROJECT_TOOLS: &[&str] = &[TOOL_MEMORY_SEARCH, TOOL_MEMORY_PROPOSE, TOOL_PROPOSE_TEAM];
+/// Said when a note would come from no message of the user.
+const NO_NOTES: &str = "not noted: this chat writes notes only while it answers the user";
 /// Most bytes of messages in one answer.
 const FOUND_BYTES: usize = 12 * 1024;
 
@@ -90,6 +93,18 @@ impl ReadingTools {
 }
 
 impl ProjectOfChat {
+    /// Whether its agent has this tool of [`PROJECT_TOOLS`]. A note goes to
+    /// the disk, so there are none when nothing of the chat does.
+    fn has(&self, name: &str) -> bool {
+        name != TOOL_MEMORY_PROPOSE || !self.supervisor.keeps_project_chat_in_memory()
+    }
+
+    /// Whether the chat answers a message that the user wrote.
+    fn answers_the_user(&self) -> bool {
+        let message = self.supervisor.project_chats.message(&self.chat);
+        message.is_some_and(|message| message.woke.is_none())
+    }
+
     fn own_tool(&self, name: &str, arguments: Value) -> Option<Result<String, String>> {
         match name {
             TOOL_CHAT_SEARCH => Some(parse(arguments).and_then(|asked: Search| {
@@ -123,7 +138,16 @@ fn parse<T: for<'de> Deserialize<'de>>(arguments: Value) -> Result<T, String> {
 impl ReadingTools {
     /// Whether the agent has this tool of every agent.
     fn keeps(&self, name: &str) -> bool {
-        READING_TOOLS.contains(&name) || (self.project.is_some() && PROJECT_TOOLS.contains(&name))
+        let in_project =
+            |project: &ProjectOfChat| PROJECT_TOOLS.contains(&name) && project.has(name);
+        READING_TOOLS.contains(&name) || self.project.as_ref().is_some_and(in_project)
+    }
+
+    /// Why the agent can't use this tool now.
+    fn refusal(&self, name: &str) -> Option<&'static str> {
+        let project = self.project.as_ref()?;
+        let refused = name == TOOL_MEMORY_PROPOSE && !project.answers_the_user();
+        refused.then_some(NO_NOTES)
     }
 }
 
@@ -145,7 +169,10 @@ impl AgentToolService for ReadingTools {
                     return Some(refused(id, INVALID_PARAMS, "no tool named"));
                 };
                 if self.keeps(name) {
-                    return self.inner.handle(caller, message);
+                    let Some(why) = self.refusal(name) else {
+                        return self.inner.handle(caller, message);
+                    };
+                    return Some(json!({ "jsonrpc": "2.0", "id": id, "result": tool_error(why) }));
                 }
                 let arguments = message.pointer("/params/arguments").cloned();
                 let own =

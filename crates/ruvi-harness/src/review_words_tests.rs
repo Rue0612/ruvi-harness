@@ -10,6 +10,7 @@ fn words(note: Option<&str>) -> Words {
         note: note.map(str::to_owned),
         pull_title: None,
         pull_text: None,
+        paths: Vec::new(),
     }
 }
 

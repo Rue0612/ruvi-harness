@@ -37,6 +37,7 @@ const SYMBOL_JOIN: char = ' ';
 pub(crate) const NOT_NOTED: &str = "not noted: ";
 const NOTED: &str = "Noted. The user decides whether other tasks get it. Go on with your work.";
 const PLAN_REFUSAL: &str = "no notes are written in Plan mode";
+const STOPPED: &str = "not noted: something in this chat broke a rule, so nobody gets its notes";
 const NOT_READY: &str = "the memory can't be written now; go on without it";
 
 #[derive(Deserialize)]
@@ -55,7 +56,7 @@ impl AgentNotes {
     /// # Errors
     /// Why there is no note, for the agent.
     pub fn propose(&self, mode: ExecutionMode, arguments: &Value) -> Result<String, String> {
-        if mode != ExecutionMode::Build {
+        if mode != ExecutionMode::Build && !self.in_project_chat {
             return Err(PLAN_REFUSAL.to_owned());
         }
         let asked = Proposal::deserialize(arguments).map_err(|err| err.to_string())?;
@@ -192,6 +193,10 @@ impl AgentNotes {
     fn write(&self, task: &NotesTask, note: NewNote) -> Result<String, String> {
         let mut refused = None;
         let written = self.memory.with(|memory| {
+            if memory.is_stopped(&task.id) {
+                refused = Some(STOPPED.to_owned());
+                return Ok(());
+            }
             let waiting = memory.waiting(&task.id);
             if waiting.len() >= MAX_WAITING {
                 refused = Some(format!(

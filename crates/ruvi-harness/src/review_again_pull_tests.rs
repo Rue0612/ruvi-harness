@@ -1,6 +1,6 @@
 //! An open review and its pull request, and what the agent says of both.
 
-use ruvi_plugin_sdk::protocol::ReviewUpdateParams;
+use ruvi_plugin_sdk::protocol::{ReviewUpdateParams, UiFlowUpdateParams};
 use serde::Deserialize as _;
 
 use super::*;
@@ -37,9 +37,16 @@ async fn the_agents_explanation_stays_on_the_map() {
         panic!("the agent was not asked");
     };
     let words = json!({ "file:a.rs": "Now louder.", "sym:t": "Tests it." });
-    let answer = json!({ "words": words, "turnUsage": null });
+    let steps = json!([{ "title": "It is louder", "nodes": ["file:a.rs"] }]);
+    let paths = json!([{ "title": "You call it", "steps": steps }]);
+    let answer = json!({ "words": words, "paths": paths, "turnUsage": null });
     asked.answer.send(answer).unwrap();
     let map = fx.updated(1).await;
+    let told = fx.updated(1).await["paths"].clone();
+    assert_eq!(told[0], paths[0]);
+    assert_eq!(told[1]["title"], "What was checked");
+    assert_eq!(told[1]["steps"][2]["nodes"], json!(["gates"]));
+    UiFlowUpdateParams::deserialize(&json!({ "flow": 1, "paths": told })).unwrap();
     let nodes = map["upsertNodes"].as_array().unwrap();
     assert_eq!(nodes.len(), 1, "the test's node has its result");
     assert_eq!(
@@ -156,9 +163,11 @@ async fn the_pull_requests_text_follows_the_review() {
     };
     let words = json!({
         "pull-request-title": "Make it\nlouder", "pull-request-text": "It was too quiet.",
+        "file:a.rs": "Shouts now.",
     });
     let answer = json!({ "words": words, "turnUsage": null });
     asked.answer.send(answer).unwrap();
+    fx.updated(1).await;
     let pull = loop {
         let told = fx.pulls.recv().await.unwrap();
         let pull = told["pullRequest"].clone();
@@ -168,5 +177,6 @@ async fn the_pull_requests_text_follows_the_review() {
     };
     assert_eq!(pull["title"], "Make it louder");
     assert_eq!(pull["body"][0]["text"], "It was too quiet.");
+    assert_eq!(pull["body"][2]["text"], "- Shouts now.\n  `a.rs`");
     assert_eq!(pull["body"][4]["text"], "- `t · Red→Green`");
 }

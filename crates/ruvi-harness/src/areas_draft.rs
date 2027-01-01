@@ -140,6 +140,21 @@ impl Draft {
         self.add(name.trim().to_owned(), Vec::new())
     }
 
+    /// Makes the team of `card` work with the project `with`, or only here.
+    pub fn share(&mut self, card: u64, with: Option<Partner>) {
+        self.change(card, |team| team.with = with);
+    }
+
+    /// Adds an empty team that works `with` another project, and returns its
+    /// card.
+    pub fn create_shared(&mut self, name: &str, with: Partner) -> u64 {
+        let card = self.create(name);
+        if let Some(team) = self.teams.iter_mut().find(|team| team.card == card) {
+            team.with = Some(with);
+        }
+        card
+    }
+
     pub fn remove(&mut self, card: u64) {
         self.remember();
         self.teams.retain(|team| team.card != card);

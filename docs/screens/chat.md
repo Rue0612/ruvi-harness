@@ -114,6 +114,10 @@ A turn that changed files ends with a review block, and the review opens in tabs
 
 When it ends, the chat says what you kept. Your reject reasons go ahead of your next message. A rejection never starts a turn by itself.
 
+When the accepted code went to GitHub and a plugin opens its pull request there, its number and address come in a line of their own, some seconds later ([Ruvi 0161](https://github.com/Rue0612/ruvi/blob/main/docs/decisions/0161-a-plugin-opens-the-pull-request.md)):
+
+![The number and address of the pull request](https://raw.githubusercontent.com/Rue0612/ruvi-media/eda5a9d54f09558b2e82d3886763fc62c2b6aa99/ruvi/plugin-opens-pull-request/3-chat.png)
+
 When you asked for the pull request itself, the block also says what comes of it: `For a pull request: Ruvi asks you when the tests end`, then `Checked for a pull request: no known secret is in it` under Ruvi's question, or why you have to read the review first. Code that you sent this way is `sent unread`, and not accepted ([0155](../decisions/0155-a-pull-request-before-the-review.md)).
 
 ![Code that went out unread](https://raw.githubusercontent.com/Rue0612/ruvi-media/6ddfe1c5856b26197d03b85942f9878b97279f1e/ruvi-harness/direct-pull-request/2-sent.png)
@@ -190,6 +194,18 @@ When its agents give up on a task, the chat answers once by itself. A notice say
 ![The agents gave up on longest, and the chat proposes another text for it](https://raw.githubusercontent.com/Rue0612/ruvi-media/c8be9d4499d88e6139d5a266f879f52e76df8958/ruvi-harness/plans-in-project-chat/2-woke.png)
 
 `<CR>` on that line asks [what to do with the task](stuck-task.md).
+
+#### The notes it writes
+
+What the AI finds out it can write down, as any agent ([Notes of the agent](#9-notes-of-the-agent)), and a line at the end of the chat counts what waits for you ([0157](../decisions/0157-notes-in-the-projects-chat.md)). This chat never ends, so the line moves to the end when more notes come, and the place where it was says `More notes wait further down`.
+
+![Three notes wait in the line at the end](https://raw.githubusercontent.com/Rue0612/ruvi-media/7dca2505cf7d8fc89935369fc20528163b248b32/ruvi-harness/notes-in-project-chat/1-line-at-the-end.png)
+
+`<CR>` opens all of them as text, in the tab `Notes Project chat`.
+
+![Two notes kept and one left out](https://raw.githubusercontent.com/Rue0612/ruvi-media/7dca2505cf7d8fc89935369fc20528163b248b32/ruvi-harness/notes-in-project-chat/2-as-text.png)
+
+![What came of them, in the place of the line](https://raw.githubusercontent.com/Rue0612/ruvi-media/7dca2505cf7d8fc89935369fc20528163b248b32/ruvi-harness/notes-in-project-chat/3-kept.png)
 
 ### 9. Notes of the agent
 
@@ -283,6 +299,7 @@ Cards (questions and reviews), panels for blocks, a text box, notices, a popup w
 | It plans teams, and answers once when a task of its plan gets stuck | [0139](../decisions/0139-the-projects-chat-plans-teams.md) |
 | Messages wait for the turn | [0027](../decisions/0027-messages-wait-for-the-turn.md) |
 | Notes open as text, to change before you keep them | [0103](../decisions/0103-memory-is-on-by-default.md) |
+| In the project's chat one line counts all notes that wait, and moves to the end | [0157](../decisions/0157-notes-in-the-projects-chat.md) |
 | Images | [Ruvi 0060](https://github.com/Rue0612/ruvi/blob/main/docs/decisions/0060-images-in-a-plugin-chat.md), [0065](../decisions/0065-images-go-to-the-agent.md) |
 
 Each record lists what was rejected and why.
