@@ -48,19 +48,21 @@ struct Test {
     test: String,
 }
 
-struct ScratchTree<'a> {
+struct ScratchTree<'a, C = ZoneCCargo> {
     store: &'a WorktreeStore,
     dir: PathBuf,
     staging: PathBuf,
     old: &'a str,
     new: &'a str,
-    /// The first build starts from nothing.
-    first: ZoneCCargo,
-    later: ZoneCCargo,
-    built: Cell<bool>,
+    /// The first build on each side starts from a different commit.
+    first: C,
+    later: C,
+    side: Cell<Side>,
+    built_old: Cell<bool>,
+    built_new: Cell<bool>,
 }
 
-impl ProvingTree for ScratchTree<'_> {
+impl<C: CommandConsole> ProvingTree for ScratchTree<'_, C> {
     fn prepare(&self, side: Side, path: &str, text: &str) -> Result<(), String> {
         let commit = match side {
             Side::Old => self.old,
@@ -72,11 +74,17 @@ impl ProvingTree for ScratchTree<'_> {
                 self.store
                     .write_scratch(&self.dir, path, text, &self.staging)
             })
-            .map_err(|err| err.to_string())
+            .map_err(|err| err.to_string())?;
+        self.side.set(side);
+        Ok(())
     }
 
     fn cargo(&self, args: &[String]) -> Result<ConsoleRun, String> {
-        if self.built.replace(true) {
+        let built = match self.side.get() {
+            Side::Old => &self.built_old,
+            Side::New => &self.built_new,
+        };
+        if built.replace(true) {
             self.later.run(args)
         } else {
             self.first.run(args)
@@ -145,7 +153,9 @@ impl Supervisor {
             new: head.as_str(),
             first: console(PROOF_RUN_TIMEOUT)?,
             later: console(MUTANT_RUN_TIMEOUT)?,
-            built: Cell::new(false),
+            side: Cell::new(Side::New),
+            built_old: Cell::new(false),
+            built_new: Cell::new(false),
         };
         let (results, errors) = prove(&claims, &crates, &tree);
         if store.get(&agent.id).is_err() {
@@ -162,5 +172,104 @@ fn text_at(reader: &mut impl ObjectReader, listing: &TreeListing, path: &str) ->
     match reader.read_blob(file.blob) {
         Ok(BlobRead::Bytes(bytes)) => String::from_utf8(bytes).ok(),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::path::Path;
+    use std::process::Command;
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+
+    use super::*;
+
+    #[derive(Debug)]
+    struct RecordingConsole {
+        timeout: Duration,
+        recorded: Arc<Mutex<Vec<Duration>>>,
+    }
+
+    impl CommandConsole for RecordingConsole {
+        fn run(&self, _args: &[String]) -> Result<ConsoleRun, String> {
+            self.recorded.lock().expect("lock").push(self.timeout);
+            Ok(ConsoleRun::default())
+        }
+    }
+
+    fn git(dir: &Path, args: &[&str]) -> String {
+        let output = Command::new("git")
+            .current_dir(dir)
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+            .args(args)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .output()
+            .expect("run git");
+        assert!(output.status.success(), "git {args:?}: {output:?}");
+        String::from_utf8_lossy(&output.stdout).trim().to_owned()
+    }
+
+    #[test]
+    fn scratch_tree_uses_proof_timeout_once_per_side() {
+        let repo_dir = tempfile::tempdir().expect("repo dir");
+        let data_dir = tempfile::tempdir().expect("data dir");
+        let repo = repo_dir.path();
+        git(repo, &["init", "-q", "-b", "main"]);
+        fs::write(repo.join("lib.rs"), "pub fn x() -> u32 { 1 }\n").expect("write base");
+        git(repo, &["add", "-A"]);
+        git(repo, &["commit", "-q", "--no-verify", "-m", "base"]);
+        let base = git(repo, &["rev-parse", "HEAD"]);
+
+        fs::write(repo.join("lib.rs"), "pub fn x() -> u32 { 2 }\n").expect("write head");
+        git(repo, &["add", "-A"]);
+        git(repo, &["commit", "-q", "--no-verify", "-m", "head"]);
+        let head = git(repo, &["rev-parse", "HEAD"]);
+
+        let store = WorktreeStore::open(repo, data_dir.path()).expect("open store");
+        let proofs_dir = data_dir.path().join("proofs");
+        fs::create_dir_all(&proofs_dir).expect("proofs dir");
+
+        let recorded = Arc::new(Mutex::new(Vec::new()));
+        let tree = ScratchTree {
+            store: &store,
+            dir: proofs_dir.join(FINDING_DIR),
+            staging: proofs_dir.join(STAGING_FILE),
+            old: &base,
+            new: &head,
+            first: RecordingConsole {
+                timeout: PROOF_RUN_TIMEOUT,
+                recorded: Arc::clone(&recorded),
+            },
+            later: RecordingConsole {
+                timeout: MUTANT_RUN_TIMEOUT,
+                recorded: Arc::clone(&recorded),
+            },
+            side: Cell::new(Side::New),
+            built_old: Cell::new(false),
+            built_new: Cell::new(false),
+        };
+
+        for side in [Side::New, Side::New, Side::Old, Side::Old] {
+            tree.prepare(side, "lib.rs", "pub fn x() -> u32 { 0 }\n")
+                .expect("prepare");
+            tree.cargo(&[]).expect("first run");
+            tree.cargo(&[]).expect("second run");
+        }
+
+        assert_eq!(
+            *recorded.lock().expect("lock"),
+            vec![
+                PROOF_RUN_TIMEOUT,
+                MUTANT_RUN_TIMEOUT,
+                MUTANT_RUN_TIMEOUT,
+                MUTANT_RUN_TIMEOUT,
+                PROOF_RUN_TIMEOUT,
+                MUTANT_RUN_TIMEOUT,
+                MUTANT_RUN_TIMEOUT,
+                MUTANT_RUN_TIMEOUT,
+            ]
+        );
     }
 }
