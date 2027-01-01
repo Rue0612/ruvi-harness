@@ -85,6 +85,7 @@ mod models_view;
 mod news;
 #[cfg(unix)]
 mod notes;
+mod notes_delete;
 mod notes_edit;
 mod notes_review;
 mod notes_text;

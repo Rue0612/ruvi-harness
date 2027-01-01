@@ -88,7 +88,7 @@ Daemon, three zones, quotas, worktrees, driver agents, tool permission dialog, `
 - [x] A screen of all notes, to read, change and delete them
 - [ ] Surprise of a test outside the blast radius of an edit, once the code graph resolves more links
 - [x] A note with a command that worked, or a name that doesn't match the code, can pass to other tasks, each only after your yes. No note when the code map already answers
-- [ ] Quarantine and purge
+- [x] Quarantine and purge ([decision 0154](./docs/decisions/0154-notes-of-a-stopped-agent.md))
 - [x] Stable first-prompt block
 - [ ] Export notes, and read committed ones as `repo`
 - [ ] `:harnessstats`

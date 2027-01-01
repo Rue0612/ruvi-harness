@@ -3,6 +3,10 @@
 use std::fs;
 use std::process::Command;
 
+use collective::memory::anchor::Anchor;
+use collective::memory::provenance::Provenance;
+use collective::memory::store::{NewNote, Observed};
+
 use super::*;
 
 fn project(dir: &Path) -> PathBuf {
@@ -56,4 +60,45 @@ fn a_memory_another_daemon_holds_is_tried_again() {
     assert!(next.of(&root, &on).is_none());
     drop(holder);
     assert!(next.of(&root, &on).is_some());
+}
+
+/// Nobody answered for the days with activity that the user has.
+#[test]
+fn opening_a_memory_deletes_what_nobody_answered() {
+    const DAY_MS: u64 = 24 * 60 * 60 * 1000;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = project(&tmp.path().join("one"));
+    let data = tmp.path().join("data");
+    let on = MemoryConfig::default();
+    let add = |memory: &mut Memory| {
+        let session_id = "t-1".to_owned();
+        let note = NewNote {
+            title: "A place".to_owned(),
+            body: "Look.".to_owned(),
+            task: Some(session_id.clone()),
+            provenance: Provenance::Agent {
+                agent_id: "a-1".to_owned(),
+                session_id,
+            },
+            anchors: vec![Anchor::Repo {}],
+            evidence: None,
+        };
+        memory.add(0, note)?;
+        memory.quarantine(0, "t-1")?;
+        for day in 1..=7 {
+            let seen = Observed {
+                key: "cargo test".to_owned(),
+                pass: true,
+                tree: "tree".to_owned(),
+                failed: Vec::new(),
+            };
+            memory.observe(day * DAY_MS, seen)?;
+        }
+        Ok(memory.notes().count())
+    };
+    let first = ProjectMemories::new(&data).of(&root, &on).unwrap();
+    assert_eq!(first.with(add), Some(1));
+    drop(first);
+    let next = ProjectMemories::new(&data).of(&root, &on).unwrap();
+    assert_eq!(next.with(|memory| Ok(memory.notes().count())), Some(0));
 }

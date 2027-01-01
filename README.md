@@ -235,6 +235,7 @@ remove_command = "d"
 read_note = "<CR>"      # all of it, in its own window
 edit_note = "e"         # as text
 delete_note = "d"       # asks first
+delete_notes = "D"      # those of the same chat, or of every agent: asks first
 find_note = "/"
 # The map of teams: letters or digits. `a` on a card lists what it can do.
 pause_goal = "P"        # or go on with it

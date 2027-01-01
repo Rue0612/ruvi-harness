@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 
 use collective::memory::provenance::Provenance;
-use collective::memory::store::{MemoryError, StoredNote};
+use collective::memory::store::{Memory, MemoryError, StoredNote};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -37,23 +37,33 @@ pub struct KeptNote {
     pub note: NoteText,
     /// The agent that wrote it. `None` when the harness did.
     pub agent: Option<String>,
+    /// The chat that agent wrote it in. Names of agents are used again.
+    pub chat: Option<String>,
     /// Unix milliseconds when it was written.
     pub at_ms: u64,
     /// No agent gets it, because its agent did something it must not.
     pub quarantined: bool,
+    /// In how many days with work it is deleted, when it is quarantined and
+    /// the user never said yes to it. Another one waits for the user.
+    pub goes_in: Option<usize>,
 }
 
 impl KeptNote {
-    fn of(note: &StoredNote) -> Self {
-        let agent = match &note.frontmatter.provenance {
-            Provenance::Agent { agent_id, .. } => Some(agent_id.clone()),
-            _ => None,
+    fn of(memory: &Memory, note: &StoredNote) -> Self {
+        let (agent, chat) = match &note.frontmatter.provenance {
+            Provenance::Agent {
+                agent_id,
+                session_id,
+            } => (Some(agent_id.clone()), Some(session_id.clone())),
+            _ => (None, None),
         };
         Self {
             note: NoteText::of(note),
             agent,
+            chat,
             at_ms: note.created_at_ms,
             quarantined: note.status.quarantined,
+            goes_in: memory.days_to_answer(note),
         }
     }
 }
@@ -168,7 +178,7 @@ fn change(notes: &AgentNotes, note: &NoteText) -> Result<String, String> {
 fn kept(memory: &ProjectMemory) -> Vec<KeptNote> {
     let kept = memory.with(|memory| {
         let kept = memory.kept().into_iter();
-        Ok(kept.map(KeptNote::of).collect())
+        Ok(kept.map(|note| KeptNote::of(memory, note)).collect())
     });
     kept.unwrap_or_default()
 }
