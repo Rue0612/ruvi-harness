@@ -44,7 +44,12 @@ fn all(asks: Vec<Ask>) -> Everything {
     }
 }
 
-fn draw(all: &Everything, answers: &Answers, cols: Option<usize>) -> View {
+fn draw_with(
+    all: &Everything,
+    answers: &Answers,
+    cols: Option<usize>,
+    confirm: Option<Confirm<'_>>,
+) -> View {
     let keys = KeysConfig::default();
     view(&Shown {
         name: "ruvi",
@@ -53,7 +58,12 @@ fn draw(all: &Everything, answers: &Answers, cols: Option<usize>) -> View {
         cols,
         keys: &keys,
         now: Instant::now(),
+        confirm,
     })
+}
+
+fn draw(all: &Everything, answers: &Answers, cols: Option<usize>) -> View {
+    draw_with(all, answers, cols, None)
 }
 
 fn text(view: &View) -> Vec<String> {
@@ -115,6 +125,7 @@ fn an_answer_is_a_mark_until_it_is_sent() {
     let waits: Vec<_> = shown.cards.iter().map(|card| card.waits).collect();
     assert_eq!(waits, [false, false, true, true]);
     assert_eq!(key(&shown, SEND).unwrap().desc, "send 2");
+    assert_eq!(key(&shown, OPEN).unwrap().desc, "open (drops 2)");
 
     answers.insert("0".to_owned(), Answer::Sending(Choice::Allow));
     answers.insert("1".to_owned(), Answer::Sent(Choice::Deny));
@@ -122,7 +133,7 @@ fn an_answer_is_a_mark_until_it_is_sent() {
     answers.insert("2".to_owned(), Answer::Failed(why));
     let shown = draw(&all, &answers, Some(COLS));
     let lines = text(&shown);
-    assert_eq!(lines[0], "Answer here  0 of 1 answered, nothing sent yet");
+    assert_eq!(lines[0], "Answer here  0 of 1 answered, 1 sending, 1 sent");
     assert_eq!(lines[5], "Sending: Allow once");
     assert_eq!(lines[11], "Sent: Deny");
     assert_eq!(
@@ -132,6 +143,7 @@ fn an_answer_is_a_mark_until_it_is_sent() {
     assert_eq!(lines[18], "Your answer:  y Allow once   d Deny");
     assert!(shown.cards[2].waits);
     assert_eq!(key(&shown, SEND), None);
+    assert_eq!(key(&shown, OPEN).unwrap().desc, "open it");
 }
 
 #[test]
@@ -380,4 +392,86 @@ fn an_opened_item_stays_single_row_when_wide_or_text_fits() {
     assert_eq!(lines, ["Open one after the other", "Plan     Fix    Core"]);
     let card = &view.cards[0];
     assert_eq!((&*card.id, card.first, card.last), ("plan", 1, 1));
+}
+
+#[test]
+fn heading_reports_sending_and_sent_counts_truthfully() {
+    let all = all(vec![ask(&json!({})), ask(&json!({}))]);
+    let heading = |answers: &Answers| text(&draw(&all, answers, Some(COLS)))[0].clone();
+
+    assert_eq!(
+        heading(&Answers::new()),
+        "Answer here  0 of 2 answered, nothing sent yet"
+    );
+    let failed = Answers::from([("0".to_owned(), Answer::Failed("err".to_owned()))]);
+    assert_eq!(
+        heading(&failed),
+        "Answer here  0 of 2 answered, nothing sent yet"
+    );
+    let all_sending = Answers::from([
+        ("0".to_owned(), Answer::Sending(Choice::Allow)),
+        ("1".to_owned(), Answer::Sending(Choice::Deny)),
+    ]);
+    assert_eq!(heading(&all_sending), "Answer here  2 sending");
+    let one_sending = Answers::from([("0".to_owned(), Answer::Sending(Choice::Allow))]);
+    assert_eq!(
+        heading(&one_sending),
+        "Answer here  0 of 1 answered, 1 sending"
+    );
+    let sending_and_sent = Answers::from([
+        ("0".to_owned(), Answer::Sending(Choice::Allow)),
+        ("1".to_owned(), Answer::Sent(Choice::Deny)),
+    ]);
+    assert_eq!(heading(&sending_and_sent), "Answer here  1 sending, 1 sent");
+    let all_sent = Answers::from([
+        ("0".to_owned(), Answer::Sent(Choice::Allow)),
+        ("1".to_owned(), Answer::Sent(Choice::Deny)),
+    ]);
+    assert_eq!(heading(&all_sent), "Answer here  2 sent");
+    let marked_and_sent = Answers::from([
+        ("0".to_owned(), Answer::Marked(Choice::Allow)),
+        ("1".to_owned(), Answer::Sent(Choice::Deny)),
+    ]);
+    assert_eq!(
+        heading(&marked_and_sent),
+        "Answer here  1 of 1 answered, 1 sent"
+    );
+}
+
+#[test]
+fn inline_confirmation_banner_and_keys_for_open_and_switch() {
+    let all = all(vec![ask(&json!({})), ask(&json!({}))]);
+    let mut answers = Answers::from([("0".to_owned(), Answer::Marked(Choice::Allow))]);
+
+    let open_one = draw_with(&all, &answers, Some(COLS), Some(Confirm::Open));
+    let lines = text(&open_one);
+    assert_eq!(lines[0], "Discard 1 unsent mark to open this item?");
+    assert_eq!(open_one.lines[0][0].style, Style::Warn);
+    assert_eq!(lines[1], "<CR> Discard & open   <BS> Keep marks   S Send 1");
+    assert_eq!(lines[2], "");
+    assert_eq!(lines[3], "Answer here  1 of 2 answered, nothing sent yet");
+    assert_eq!(open_one.cards[0].first, 4);
+    assert_eq!(key(&open_one, OPEN), None);
+    assert_eq!(key(&open_one, CONFIRM).unwrap().desc, "discard & open");
+    assert_eq!(key(&open_one, CANCEL).unwrap().desc, "cancel");
+    assert_eq!(key(&open_one, SEND).unwrap().desc, "send 1");
+
+    answers.insert("1".to_owned(), Answer::Marked(Choice::Deny));
+    let switch = draw_with(&all, &answers, Some(COLS), Some(Confirm::Switch("Core")));
+    let lines = text(&switch);
+    assert_eq!(lines[0], "Discard 2 unsent marks and switch to Core?");
+    assert_eq!(
+        lines[1],
+        "<CR> Discard & switch   <BS> Keep marks   S Send 2"
+    );
+    assert_eq!(key(&switch, CONFIRM).unwrap().desc, "discard & switch");
+    assert_eq!(key(&switch, CANCEL).unwrap().desc, "cancel");
+
+    let no_marks = draw_with(&all, &Answers::new(), Some(COLS), Some(Confirm::Open));
+    assert_eq!(
+        text(&no_marks)[0],
+        "Answer here  0 of 2 answered, nothing sent yet"
+    );
+    assert_eq!(key(&no_marks, CONFIRM), None);
+    assert_eq!(key(&no_marks, OPEN).unwrap().desc, "open it");
 }

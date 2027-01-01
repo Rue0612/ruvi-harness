@@ -29,6 +29,10 @@ pub const WRITE: &str = "write";
 pub const CHANGE: &str = "change";
 pub const SEND: &str = "send";
 pub const OPEN: &str = "open";
+/// Confirms discarding unsent marks to open an item or switch scope.
+pub const CONFIRM: &str = "confirm";
+/// Cancels a pending discard confirmation and keeps unsent marks.
+pub const CANCEL: &str = "cancel";
 const OPEN_KEY: &str = "<CR>";
 
 /// Size of the window, in percent of the screen: it covers the map.
@@ -74,6 +78,15 @@ pub enum Answer {
 /// The answers, by the id of the request. One that is not here has none.
 pub type Answers = HashMap<String, Answer>;
 
+/// Pending navigation that would discard unsent marks if confirmed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Confirm<'a> {
+    /// Opening a chat, review, plan, or other item.
+    Open,
+    /// Switching the window to another project or team named here.
+    Switch(&'a str),
+}
+
 /// What the window shows.
 pub struct Shown<'a> {
     /// The project or team that it is about.
@@ -85,6 +98,8 @@ pub struct Shown<'a> {
     pub keys: &'a KeysConfig,
     /// For the minutes that are left.
     pub now: Instant,
+    /// Inline discard confirmation, when active.
+    pub confirm: Option<Confirm<'a>>,
 }
 
 /// Whether all of `ask` can be shown: the same limit as in a chat.
@@ -119,12 +134,19 @@ pub fn view(shown: &Shown<'_>) -> View {
     }
 }
 
-/// How many answers are chosen and not sent.
-fn marked(shown: &Shown<'_>) -> usize {
-    let requests = shown.all.requests.iter();
-    let answers = requests.filter_map(|one| shown.answers.get(&one.id));
-    let marks = answers.filter(|answer| matches!(answer, Answer::Marked(_)));
-    marks.count()
+/// Counts of requests by answer state: `(marked, sending, sent, left)`.
+fn counts(shown: &Shown<'_>) -> (usize, usize, usize, usize) {
+    let (mut marked, mut sending, mut sent) = (0, 0, 0);
+    for one in &shown.all.requests {
+        match shown.answers.get(&one.id) {
+            Some(Answer::Marked(_)) => marked += 1,
+            Some(Answer::Sending(_)) => sending += 1,
+            Some(Answer::Sent(_)) => sent += 1,
+            None | Some(Answer::Failed(_)) => {}
+        }
+    }
+    let left = shown.all.requests.len() - sending - sent;
+    (marked, sending, sent, left)
 }
 
 fn keys(shown: &Shown<'_>) -> Vec<ViewKey> {
@@ -149,7 +171,7 @@ fn keys(shown: &Shown<'_>) -> Vec<ViewKey> {
     if !requests.is_empty() {
         keys.push(view_key(&shown.keys.deny_call, DENY, "deny"));
     }
-    let marked = marked(shown);
+    let (marked, _, _, _) = counts(shown);
     if marked > 0 {
         keys.push(view_key(
             &shown.keys.send_answers,
@@ -157,15 +179,62 @@ fn keys(shown: &Shown<'_>) -> Vec<ViewKey> {
             &format!("send {marked}"),
         ));
     }
-    if shown.all.len() > 0 {
-        keys.push(view_key(OPEN_KEY, OPEN, "open it"));
+    if let Some(confirm) = &shown.confirm
+        && marked > 0
+    {
+        let desc = match confirm {
+            Confirm::Open => "discard & open",
+            Confirm::Switch(_) => "discard & switch",
+        };
+        keys.push(view_key(OPEN_KEY, CONFIRM, desc));
+        keys.push(view_key(&shown.keys.back, CANCEL, "cancel"));
+    } else if shown.all.len() > 0 {
+        let desc = if marked > 0 {
+            format!("open (drops {marked})")
+        } else {
+            "open it".to_owned()
+        };
+        keys.push(view_key(OPEN_KEY, OPEN, &desc));
     }
     keys
+}
+
+/// Inline warning banner shown when navigation would discard unsent marks.
+fn confirm_banner(confirm: &Confirm<'_>, marked: usize, keys: &KeysConfig) -> Vec<Vec<Span>> {
+    let noun = if marked == 1 { "mark" } else { "marks" };
+    let (prompt, action) = match confirm {
+        Confirm::Open => (
+            format!("Discard {marked} unsent {noun} to open this item?"),
+            "Discard & open",
+        ),
+        Confirm::Switch(target) => (
+            format!(
+                "Discard {marked} unsent {noun} and switch to {}?",
+                show_hidden(target)
+            ),
+            "Discard & switch",
+        ),
+    };
+    let hints = vec![
+        span(format!("{OPEN_KEY} "), Style::Key),
+        span(format!("{action}   "), Style::Normal),
+        span(format!("{} ", keys.back), Style::Key),
+        span("Keep marks   ", Style::Normal),
+        span(format!("{} ", keys.send_answers), Style::Key),
+        span(format!("Send {marked}"), Style::Normal),
+    ];
+    vec![vec![span(prompt, Style::Warn)], hints, Vec::new()]
 }
 
 fn lines(shown: &Shown<'_>) -> (Vec<Vec<Span>>, Vec<ViewCard>) {
     let Everything { requests, opens } = shown.all;
     let (mut lines, mut cards) = (Vec::new(), Vec::new());
+    let (marked, _, _, _) = counts(shown);
+    if let Some(confirm) = &shown.confirm
+        && marked > 0
+    {
+        lines.extend(confirm_banner(confirm, marked, shown.keys));
+    }
     let mut add = |lines: &mut Vec<Vec<Span>>, id: &str, waits: bool, card: Vec<Vec<Span>>| {
         let first = lines.len();
         lines.extend(card);
@@ -197,21 +266,27 @@ fn lines(shown: &Shown<'_>) -> (Vec<Vec<Span>>, Vec<ViewCard>) {
     (lines, cards)
 }
 
-/// How many of the requests that still wait have an answer.
+/// How many of the requests that still wait have an answer, and send progress.
 fn heading_line(shown: &Shown<'_>) -> Vec<Span> {
-    let is_gone = |one: &&Request| {
-        let answer = shown.answers.get(&one.id);
-        matches!(answer, Some(Answer::Sending(_) | Answer::Sent(_)))
+    let (marked, sending, sent, left) = counts(shown);
+    let status = if sending == 0 && sent == 0 {
+        format!("{marked} of {left} answered, nothing sent yet")
+    } else {
+        let mut parts = Vec::new();
+        if left > 0 {
+            parts.push(format!("{marked} of {left} answered"));
+        }
+        if sending > 0 {
+            parts.push(format!("{sending} sending"));
+        }
+        if sent > 0 {
+            parts.push(format!("{sent} sent"));
+        }
+        parts.join(", ")
     };
-    let requests = &shown.all.requests;
-    let left = requests.len() - requests.iter().filter(is_gone).count();
-    let marked = marked(shown);
     vec![
         span("Answer here", Style::Title),
-        span(
-            format!("  {marked} of {left} answered, nothing sent yet"),
-            Style::Muted,
-        ),
+        span(format!("  {status}"), Style::Muted),
     ]
 }
 
