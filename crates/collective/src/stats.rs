@@ -98,8 +98,11 @@ pub struct TaskStats {
     cache_read: u64,
     cache_write: u64,
     output: u64,
+    turns: u64,
     unknown_turns: u64,
-    wasted_calls: u64,
+    denied_calls: u64,
+    failed_calls: u64,
+    repeated_calls: u64,
     wasted_tokens: u64,
     failed_tests: u64,
     failed_test_tokens: u64,
@@ -109,6 +112,7 @@ impl TaskStats {
     /// Adds one turn. Turns with an `Unknown` source are counted separately
     /// and contribute no tokens, so they stay visible via [`Self::has_unknown`].
     pub fn record_turn(&mut self, u: TurnUsage) {
+        self.turns = self.turns.saturating_add(1);
         if u.source == TokenSource::Unknown {
             self.unknown_turns = self.unknown_turns.saturating_add(1);
             return;
@@ -125,7 +129,12 @@ impl TaskStats {
         reason = "the recorder takes ownership of the event, as `record_turn` does"
     )]
     pub fn record_wasted(&mut self, w: WastedCall) {
-        self.wasted_calls = self.wasted_calls.saturating_add(1);
+        let calls = match w.reason {
+            WastedReason::Denied => &mut self.denied_calls,
+            WastedReason::Failed => &mut self.failed_calls,
+            WastedReason::Repeated => &mut self.repeated_calls,
+        };
+        *calls = calls.saturating_add(1);
         self.wasted_tokens = self.wasted_tokens.saturating_add(w.tokens);
     }
 
@@ -178,7 +187,19 @@ impl TaskStats {
     /// Number of wasted calls.
     #[must_use]
     pub fn wasted_calls(&self) -> u64 {
-        self.wasted_calls
+        self.denied_calls
+            .saturating_add(self.failed_calls)
+            .saturating_add(self.repeated_calls)
+    }
+
+    /// Number of calls wasted for this `reason`.
+    #[must_use]
+    pub fn wasted_by(&self, reason: WastedReason) -> u64 {
+        match reason {
+            WastedReason::Denied => self.denied_calls,
+            WastedReason::Failed => self.failed_calls,
+            WastedReason::Repeated => self.repeated_calls,
+        }
     }
 
     /// Tokens spent on wasted calls. The flight recorder fills this with an
@@ -186,6 +207,12 @@ impl TaskStats {
     #[must_use]
     pub fn wasted_tokens(&self) -> u64 {
         self.wasted_tokens
+    }
+
+    /// Number of turns, those with an `Unknown` source included.
+    #[must_use]
+    pub fn turns(&self) -> u64 {
+        self.turns
     }
 
     /// Number of turns whose source was `Unknown`.

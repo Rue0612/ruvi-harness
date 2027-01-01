@@ -14,13 +14,17 @@ Daemon, three zones, quotas, worktrees, driver agents, tool permission dialog, `
 - [ ] Benchmark: one agent, uncoordinated agents, a queue and one orchestrator in charge; each role
 - [ ] C. Direct talk in fixed forms; accepted work reaches running agents. Done: both. Missing: the *settle* form for two agents that disagree. In a small comparison (eight conflicts) the fixed rule was enough: the owner of the function in the plan goes first. So it needs no judge
 - [ ] D. Several teams: queue for busy files, background joins, limits, roles, an orchestrator on call for each. Benchmark with and without it. Done: goals take turns on the same code, a warning when two goals fail together, a token limit per goal, teams for areas of the code, stopping a goal. The orchestrator is the project's chat: it plans teams and proposes a fix for a stuck task. Missing: the tester role (drawn, not approved), the reviewer role and the benchmark
-- [ ] E. Teams across two projects, one half in each and the provider first ([decision 0153](./docs/decisions/0153-a-team-of-two-projects.md)). Done: a team keeps its other project, which you choose on the screen of the teams and join in the other Ruvi. Missing: the goal for the other half, the team on the map in a folder of its own, and both new versions tested together
+- [ ] E. Teams across two projects, one half in each and the provider first ([decision 0153](./docs/decisions/0153-a-team-of-two-projects.md)). Done: a team keeps its other project, which you choose on the screen of the teams and join in the other Ruvi. So far that only joins the two teams: each goal stays in one project. Missing:
+  - [ ] A goal with a part in each project (step 3). The project that provides goes first, and the other one's Ruvi asks to start its half once you accepted the first. Only a sentence with the goal and the signatures cross, with a limit of size, hidden characters shown and no comments, and you read them before they leave and before they are used. It loosens what crosses between projects, so it is off by default, and its screens are drawn for approval first
+  - [ ] The team on the map, in a folder of its own with a line to its two projects (step 4). The line needs a new public field in Ruvi
+  - [ ] Both new versions tested together. Needs a decision of its own
 - [ ] After the Collective: send a message to an agent in the middle of its turn. Until then it waits for the turn to finish ([decision 0027](./docs/decisions/0027-messages-wait-for-the-turn.md))
 
 **Approved since, now**
-- [ ] A chat's next accepted review goes on the same pull request (Ruvi `T8.1`)
+- [x] A chat's next accepted review goes on the same pull request (Ruvi `T8.1`)
 - [x] "Just make the pull request": a tool for the agent, and the secret check on what would be pushed (Ruvi `T8.3`, [decision 0155](./docs/decisions/0155-a-pull-request-before-the-review.md))
-- [ ] The chat shows the number and address of the pull request (Ruvi `T8.2`)
+- [x] The chat shows the number and address of the pull request (Ruvi `T8.2`)
+- [ ] When you accept only a part of a function, the pull request explains only that part. To choose: it needs a new optional field in Ruvi's plugin protocol ([decision 0147](./docs/decisions/0147-a-chat-goes-on-the-same-pull-request.md), limits)
 - [x] Each new chat is told your own rules and the project's `AGENTS.md` ([decision 0090](./docs/decisions/0090-every-conversation-starts-with-the-rules.md))
 - [x] Your own rules in a separate file, named in `config.toml` (Ruvi `T8.7`)
 - [x] Agents answer how to use Ruvi ([decision 0078](./docs/decisions/0078-an-agent-asks-ruvis-help.md))
@@ -91,7 +95,7 @@ Daemon, three zones, quotas, worktrees, driver agents, tool permission dialog, `
 - [x] Quarantine and purge ([decision 0154](./docs/decisions/0154-notes-of-a-stopped-agent.md))
 - [x] Stable first-prompt block
 - [ ] Export notes, and read committed ones as `repo`
-- [ ] `:harnessstats`
+- [x] `:HarnessStats`: what the agents used and wasted
 - [ ] Benchmark gates (§8 of the design)
 
 **1.4 MCP**

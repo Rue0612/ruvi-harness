@@ -93,6 +93,8 @@ pub struct Shown<'a> {
     pub name: &'a str,
     pub all: &'a Everything,
     pub answers: &'a Answers,
+    /// How many answers arrived since the window opened.
+    pub sent: usize,
     /// The columns of the window, when Ruvi says them.
     pub cols: Option<usize>,
     pub keys: &'a KeysConfig,
@@ -266,27 +268,25 @@ fn lines(shown: &Shown<'_>) -> (Vec<Vec<Span>>, Vec<ViewCard>) {
     (lines, cards)
 }
 
-/// How many of the requests that still wait have an answer, and send progress.
+/// How many of the requests that still wait have an answer, and how many
+/// answers left since the window opened.
 fn heading_line(shown: &Shown<'_>) -> Vec<Span> {
-    let (marked, sending, sent, left) = counts(shown);
-    let status = if sending == 0 && sent == 0 {
-        format!("{marked} of {left} answered, nothing sent yet")
-    } else {
-        let mut parts = Vec::new();
-        if left > 0 {
-            parts.push(format!("{marked} of {left} answered"));
+    let (marked, sending, _, left) = counts(shown);
+    let mut parts = Vec::new();
+    if left > 0 {
+        parts.push(format!("{marked} of {left} answered"));
+    }
+    if sending + shown.sent == 0 {
+        parts.push("nothing sent yet".to_owned());
+    }
+    for (count, word) in [(sending, "sending"), (shown.sent, "sent")] {
+        if count > 0 {
+            parts.push(format!("{count} {word}"));
         }
-        if sending > 0 {
-            parts.push(format!("{sending} sending"));
-        }
-        if sent > 0 {
-            parts.push(format!("{sent} sent"));
-        }
-        parts.join(", ")
-    };
+    }
     vec![
         span("Answer here", Style::Title),
-        span(format!("  {status}"), Style::Muted),
+        span(format!("  {}", parts.join(", ")), Style::Muted),
     ]
 }
 

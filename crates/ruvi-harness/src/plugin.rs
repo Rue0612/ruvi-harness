@@ -30,7 +30,7 @@ use crate::chats_view::ChatsView;
 use crate::code_map_screen::CodeMapScreen;
 use crate::commands::{
     self, CHAT_COMMAND_NAME, CODE_MAP_COMMAND_NAME, COMMAND_NAME, ConfirmAsk, NEW_COMMAND_NAME,
-    Outcome, PROJECT_COMMAND_NAME, Subcommand, WORKTREES_COMMAND_NAME,
+    Outcome, PROJECT_COMMAND_NAME, STATS_COMMAND_NAME, Subcommand, WORKTREES_COMMAND_NAME,
 };
 use crate::complete;
 pub(crate) use crate::confirm::ask_user;
@@ -314,6 +314,7 @@ impl Plugin {
             PROJECT_COMMAND_NAME => return self.open_project_map(),
             CODE_MAP_COMMAND_NAME => return self.open_code_map(),
             CHAT_COMMAND_NAME => return self.list_chats(),
+            STATS_COMMAND_NAME => return self.show_stats(),
             _ => {}
         }
         if run.name != COMMAND_NAME {
@@ -339,6 +340,7 @@ impl Plugin {
             Subcommand::SignIn(agent) => return self.show_sign_ins(agent),
             Subcommand::Notifications => return self.show_notices(),
             Subcommand::Notes => return self.show_notes(),
+            Subcommand::Stats => return self.show_stats(),
             Subcommand::Commands => return self.show_commands(),
             Subcommand::Restart => return self.restart(),
             _ => {}

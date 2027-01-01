@@ -17,6 +17,7 @@ fn parse_subcommands() {
     );
     assert_eq!(parse("notifications"), Ok(Subcommand::Notifications));
     assert_eq!(parse("notes"), Ok(Subcommand::Notes));
+    assert_eq!(parse("stats"), Ok(Subcommand::Stats));
     assert_eq!(parse("commands"), Ok(Subcommand::Commands));
     assert_eq!(parse("list"), Ok(Subcommand::List));
     assert_eq!(parse("new claude"), Ok(Subcommand::New("claude".into())));
@@ -92,6 +93,7 @@ fn only_git_commands_take_the_busy_flag() {
         Subcommand::SignIn(Some("claude".into())),
         Subcommand::Notifications,
         Subcommand::Notes,
+        Subcommand::Stats,
         Subcommand::Commands,
     ] {
         assert!(!sub.uses_git(), "{sub:?}");
@@ -273,7 +275,7 @@ fn notes_and_commands_need_ruvi_outside_the_editor() {
     std::fs::create_dir_all(&repo).unwrap();
     git(&repo, &["init", "--quiet"]);
     let config = HarnessConfig::default();
-    for sub in [Subcommand::Notes, Subcommand::Commands] {
+    for sub in [Subcommand::Notes, Subcommand::Stats, Subcommand::Commands] {
         let out = run(&sub, &repo, tmp.path(), &config);
         assert_eq!(out, Outcome::warn(TABS_NEED_RUVI.to_owned()), "{sub:?}");
     }

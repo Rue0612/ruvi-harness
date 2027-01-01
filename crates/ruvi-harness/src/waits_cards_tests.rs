@@ -55,6 +55,10 @@ fn draw_with(
         name: "ruvi",
         all,
         answers,
+        sent: answers
+            .values()
+            .filter(|one| matches!(one, Answer::Sent(_)))
+            .count(),
         cols,
         keys: &keys,
         now: Instant::now(),
@@ -395,46 +399,45 @@ fn an_opened_item_stays_single_row_when_wide_or_text_fits() {
 }
 
 #[test]
-fn heading_reports_sending_and_sent_counts_truthfully() {
+fn the_title_says_what_left_already() {
     let all = all(vec![ask(&json!({})), ask(&json!({}))]);
     let heading = |answers: &Answers| text(&draw(&all, answers, Some(COLS)))[0].clone();
-
+    let title = |first: Answer, second: Answer| {
+        heading(&Answers::from([
+            ("0".to_owned(), first),
+            ("1".to_owned(), second),
+        ]))
+    };
+    let (yes, no) = (Choice::Allow, Choice::Deny);
     assert_eq!(
         heading(&Answers::new()),
         "Answer here  0 of 2 answered, nothing sent yet"
     );
-    let failed = Answers::from([("0".to_owned(), Answer::Failed("err".to_owned()))]);
-    assert_eq!(
-        heading(&failed),
-        "Answer here  0 of 2 answered, nothing sent yet"
-    );
-    let all_sending = Answers::from([
-        ("0".to_owned(), Answer::Sending(Choice::Allow)),
-        ("1".to_owned(), Answer::Sending(Choice::Deny)),
-    ]);
-    assert_eq!(heading(&all_sending), "Answer here  2 sending");
-    let one_sending = Answers::from([("0".to_owned(), Answer::Sending(Choice::Allow))]);
+    let one_sending = Answers::from([("0".to_owned(), Answer::Sending(yes.clone()))]);
     assert_eq!(
         heading(&one_sending),
         "Answer here  0 of 1 answered, 1 sending"
     );
-    let sending_and_sent = Answers::from([
-        ("0".to_owned(), Answer::Sending(Choice::Allow)),
-        ("1".to_owned(), Answer::Sent(Choice::Deny)),
-    ]);
-    assert_eq!(heading(&sending_and_sent), "Answer here  1 sending, 1 sent");
-    let all_sent = Answers::from([
-        ("0".to_owned(), Answer::Sent(Choice::Allow)),
-        ("1".to_owned(), Answer::Sent(Choice::Deny)),
-    ]);
-    assert_eq!(heading(&all_sent), "Answer here  2 sent");
-    let marked_and_sent = Answers::from([
-        ("0".to_owned(), Answer::Marked(Choice::Allow)),
-        ("1".to_owned(), Answer::Sent(Choice::Deny)),
-    ]);
     assert_eq!(
-        heading(&marked_and_sent),
+        title(Answer::Sending(yes.clone()), Answer::Sending(no.clone())),
+        "Answer here  2 sending"
+    );
+    assert_eq!(
+        title(Answer::Sending(yes.clone()), Answer::Sent(no.clone())),
+        "Answer here  1 sending, 1 sent"
+    );
+    assert_eq!(
+        title(Answer::Sent(yes.clone()), Answer::Sent(no.clone())),
+        "Answer here  2 sent"
+    );
+    assert_eq!(
+        title(Answer::Marked(yes), Answer::Sent(no)),
         "Answer here  1 of 1 answered, 1 sent"
+    );
+    let failed = || Answer::Failed("timeout".to_owned());
+    assert_eq!(
+        title(failed(), failed()),
+        "Answer here  0 of 2 answered, nothing sent yet"
     );
 }
 

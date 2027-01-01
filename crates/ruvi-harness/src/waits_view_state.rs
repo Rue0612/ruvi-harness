@@ -23,6 +23,8 @@ pub(super) struct Open {
     pub(super) about: About,
     pub(super) all: Everything,
     pub(super) answers: Answers,
+    /// How many answers arrived. Their requests leave the window.
+    pub(super) sent: usize,
     pub(super) pending: Option<Pending>,
     /// What Ruvi shows now.
     pub(super) drawn: Option<View>,
@@ -36,6 +38,7 @@ impl Open {
             all: about.everything(),
             about,
             answers: Answers::new(),
+            sent: 0,
             pending: None,
             drawn: None,
         }
@@ -60,6 +63,7 @@ impl Open {
         self.all = about.everything();
         self.about = about;
         self.answers.clear();
+        self.sent = 0;
         self.pending = None;
     }
 
@@ -68,6 +72,7 @@ impl Open {
             name: &self.about.name,
             all: &self.all,
             answers: &self.answers,
+            sent: self.sent,
             cols: self.cols.map(usize::from),
             keys: &self.about.keys,
             now: Instant::now(),

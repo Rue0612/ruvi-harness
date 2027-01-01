@@ -336,9 +336,13 @@ impl WaitsView {
                 }
             };
             if let Some(open) = self.lock().as_mut()
-                && let Some(known) = open.answers.get_mut(&request.id)
+                && open.about.scope == about.scope
             {
-                *known = answer;
+                open.sent += usize::from(matches!(answer, Answer::Sent(_)));
+                // The request can be gone by now.
+                if let Some(known) = open.answers.get_mut(&request.id) {
+                    *known = answer;
+                }
             }
             self.draw(&host).await;
         }

@@ -11,6 +11,7 @@ use ruvi_harness_sandbox::DEFAULT_CONSOLE_TIMEOUT;
 use ruvi_harnessd::agent_file_search::FileSearch;
 use ruvi_harnessd::agent_shell_cargo_zone::ZoneCCargo;
 use ruvi_harnessd::agent_zone_c::{CommandConsole, ZoneCCommand};
+use ruvi_harnessd::git_reader::{GitReader, GitReaderSpec};
 use ruvi_harnessd::worktrees::AgentGit;
 use serde_json::json;
 use zone_c::{Leases, zone};
@@ -57,4 +58,22 @@ fn tests_that_did_not_start_did_not_fail() {
     };
     let error = cargo.run(&["test".to_owned()]).expect_err("nothing ran");
     assert!(error.contains("did not start"), "{error}");
+}
+
+/// The reason is all that tells a broken sandbox from a broken repository.
+#[test]
+fn a_git_that_did_not_start_says_why() {
+    if !service::is_there("not_started") {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let objects = tmp.path().join("objects");
+    std::fs::create_dir(&objects).unwrap();
+    let own_program = env!("CARGO_BIN_EXE_ruvi-harnessd").into();
+    let mut spec = GitReaderSpec::new(own_program, tmp.path().join("shims"), objects).unwrap();
+    spec.git = "/usr/bin/no-such-git".into();
+    let error = GitReader::open(spec).err().expect("nothing ran");
+    let error = error.to_string();
+    assert!(error.contains("did not start"), "{error}");
+    assert!(error.contains("no-such-git"), "{error}");
 }
