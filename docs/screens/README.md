@@ -26,6 +26,7 @@ A page doesn't repeat what [`docs/decisions/`](../decisions/README.md) and the [
 | An agent asks for a command | [access.md](access.md) |
 | Commands that agents may run | [commands.md](commands.md) |
 | Notes of the project | [notes.md](notes.md) |
+| What the agents used | [stats.md](stats.md) |
 
 ## Differences between screens
 

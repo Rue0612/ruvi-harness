@@ -139,7 +139,7 @@ Memory on or off, the token budget and the disk limit are in your config, for ea
 
 Priorities: security, then tokens, then speed.
 
-`:harnessstats` records for each turn, only on your machine: input, cache read, cache write and output tokens, with their source (`proxy`, `driver` or `unknown`, never a guess), bytes added by the harness, `output_read` calls, and wasted calls (denied, failed or repeated).
+`:HarnessStats` shows, and the daemon records for each turn, only on your machine: input, cache read, cache write and output tokens, with their source (`proxy`, `driver` or `unknown`, never a guess), bytes added by the harness, `output_read` calls, and wasted calls (denied, failed or repeated).
 
 **Benchmark:** fixed commits, prompts and tests, some repeated in the same repository, several runs each. It compares a plain agent, the harness without memory, capsules only, and everything. A difference smaller than the normal variation proves nothing.
 

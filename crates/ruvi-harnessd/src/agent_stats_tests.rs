@@ -184,3 +184,28 @@ fn cached_input_is_recorded_apart() {
     };
     assert_eq!((*input, *cache_read, *output), (100, 900, 50));
 }
+
+/// Everything the harness puts into an agent's context is counted, by what it
+/// was, and never its text.
+#[test]
+fn what_the_harness_adds_is_counted() {
+    let data = tempfile::tempdir().unwrap();
+    let stats = AgentStats::open(data.path(), AGENT);
+    stats.set_turn(TURN);
+    let answer = |text: &str| json!({ "content": [{ "type": "text", "text": text }] });
+    stats.record_sent(20, 20);
+    stats.record_sent(120, 20);
+    stats.record_call(
+        "memory_search",
+        &json!({ "query": "x" }),
+        &answer("twelve bytes"),
+    );
+    stats.record_call(TOOL_OUTPUT_READ, &json!({ "handle": "h" }), &answer("rest"));
+    drop(stats);
+    let replayed = replay(data.path(), AGENT).unwrap();
+    assert_eq!((replayed.injected_bytes, replayed.output_reads), (116, 1));
+    assert_eq!(replayed.stats.wasted_calls(), 0);
+    let text = std::fs::read_to_string(data.path().join("stats/agent-1.jsonl")).unwrap();
+    assert!(!text.contains("twelve"), "{text}");
+    assert_eq!(text.matches("push_block").count(), 1, "{text}");
+}

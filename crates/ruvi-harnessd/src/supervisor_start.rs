@@ -12,7 +12,6 @@ use crate::agent_chat_read::MarkedMessages;
 use crate::agent_diagnostics::EditorDiagnostics;
 use crate::agent_rules::{self, MAX_PROJECT_RULES_BYTES, PROJECT_RULES_FILE};
 use crate::agent_shell_cargo::TurnMode;
-use crate::agent_stats::AgentStats;
 use crate::agent_turn_asks::TurnAsks;
 use crate::agents::{AgentInfo, AgentSlot, Claim, LaunchInputs, launch};
 use crate::agents_launch::{LaunchError, harness_mcp_servers};
@@ -350,7 +349,7 @@ impl Supervisor {
         let commands = RunStop::default();
         let diagnostics = Arc::new(EditorDiagnostics::new(worktree.path.clone()));
         let marked = Arc::new(MarkedMessages::default());
-        let stats = Arc::new(AgentStats::open(self.collective.data_dir(), &worktree.id));
+        let stats = Arc::new(self.agent_stats(start.hold.key()));
         let place = ConsolePlace {
             repo_root: store.repo_root(),
             backend,

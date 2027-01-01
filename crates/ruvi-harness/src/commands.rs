@@ -36,6 +36,8 @@ pub const PROJECT_COMMAND_NAME: &str = "HarnessProject";
 pub const CODE_MAP_COMMAND_NAME: &str = "HarnessCodeMap";
 /// The command that lists the chats, which a key can run.
 pub const CHAT_COMMAND_NAME: &str = "HarnessChat";
+/// The command that opens what the agents used, which a key can run.
+pub const STATS_COMMAND_NAME: &str = "HarnessStats";
 /// Title prefix of the tab that `open` shows an agent's worktree in.
 const TAB_TITLE_PREFIX: &str = "Agent";
 /// Asks you whether an agent may run a tool: gets the daemon's
@@ -202,6 +204,7 @@ fn run_via_client(
         | S::SignIn(_)
         | S::Notifications
         | S::Notes
+        | S::Stats
         | S::Commands
         | S::Chat
         | S::Restart => Outcome::warn(TABS_NEED_RUVI.to_owned()),
@@ -338,6 +341,7 @@ fn run_in(
         | S::SignIn(_)
         | S::Notifications
         | S::Notes
+        | S::Stats
         | S::Commands
         | S::Chat
         | S::Restart => Outcome::warn(TABS_NEED_RUVI.to_owned()),

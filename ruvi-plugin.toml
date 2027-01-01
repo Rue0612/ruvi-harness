@@ -54,6 +54,7 @@ commands = [{ name = "Harness", desc = "Go to the project's chat, and manage cod
   { name = "sign-in", desc = "Show and manage agent sign-ins" },
   { name = "notifications", desc = "Choose what team events notify you" },
   { name = "notes", desc = "Read, edit and delete the notes kept for agents" },
+  { name = "stats", desc = "Show the tokens that the project's agents used and wasted" },
   { name = "commands", desc = "Show, add and remove commands agents may run" },
   { name = "new", desc = "Create a worktree and branch for an agent name" },
   { name = "list", desc = "Show the agent worktrees" },
@@ -74,7 +75,8 @@ commands = [{ name = "Harness", desc = "Go to the project's chat, and manage cod
 { name = "HarnessProject", desc = "The project: its teams and agents, a board and a timeline of its tasks" },
 { name = "HarnessCodeMap", desc = "Map of the project's code, opened on what changed since you last looked" },
 { name = "HarnessWorktrees", desc = "List the agent worktrees and open one" },
-{ name = "HarnessChat", desc = "List the chats and go on with one" }]
+{ name = "HarnessChat", desc = "List the chats and go on with one" },
+{ name = "HarnessStats", desc = "Show the tokens that the project's agents used and wasted" }]
 keys = [{ mode = "n", lhs = "<leader>hn", command = "HarnessNew", desc = "[H]arness [N]ew agent" },
         { mode = "n", lhs = "<leader>hm", command = "HarnessProject", desc = "[H]arness [M]ap" },
         { mode = "n", lhs = "<leader>hC", command = "HarnessCodeMap", desc = "[H]arness [C]ode map" },

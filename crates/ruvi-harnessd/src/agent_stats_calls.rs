@@ -58,10 +58,7 @@ pub fn call_record(
     seen: &mut SeenCalls,
 ) -> Option<StatsRecord> {
     let arguments_text = arguments.to_string();
-    let text = result
-        .pointer("/content/0/text")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
+    let text = text_of(result);
     let bytes = (arguments_text.len() + text.len()) as u64;
     let wasted = |reason, args_sha256, result_sha256| StatsRecord::Wasted {
         agent: agent.to_owned(),
@@ -114,6 +111,12 @@ pub fn call_record(
         seen.0.insert(key);
     }
     None
+}
+
+/// What the agent reads of a `result`.
+pub(crate) fn text_of(result: &Value) -> &str {
+    let text = result.pointer("/content/0/text");
+    text.and_then(Value::as_str).unwrap_or_default()
 }
 
 /// The exit code a command's `result` tells: null when it was stopped, and
