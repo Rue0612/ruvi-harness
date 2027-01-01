@@ -36,7 +36,7 @@ fn assert_parts_match_whole(source: &str) {
     assert_eq!(parts.refs, whole.refs);
     assert_eq!(parts.imports, whole.imports);
     assert_eq!(parts.written, whole.written);
-    assert!(!whole.written.is_empty());
+    assert_ne!(whole.written.len(), 0);
     assert_eq!(
         index_blob(source.as_bytes()),
         index_whole(source.as_bytes())
@@ -114,7 +114,7 @@ fn parallel_with_reuses_persistent_pool_across_multiple_files() {
         assert_eq!(parts.refs, whole.refs);
         assert_eq!(parts.imports, whole.imports);
         assert_eq!(parts.written, whole.written);
-        assert!(!whole.written.is_empty());
+        assert_ne!(whole.written.len(), 0);
     }
 
     assert_eq!(pool::global().worker_ids(), before_ids);

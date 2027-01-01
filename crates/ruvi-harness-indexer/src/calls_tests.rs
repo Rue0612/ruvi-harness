@@ -11,7 +11,7 @@ use crate::index::index_blob;
 const LIB: &str = "src/lib.rs";
 
 /// Two types that both have `save` and `len`, and what leads to them.
-const TYPES: &str = r#"
+const TYPES: &str = r"
     pub struct Disk { size: u32 }
     impl Disk {
         pub fn open() -> Result<Self, Error> { Ok(Self { size: 0 }) }
@@ -33,7 +33,7 @@ const TYPES: &str = r#"
     pub type Shared = Arc<Disk>;
     pub static MAIN: Disk = Disk { size: 1 };
     pub fn find(name: &str) -> Option<Tape> { None }
-"#;
+";
 
 fn graph(files: &[(&str, &str)]) -> SymbolGraph {
     let indexed: Vec<(FileSymbols, FileRefs)> = files
