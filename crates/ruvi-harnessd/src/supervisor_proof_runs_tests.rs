@@ -1,9 +1,15 @@
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::net::UnixStream;
+use std::thread::{self, JoinHandle};
+
 use collective::cartography::arch_diff::SymbolKey;
 use collective::cartography::symbol::SymbolKind;
 
 use super::*;
+use crate::connection::serve_connection;
 use crate::proofs::GATES;
 use crate::proofs::run::TestProof;
+use crate::quotas::GlobalQuotas;
 
 fn id(digit: char) -> ObjectId {
     ObjectId::parse(&digit.to_string().repeat(40)).unwrap()
@@ -144,4 +150,61 @@ fn old_results_make_place_for_new_ones() {
     assert_eq!(proven.get(&of(0)), None);
     assert_eq!(proven.get(&of(MAX_PROVEN)), Some(json!(MAX_PROVEN)));
     assert_eq!(proven.lock().len(), MAX_PROVEN);
+}
+
+/// An open Ruvi: its connection, and the daemon's thread for it.
+fn open_ruvi(sup: &Supervisor) -> (UnixStream, JoinHandle<()>) {
+    let (mut ruvi, daemon) = UnixStream::pair().unwrap();
+    let sup = sup.clone();
+    let served = thread::spawn(move || serve_connection(&sup, daemon, None));
+    writeln!(
+        ruvi,
+        r#"{{"jsonrpc":"2.0","id":1,"method":"daemon/attach"}}"#
+    )
+    .unwrap();
+    let mut answer = String::new();
+    BufReader::new(&ruvi).read_line(&mut answer).unwrap();
+    assert!(answer.contains("version"), "{answer}");
+    (ruvi, served)
+}
+
+fn close((ruvi, served): (UnixStream, JoinHandle<()>)) {
+    drop(ruvi);
+    served.join().unwrap();
+}
+
+/// Nobody is left who could see what it shows.
+#[test]
+fn every_run_of_the_project_stops_when_its_last_ruvi_closes() {
+    let [here, elsewhere] = [(); 2].map(|()| tempfile::tempdir().unwrap());
+    let sup = Supervisor::new(here.path(), GlobalQuotas::default());
+    let other = RunSlot::take_for(&elsewhere.path().join("a"), Some("left-other")).unwrap();
+    let run = |name: &str| sup.take_run(&here.path().join(name), Some(name));
+    let tests = run("left-1").unwrap();
+    let mutants = run("left-2").unwrap();
+
+    let [first, last] = [(); 2].map(|()| open_ruvi(&sup));
+    close(first);
+    assert!(tests.check().is_ok(), "one is still open");
+    close(last);
+    assert_eq!(tests.check().unwrap_err().0, CANCELLED);
+    assert_eq!(mutants.check().unwrap_err().0, CANCELLED);
+    assert!(other.check().is_ok(), "another project's run");
+
+    // Asked for just before it closed.
+    let late = run("left-3").unwrap();
+    assert_eq!(late.check().unwrap_err().0, CANCELLED);
+
+    let again = open_ruvi(&sup);
+    assert!(run("left-4").unwrap().check().is_ok());
+    close(again);
+}
+
+/// What asks without an open Ruvi, such as a test, waits for its own answer.
+#[test]
+fn a_run_goes_on_when_no_ruvi_was_open() {
+    let dir = tempfile::tempdir().unwrap();
+    let sup = Supervisor::new(dir.path(), GlobalQuotas::default());
+    let slot = sup.take_run(&dir.path().join("none"), None).unwrap();
+    assert!(slot.check().is_ok());
 }

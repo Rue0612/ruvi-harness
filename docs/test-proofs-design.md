@@ -69,4 +69,5 @@ In the review's map, all tagged `proofs`. They run by themselves when a review o
 
 - **Again:** each time your files or the accepted code change, the open reviews are joined and tested again. An out of date result is never shown.
 - **Stop:** the plugin names each run and stops it with `review/proofs_stop`, which kills its commands. With `unless`, the daemon first joins the review with the files as they are now, in a copy of its own (`look`), and stops the run only if the trees differ. A stop that comes before its run counts too.
+- **No Ruvi left:** when the last open Ruvi of the project closes, the daemon stops every run of its reviews by itself: the tests, "test the tests" and the tests of problems found. It sees that on the connection that each open Ruvi keeps (`daemon/attach`). The next Ruvi that opens the review tests it again.
 - **The same files:** when everything passed, the daemon keeps the answer in memory, for that agent's directory, the review's two commits and the two joined trees. Only its own runs put anything there. A stopped, failed or unfinished run is not kept.
