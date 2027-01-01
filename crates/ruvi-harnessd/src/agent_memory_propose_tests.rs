@@ -144,3 +144,123 @@ fn an_agent_that_broke_a_rule_writes_no_more_notes() {
     let all = fx.notes.memory.with(|memory| Ok(memory.notes().count()));
     assert_eq!(all, Some(0));
 }
+
+#[derive(Debug)]
+struct CountingMap {
+    files: Vec<FileSymbols>,
+    full_calls: std::sync::Arc<std::sync::Mutex<usize>>,
+    exact_calls: std::sync::Arc<std::sync::Mutex<Vec<Vec<String>>>>,
+}
+
+impl crate::agent_surgical_map::MapSource for CountingMap {
+    fn files(&self, _query: MapQuery<'_>) -> Result<crate::agent_surgical_map::MapFiles, String> {
+        *self.full_calls.lock().unwrap() += 1;
+        Ok(crate::agent_surgical_map::MapFiles {
+            files: self.files.clone(),
+            unindexed: 0,
+        })
+    }
+
+    fn files_at(&self, paths: &[&str]) -> Result<Vec<FileSymbols>, String> {
+        self.exact_calls
+            .lock()
+            .unwrap()
+            .push(paths.iter().map(|&p| p.to_owned()).collect());
+        Ok(self
+            .files
+            .iter()
+            .filter(|file| paths.contains(&file.path()))
+            .cloned()
+            .collect())
+    }
+}
+
+#[derive(Debug)]
+struct SimpleTexts;
+
+impl crate::agent_memory_search::TextSource for SimpleTexts {
+    fn texts(&self, paths: &[&str]) -> Vec<Result<(String, String), String>> {
+        paths
+            .iter()
+            .map(|&path| {
+                if path == "gone.md" {
+                    Err("cannot read `gone.md`".to_owned())
+                } else {
+                    Ok((path.to_owned(), "text\n".to_owned()))
+                }
+            })
+            .collect()
+    }
+}
+
+#[test]
+fn command_and_whole_file_proposals_avoid_full_map_fetches() {
+    use std::sync::{Arc, Mutex};
+
+    use collective::memory::store::Memory;
+
+    use crate::project_memory::ProjectMemory;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let mut memory = Memory::open(tmp.path()).unwrap();
+    let CargoShimDecision::Run { args, .. } = classify_cargo(&["test", "limits"]) else {
+        panic!("a test command runs");
+    };
+    memory
+        .observe(
+            1,
+            Observed {
+                key: command_key(&args),
+                pass: true,
+                tree: "tree".to_owned(),
+                failed: Vec::new(),
+            },
+        )
+        .unwrap();
+    let full_calls = Arc::new(Mutex::new(0));
+    let exact_calls = Arc::new(Mutex::new(Vec::new()));
+    let notes = AgentNotes::new(
+        Arc::new(ProjectMemory::holding(memory)),
+        Box::new(CountingMap {
+            files: files(&["src/picker.rs", "src/limits.rs"]),
+            full_calls: Arc::clone(&full_calls),
+            exact_calls: Arc::clone(&exact_calls),
+        }),
+        Box::new(SimpleTexts),
+        "a-1".to_owned(),
+    );
+    let _ = notes.before(Some(task()), "Go".to_owned());
+
+    // Command proposal with whole-file anchor: zero map calls of any kind.
+    let mut cmd_file = place("Limits are tested alone", "src/limits.rs");
+    cmd_file["command"] = json!("cargo test limits");
+    notes.propose(ExecutionMode::Build, &cmd_file).unwrap();
+    assert_eq!(*full_calls.lock().unwrap(), 0);
+    assert!(exact_calls.lock().unwrap().is_empty());
+
+    // Command proposal with symbol anchor: exact files_at only, zero full-map calls.
+    let mut cmd_sym = place("Picker tests pass with limits", "src/picker.rs stops");
+    cmd_sym["command"] = json!("cargo test limits");
+    notes.propose(ExecutionMode::Build, &cmd_sym).unwrap();
+    assert_eq!(*full_calls.lock().unwrap(), 0);
+    assert_eq!(
+        *exact_calls.lock().unwrap(),
+        vec![vec!["src/picker.rs".to_owned()]]
+    );
+
+    // Whole-file proposal failing in `places` skips map fetches completely.
+    assert!(
+        notes
+            .propose(ExecutionMode::Build, &place("Missing doc", "gone.md"))
+            .is_err()
+    );
+    assert_eq!(*full_calls.lock().unwrap(), 0);
+
+    // Non-command proposal still runs `map_finds` and rejects discoverable titles.
+    let rejected = notes.propose(
+        ExecutionMode::Build,
+        &place("The limits are in limits.rs", "src/limits.rs"),
+    );
+    assert!(rejected.unwrap_err().contains("already finds"));
+    assert_eq!(*full_calls.lock().unwrap(), 1);
+}

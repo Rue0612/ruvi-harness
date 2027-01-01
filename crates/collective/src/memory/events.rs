@@ -226,35 +226,80 @@ impl EventLog {
     /// # Errors
     /// I/O failures; the event is durable (`sync_data`) when this returns `Ok`.
     pub fn append(&mut self, at_ms: u64, kind: EventKind) -> Result<u64, EventLogError> {
-        let seq = self.next_seq;
-        let event = Event {
-            v: EVENT_FORMAT_VERSION,
-            seq,
-            at_ms,
-            kind,
-        };
-        let mut line = serde_json::to_vec(&event).map_err(io::Error::from)?;
-        line.push(b'\n');
-        let goes_on = |(_, len): &(File, u64)| *len < self.sizes.segment;
-        if !self.active.as_ref().is_some_and(goes_on) {
-            // Closed first: what follows may put another file in its place.
-            self.active = None;
-            if trim::size(&self.dir)? >= self.sizes.log {
-                trim::trim(&self.dir, self.sizes.results)?;
+        let mut seqs = self.append_batch(at_ms, [kind])?;
+        Ok(seqs.remove(0))
+    }
+
+    /// Appends `kinds` at `at_ms`, assigning and returning their sequence
+    /// numbers in order. Rotates segments as needed and invokes `sync_data`
+    /// once per touched segment.
+    ///
+    /// # Errors
+    /// I/O failures; every event is durable (`sync_data`) when this returns `Ok`.
+    pub fn append_batch(
+        &mut self,
+        at_ms: u64,
+        kinds: impl IntoIterator<Item = EventKind>,
+    ) -> Result<Vec<u64>, EventLogError> {
+        let mut seqs = Vec::new();
+        let mut buf = Vec::new();
+        let mut pending_count = 0u64;
+        for kind in kinds {
+            let seq = self.next_seq + pending_count;
+            let fits_active = self
+                .active
+                .as_ref()
+                .is_some_and(|(_, len)| *len + (buf.len() as u64) < self.sizes.segment);
+            if !fits_active {
+                self.flush_batch(&mut buf, &mut pending_count)?;
+                self.open_segment(seq)?;
             }
-            let path = self
-                .dir
-                .join(format!("{seq:0SEQ_NAME_WIDTH$}.{SEGMENT_EXT}"));
-            let file = private_options().append(true).create_new(true).open(path)?;
-            self.active = Some((file, 0));
+            let event = Event {
+                v: EVENT_FORMAT_VERSION,
+                seq,
+                at_ms,
+                kind,
+            };
+            serde_json::to_writer(&mut buf, &event).map_err(io::Error::from)?;
+            buf.push(b'\n');
+            pending_count += 1;
+            seqs.push(seq);
+        }
+        self.flush_batch(&mut buf, &mut pending_count)?;
+        Ok(seqs)
+    }
+
+    fn flush_batch(
+        &mut self,
+        buf: &mut Vec<u8>,
+        pending_count: &mut u64,
+    ) -> Result<(), EventLogError> {
+        if buf.is_empty() {
+            return Ok(());
         }
         if let Some((file, len)) = self.active.as_mut() {
-            file.write_all(&line)?;
+            file.write_all(buf)?;
             file.sync_data()?;
-            *len += line.len() as u64;
+            *len += buf.len() as u64;
         }
-        self.next_seq += 1;
-        Ok(seq)
+        self.next_seq += *pending_count;
+        buf.clear();
+        *pending_count = 0;
+        Ok(())
+    }
+
+    fn open_segment(&mut self, first_seq: u64) -> Result<(), EventLogError> {
+        // Closed first: what follows may put another file in its place.
+        self.active = None;
+        if trim::size(&self.dir)? >= self.sizes.log {
+            trim::trim(&self.dir, self.sizes.results)?;
+        }
+        let path = self
+            .dir
+            .join(format!("{first_seq:0SEQ_NAME_WIDTH$}.{SEGMENT_EXT}"));
+        let file = private_options().append(true).create_new(true).open(path)?;
+        self.active = Some((file, 0));
+        Ok(())
     }
 }
 

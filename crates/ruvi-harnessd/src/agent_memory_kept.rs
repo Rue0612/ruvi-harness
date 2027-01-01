@@ -5,9 +5,11 @@
 //! A changed note passes the same checks as one of an agent, in the project's
 //! files as they are saved now.
 
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 
+use collective::cartography::symbol::FileSymbols;
 use collective::memory::provenance::Provenance;
 use collective::memory::store::{Memory, MemoryError, StoredNote};
 use serde::{Deserialize, Serialize};
@@ -133,6 +135,20 @@ impl MapSource for SavedFiles {
             files: files.collect(),
             unindexed: symbols.skipped.len(),
         })
+    }
+
+    fn files_at(&self, paths: &[&str]) -> Result<Vec<FileSymbols>, String> {
+        let wanted: BTreeSet<&str> = paths.iter().copied().collect();
+        if wanted.is_empty() {
+            return Ok(Vec::new());
+        }
+        let (store, commit) = self.at()?;
+        let commit = ObjectId::parse(commit).map_err(|err| err.to_string())?;
+        let symbols = self.supervisor.symbols_at(&store.objects(), commit)?;
+        Ok(wanted
+            .into_iter()
+            .filter_map(|path| symbols.files.get(path).cloned())
+            .collect())
     }
 }
 

@@ -106,6 +106,38 @@ impl Memory {
         Ok(())
     }
 
+    /// Records that `task` read each note in `ids` in one durable log batch
+    /// (§5). Notes already read on the day of `at_ms` (or repeated in `ids`)
+    /// are skipped so at most one [`EventKind::Served`] per note per day is
+    /// written.
+    ///
+    /// # Errors
+    /// An id is unknown, or the log can't be written.
+    pub fn serve_batch(&mut self, at_ms: u64, ids: &[&str], task: &str) -> Result<(), MemoryError> {
+        let mut to_serve = Vec::new();
+        let mut seen = BTreeSet::new();
+        for &id in ids {
+            if self.note(id).is_none() {
+                return Err(MemoryError::Unknown(id.to_owned()));
+            }
+            if !self.history.was_read(id, at_ms) && seen.insert(id) {
+                to_serve.push(id);
+            }
+        }
+        if to_serve.is_empty() {
+            return Ok(());
+        }
+        let events = to_serve.iter().map(|&id| EventKind::Served {
+            note_id: id.to_owned(),
+            task_id: task.to_owned(),
+        });
+        self.log.append_batch(at_ms, events)?;
+        for id in to_serve {
+            self.history.read(id, at_ms);
+        }
+        Ok(())
+    }
+
     /// Those with points: most points first, then the strongest.
     fn best<'a>(
         &self,

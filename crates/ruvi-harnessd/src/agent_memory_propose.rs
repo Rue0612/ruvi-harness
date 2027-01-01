@@ -101,13 +101,16 @@ impl AgentNotes {
         at: &[String],
         command: bool,
     ) -> Result<Vec<Anchor>, String> {
-        let (anchors, files) = self.places(at)?;
-        let known = |place: &Anchor| map_finds(&files, title, place);
-        if !command && anchors.iter().any(known) {
-            return Err(
-                "not noted: a search for the words of the title already finds this place"
-                    .to_owned(),
-            );
+        let anchors = self.places(at)?;
+        if !command {
+            let files = self.map.files(MapQuery::default())?.files;
+            let known = |place: &Anchor| map_finds(&files, title, place);
+            if anchors.iter().any(known) {
+                return Err(
+                    "not noted: a search for the words of the title already finds this place"
+                        .to_owned(),
+                );
+            }
         }
         Ok(anchors)
     }
@@ -149,13 +152,11 @@ impl AgentNotes {
         Ok(show_hidden_lines(&words.join(" ")))
     }
 
-    /// The anchors of `at` in the agent's files as they are now, and the code
-    /// map of the project.
-    fn places(&self, at: &[String]) -> Result<(Vec<Anchor>, Vec<FileSymbols>), String> {
+    /// The anchors of `at` in the agent's files as they are now.
+    fn places(&self, at: &[String]) -> Result<Vec<Anchor>, String> {
         if !(1..=MAX_ANCHORS).contains(&at.len()) {
             return Err(format!("`at` takes 1 to {MAX_ANCHORS} places"));
         }
-        let map = self.map.files(MapQuery::default())?.files;
         let named: Vec<(&str, Option<&str>)> = at
             .iter()
             .map(|place| match place.trim().split_once(SYMBOL_JOIN) {
@@ -163,6 +164,17 @@ impl AgentNotes {
                 None => (place.trim(), None),
             })
             .collect();
+        let mut of_symbols: Vec<&str> = named
+            .iter()
+            .filter_map(|(path, symbol)| symbol.map(|_| *path))
+            .collect();
+        of_symbols.sort_unstable();
+        of_symbols.dedup();
+        let map = if of_symbols.is_empty() {
+            Vec::new()
+        } else {
+            self.map.files_at(&of_symbols)?
+        };
         let whole: Vec<&str> = named
             .iter()
             .filter(|(_, symbol)| symbol.is_none())
@@ -187,7 +199,7 @@ impl AgentNotes {
                 anchors.push(anchor);
             }
         }
-        Ok((anchors, map))
+        Ok(anchors)
     }
 
     fn write(&self, task: &NotesTask, note: NewNote) -> Result<String, String> {

@@ -2,7 +2,7 @@
 //! `BTreeMap::range` slicing, query-scoped dirty-file reads, and exact
 //! `unindexed` tracking.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -15,7 +15,7 @@ use collective::memory::anchor::TaggedHash;
 use collective::verify::status::{Change, WorktreeStatus};
 use serde_json::json;
 
-use super::{MapBackend, resolve_worktree_map, slice_committed};
+use super::{MapBackend, resolve_worktree_files_at, resolve_worktree_map};
 use crate::agent_surgical_map::{MapFiles, MapQuery, MapSource, SurgicalMap};
 use crate::cartography::{
     BlobIndex, BlobKey, CommittedLinks, DEFAULT_CACHE_BYTES, DEFAULT_TREE_CACHE_BYTES,
@@ -258,6 +258,10 @@ impl MapSource for Harness {
     fn files(&self, query: MapQuery<'_>) -> Result<MapFiles, String> {
         resolve_worktree_map(self, query)
     }
+
+    fn files_at(&self, paths: &[&str]) -> Result<Vec<FileSymbols>, String> {
+        resolve_worktree_files_at(self, paths)
+    }
 }
 
 fn status_with(head: ObjectId, changes: Vec<(&str, bool)>) -> WorktreeStatus {
@@ -406,68 +410,43 @@ fn truncated_status_refuses_immediately() {
     assert_eq!(harness.counters.reader_opens.load(Ordering::SeqCst), 0);
 }
 
-/// `slice_committed` matches `MapQuery::matches` across edge cases including
-/// disjoint `path_prefix` and `after` (must never panic in `BTreeMap::range`).
+/// `files_at` reads and indexes only dirty Rust files in the requested path set,
+/// ignores unrelated dirty files, drops deleted paths, and refuses truncated status.
 #[test]
-fn slice_committed_handles_disjoint_and_unicode_bounds() {
-    let mut files = BTreeMap::new();
-    for path in [
-        "a/1.rs",
-        "crates/a/lib.rs",
-        "crates/a/z.rs",
-        "crates/b/lib.rs",
-        "z/9.rs",
-    ] {
-        files.insert(
-            path.to_owned(),
-            FileSymbols::new(path.to_owned(), vec![sym("f", 1, 2)]).unwrap(),
-        );
-    }
-    let committed = TreeSymbols {
-        tree: oid(99),
-        files,
-        skipped: BTreeSet::from(["crates/a/bad.rs".to_owned(), "crates/b/bad.rs".to_owned()]),
-        retryable: false,
-    };
+fn files_at_scopes_dirty_reads_to_requested_paths() {
+    let harness = Harness::new();
+    let (commit, tree, a1, b1, c1) = (oid(30), oid(31), oid(32), oid(33), oid(34));
+    harness.seed_cached_blob(a1, "alpha_committed");
+    harness.seed_cached_blob(b1, "beta_committed");
+    harness.seed_cached_blob(c1, "gamma_committed");
+    harness.add_commit(
+        commit,
+        tree,
+        vec![("a/a.rs", a1), ("b/b.rs", b1), ("c/c.rs", c1)],
+    );
+    harness.set_status(status_with(
+        commit,
+        vec![("a/a.rs", false), ("b/b.rs", false), ("c/c.rs", true)],
+    ));
+    harness.set_dirty("a/a.rs", Ok("alpha_dirty"));
+    harness.set_dirty("b/b.rs", Ok("beta_dirty"));
 
-    for (prefix, after) in [
-        ("", None),
-        ("", Some("crates/a/lib.rs")),
-        ("crates/a/", None),
-        ("crates/a/", Some("a/1.rs")),
-        ("crates/a/", Some("crates/a/")),
-        ("crates/a/", Some("crates/a/lib.rs")),
-        ("crates/a/", Some("crates/b/lib.rs")), // disjoint: after > prefix upper bound
-        ("\u{10FFFF}", None),
-    ] {
-        let query = MapQuery {
-            path_prefix: prefix,
-            after,
-        };
-        let (sliced_files, sliced_skipped) = slice_committed(&committed, query);
-        let expected_files: Vec<&str> = committed
-            .files
-            .keys()
-            .filter(|p| query.matches(p))
-            .map(String::as_str)
-            .collect();
-        let actual_files: Vec<&str> = sliced_files.keys().map(String::as_str).collect();
-        assert_eq!(
-            actual_files, expected_files,
-            "prefix={prefix:?} after={after:?}"
-        );
-        let expected_skipped: Vec<&str> = committed
-            .skipped
-            .iter()
-            .filter(|p| query.matches(p))
-            .map(String::as_str)
-            .collect();
-        let actual_skipped: Vec<&str> = sliced_skipped.iter().map(String::as_str).collect();
-        assert_eq!(
-            actual_skipped, expected_skipped,
-            "skipped prefix={prefix:?} after={after:?}"
-        );
-    }
+    let found = harness.files_at(&["a/a.rs", "c/c.rs", "a/a.rs"]).unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].path(), "a/a.rs");
+    assert_eq!(found[0].symbols()[0].qualname, "alpha_dirty");
+    assert_eq!(
+        *harness.counters.dirty_reads.lock().unwrap(),
+        vec!["a/a.rs".to_owned()]
+    );
+    assert_eq!(harness.counters.dirty_index_calls.load(Ordering::SeqCst), 1);
+
+    harness.set_status(WorktreeStatus {
+        head: Some(commit.as_str().to_owned()),
+        truncated: true,
+        ..WorktreeStatus::default()
+    });
+    assert!(harness.files_at(&["a/a.rs"]).is_err());
 }
 
 #[derive(Debug)]

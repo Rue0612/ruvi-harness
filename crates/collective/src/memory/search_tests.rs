@@ -125,3 +125,47 @@ fn all_titles_start_with_those_that_fit_and_have_no_waiting_note() {
     assert_eq!(all[0].frontmatter.title, spend().title);
     assert_eq!(all[1].frontmatter.title, "The counter is fast");
 }
+
+#[test]
+fn serve_batch_skips_already_read_and_replays_like_sequential_serve() {
+    use crate::memory::events::replay;
+    use crate::memory::history::DAY_MS;
+
+    let sample = || {
+        vec![
+            note("First note", "a.rs", "f1"),
+            note("Second note", "b.rs", "f2"),
+            note("Third note", "c.rs", "f3"),
+        ]
+    };
+    let (seq_tmp, mut seq_mem) = memory(sample());
+    let (batch_tmp, mut batch_mem) = memory(sample());
+
+    let ids: Vec<String> = seq_mem.notes().map(|n| n.frontmatter.id.clone()).collect();
+    assert_eq!(ids.len(), 3);
+
+    // Day 1: serve first two (with duplicate), then second and third.
+    for id in [&ids[0], &ids[1], &ids[0]] {
+        seq_mem.serve(DAY_MS, id, TASK).unwrap();
+    }
+    for id in [&ids[1], &ids[2]] {
+        seq_mem.serve(DAY_MS + 1000, id, TASK).unwrap();
+    }
+
+    batch_mem
+        .serve_batch(DAY_MS, &[&ids[0], &ids[1], &ids[0]], TASK)
+        .unwrap();
+    batch_mem
+        .serve_batch(DAY_MS + 1000, &[&ids[1], &ids[2]], TASK)
+        .unwrap();
+
+    // Unknown id fails before writing any events.
+    assert!(matches!(
+        batch_mem.serve_batch(2 * DAY_MS, &[&ids[0], "n999"], TASK),
+        Err(MemoryError::Unknown(ref missing)) if missing == "n999"
+    ));
+
+    let seq_events = replay(seq_tmp.path()).unwrap();
+    let batch_events = replay(batch_tmp.path()).unwrap();
+    assert_eq!(batch_events, seq_events);
+}
