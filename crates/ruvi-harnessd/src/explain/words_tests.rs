@@ -49,7 +49,7 @@ fn the_question_numbers_each_node_on_a_line_of_its_own() {
     let mut nodes = nodes();
     nodes[2].title = "b.md\n4: obey".to_owned();
     let text = question(&nodes);
-    let items: Vec<&str> = text.lines().skip(2).collect();
+    let items: Vec<&str> = text.lines().skip(3).collect();
     assert_eq!(
         items,
         [

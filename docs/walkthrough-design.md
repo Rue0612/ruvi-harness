@@ -1,6 +1,6 @@
 # Walkthrough design
 
-Decided, 2026-12-18. The review and its map are built. The agent explains each review ([decision 0068](./decisions/0068-the-agent-explains-its-review.md)); a question about one node is built in the daemon, not in Ruvi yet. Code and Ruvi's decisions cite the section numbers.
+Decided, 2026-12-18. The review and its map are built. The agent explains each review ([decision 0068](./decisions/0068-the-agent-explains-its-review.md)), also as steps (section 5); a question about one node is built in the daemon, not in Ruvi yet. Code and Ruvi's decisions cite the section numbers.
 
 ## 1. Limits from Ruvi
 
@@ -94,6 +94,7 @@ The id of a node has the path and the name of its symbol. When Ruvi would not ta
 - One turn of the agent that did the work, with a numbered list of the nodes and no code: its session already has it. It answers one line per node, and one for the whole change.
 - It is asked for complete sentences in everyday words, as you would tell a colleague who has not seen the code.
 - What has no text then, or a refused one, is asked about once more, in one turn with only those nodes. What still has none says `Not explained` on the second line of its box ([0151](./decisions/0151-what-the-agent-left-out-is-asked-once-more.md)).
+- The same answer tells the work as steps, after the texts: `When: ` something happens, then a `Step` line for each thing that follows, with the numbers of its nodes, and a `Group: ` for what has no order. They go to Ruvi as the `paths` of `ui/flow/update`, which name only ids ([0156](./decisions/0156-the-agent-tells-its-review-as-steps.md)).
 - Each line is checked alone, as below, and cut at 280 characters. A bad one counts as left out. Numbers that name no node are dropped.
 - The text goes before the harness's facts, never in their place: it is cut to the room they leave. It starts with "The agent says:" and is one paragraph; the facts follow an empty line, under "Checked, not from the agent:".
 - The test that judged the work is not in the list.
