@@ -97,7 +97,7 @@ impl Supervisor {
             .list_tree(head_tree)
             .map_err(err_code(REVIEW_ERROR))?;
         let crates = crate_infos(&mut reader, &listing);
-        let arch = base_graph.arch_diff(&head_graph);
+        let arch = base_graph.symbol_diff(&head_graph);
         let targets = plan_mutation(&arch, &head_graph, &crates.keys().cloned().collect());
         let sources = self
             .sources(&mut reader, &listing, &targets)

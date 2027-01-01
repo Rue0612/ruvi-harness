@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
-use collective::cartography::arch_diff::{ArchDiff, SymbolKey};
+use collective::cartography::arch_diff::{SymbolDiff, SymbolKey};
 use collective::cartography::graph::{EdgeKind, NodeId, SymbolGraph};
 use collective::cartography::symbol::SymbolKind;
 
@@ -127,7 +127,7 @@ fn is_lock_file(path: &str) -> bool {
 /// The parts of `change` to read, the riskiest first.
 #[must_use]
 pub fn pieces_of(change: &Change<'_>) -> Vec<Piece> {
-    let diff = change.base.arch_diff(change.head);
+    let diff = change.base.symbol_diff(change.head);
     let look = Look {
         change,
         reach: TestReach::new(change.head),
@@ -145,7 +145,7 @@ pub fn pieces_of(change: &Change<'_>) -> Vec<Piece> {
 
 struct Look<'a> {
     change: &'a Change<'a>,
-    diff: &'a ArchDiff,
+    diff: &'a SymbolDiff,
     reach: TestReach<'a>,
     /// Symbols that only moved: where they are, and where they were.
     came: BTreeSet<&'a SymbolKey>,

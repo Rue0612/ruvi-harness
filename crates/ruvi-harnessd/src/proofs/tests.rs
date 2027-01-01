@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use collective::cartography::arch_diff::{ArchDiff, SymbolKey};
+use collective::cartography::arch_diff::{SymbolDiff, SymbolKey};
 use collective::cartography::symbol::{LineSpan, SymbolKind};
 use ruvi_harness_sandbox::{CargoShimDecision, classify_cargo};
 
@@ -19,11 +19,11 @@ fn set(items: &[&str]) -> BTreeSet<String> {
 }
 
 /// A diff that adds `added` and changes `changed`.
-fn diff(added: &[SymbolKey], changed: &[SymbolKey]) -> ArchDiff {
-    ArchDiff {
+fn diff(added: &[SymbolKey], changed: &[SymbolKey]) -> SymbolDiff {
+    SymbolDiff {
         added_symbols: added.iter().cloned().collect(),
         changed_symbols: changed.iter().cloned().collect(),
-        ..ArchDiff::default()
+        ..SymbolDiff::default()
     }
 }
 
@@ -195,7 +195,7 @@ fn red_tree_takes_only_test_files() {
         "tests/api.rs",
         "Cargo.toml",
     ]);
-    let plan = plan_proofs(&ArchDiff::default(), &set(&[""]), &changed);
+    let plan = plan_proofs(&SymbolDiff::default(), &set(&[""]), &changed);
     assert_eq!(plan.red_files, set(&["src/store_tests.rs", "tests/api.rs"]));
 }
 

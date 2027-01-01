@@ -160,7 +160,7 @@ pub fn symbol_title(qualname: &str, lines: Option<LineSpan>) -> String {
 /// The walkthrough as `ui/flow/open` parameters.
 #[must_use]
 pub fn build_flow(input: &WalkthroughInput<'_>) -> Value {
-    let diff = input.base.arch_diff(input.head);
+    let diff = input.base.symbol_diff(input.head);
     let changed_keys: BTreeSet<&SymbolKey> = diff
         .added_symbols
         .iter()

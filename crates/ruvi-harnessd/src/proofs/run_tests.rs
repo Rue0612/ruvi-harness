@@ -1,7 +1,7 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
-use collective::cartography::arch_diff::{ArchDiff, SymbolKey};
+use collective::cartography::arch_diff::{SymbolDiff, SymbolKey};
 use collective::cartography::symbol::SymbolKind;
 
 use super::run::{CrateInfo, ProofConsole, Side, package_name, run_proofs};
@@ -54,9 +54,9 @@ fn lib_crate() -> BTreeMap<String, CrateInfo> {
 }
 
 fn plan_for(keys: &[SymbolKey]) -> super::ProofPlan {
-    let diff = ArchDiff {
+    let diff = SymbolDiff {
         added_symbols: keys.iter().cloned().collect(),
-        ..ArchDiff::default()
+        ..SymbolDiff::default()
     };
     plan_proofs(&diff, &BTreeSet::from([String::new()]), &BTreeSet::new())
 }

@@ -10,9 +10,10 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
-use collective::cartography::arch_diff::{ArchDiff, SymbolKey};
+use collective::cartography::arch_diff::{ArchDiff, EdgeKey, SymbolDiff, SymbolKey};
 use collective::cartography::ast1::Ast1Hasher;
 use collective::cartography::graph::{Edge, EdgeKind, FileInput, NodeId, SymbolGraph};
+use collective::cartography::names::qualname_segments;
 use collective::cartography::refs::{FileRefs, RefKind, SymbolRef};
 use collective::cartography::symbol::{FileSymbols, LineSpan, SymbolKind, SymbolRecord};
 use ruvi_harnessd::mutation::{is_function, plan_mutation};
@@ -34,7 +35,7 @@ const MICROS_PER_MILLI: f64 = 1000.0;
 fn main() -> ExitCode {
     let base = build_synthetic_graph("v1");
     let head = build_synthetic_graph("v2");
-    let diff = base.arch_diff(&head);
+    let diff = base.symbol_diff(&head);
     let crate_dirs: BTreeSet<String> = (0..CRATES).map(|c| format!("crates/crate_{c}")).collect();
     let changed_files: Vec<ChangedFile> = (0..CHANGED_FILES)
         .map(|f| ChangedFile {
@@ -56,6 +57,7 @@ fn main() -> ExitCode {
 
     bench_find(&head);
     bench_called_from(&head);
+    bench_arch_diff(&base, &head);
     bench_plan_mutation(&diff, &head, &crate_dirs);
     bench_build_flow(&base, &head, &changed_files);
 
@@ -111,7 +113,30 @@ fn bench_called_from(graph: &SymbolGraph) {
     report("SymbolGraph::called_from (8 test roots)", before, after);
 }
 
-fn bench_plan_mutation(diff: &ArchDiff, head: &SymbolGraph, crate_dirs: &BTreeSet<String>) {
+fn bench_arch_diff(base: &SymbolGraph, head: &SymbolGraph) {
+    let expected = baseline_arch_diff(base, head);
+    let actual_arch = base.arch_diff(head);
+    let actual_sym = base.symbol_diff(head);
+    assert_eq!(actual_arch, expected);
+    assert_eq!(actual_sym.added_symbols, expected.added_symbols);
+    assert_eq!(actual_sym.removed_symbols, expected.removed_symbols);
+    assert_eq!(actual_sym.changed_symbols, expected.changed_symbols);
+    assert_eq!(actual_sym.moved_symbols, expected.moved_symbols);
+
+    let before = measure(TRAVERSAL_ROUNDS, || {
+        std::hint::black_box(baseline_arch_diff(base, head));
+    });
+    let after_arch = measure(TRAVERSAL_ROUNDS, || {
+        std::hint::black_box(base.arch_diff(head));
+    });
+    let after_sym = measure(TRAVERSAL_ROUNDS, || {
+        std::hint::black_box(base.symbol_diff(head));
+    });
+    report("SymbolGraph::arch_diff", before, after_arch);
+    report("SymbolGraph::symbol_diff", before, after_sym);
+}
+
+fn bench_plan_mutation(diff: &SymbolDiff, head: &SymbolGraph, crate_dirs: &BTreeSet<String>) {
     let expected = linear_plan_mutation(diff, head);
     let actual: Vec<(SymbolKey, Vec<SymbolKey>)> = plan_mutation(diff, head, crate_dirs)
         .into_iter()
@@ -257,7 +282,7 @@ fn linear_called_from(graph: &SymbolGraph, roots: &[NodeId]) -> BTreeMap<NodeId,
     reached
 }
 
-fn linear_plan_mutation(diff: &ArchDiff, head: &SymbolGraph) -> Vec<(SymbolKey, Vec<SymbolKey>)> {
+fn linear_plan_mutation(diff: &SymbolDiff, head: &SymbolGraph) -> Vec<(SymbolKey, Vec<SymbolKey>)> {
     diff.added_symbols
         .iter()
         .chain(&diff.changed_symbols)
@@ -292,6 +317,128 @@ fn linear_tests_reaching(graph: &SymbolGraph, node: NodeId) -> Vec<SymbolKey> {
             })
         })
         .collect()
+}
+
+fn baseline_arch_diff(old: &SymbolGraph, new: &SymbolGraph) -> ArchDiff {
+    let old_symbols = baseline_symbol_hashes(old);
+    let new_symbols = baseline_symbol_hashes(new);
+    let old_edges = baseline_edge_keys(old);
+    let new_edges = baseline_edge_keys(new);
+    let added_symbols: BTreeSet<SymbolKey> = new_symbols
+        .keys()
+        .filter(|key| !old_symbols.contains_key(*key))
+        .cloned()
+        .collect();
+    let removed_symbols: BTreeSet<SymbolKey> = old_symbols
+        .keys()
+        .filter(|key| !new_symbols.contains_key(*key))
+        .cloned()
+        .collect();
+    let added_by_hash = baseline_by_only_hash(&added_symbols, &new_symbols);
+    let removed_by_hash = baseline_by_only_hash(&removed_symbols, &old_symbols);
+    let same_tokens: BTreeMap<SymbolKey, SymbolKey> = added_by_hash
+        .iter()
+        .filter_map(|(hash, new_key)| {
+            let (new_key, old_key) = ((*new_key)?, (*removed_by_hash.get(hash)?)?);
+            let depth = if new_key.kind == SymbolKind::Method {
+                2
+            } else {
+                1
+            };
+            let tail = |key: &SymbolKey| -> Vec<String> {
+                let segs: Vec<&str> = qualname_segments(&key.qualname).collect();
+                segs[segs.len().saturating_sub(depth)..]
+                    .iter()
+                    .map(|s| (*s).to_owned())
+                    .collect()
+            };
+            (tail(new_key) == tail(old_key)).then(|| (new_key.clone(), old_key.clone()))
+        })
+        .collect();
+    let now = baseline_uses(&new_edges, |to| same_tokens.get(to).unwrap_or(to));
+    let before = baseline_uses(&old_edges, |to| to);
+    let moved_symbols = same_tokens
+        .iter()
+        .filter(|(new_key, old_key)| now.get(*new_key) == before.get(*old_key))
+        .map(|(new_key, old_key)| (new_key.clone(), old_key.clone()))
+        .collect();
+    ArchDiff {
+        moved_symbols,
+        added_symbols,
+        removed_symbols,
+        changed_symbols: old_symbols
+            .iter()
+            .filter(|(key, hash)| new_symbols.get(*key).is_some_and(|n| n != *hash))
+            .map(|(key, _)| key.clone())
+            .collect(),
+        added_edges: new_edges.difference(&old_edges).cloned().collect(),
+        removed_edges: old_edges.difference(&new_edges).cloned().collect(),
+    }
+}
+
+fn baseline_symbol_hashes(graph: &SymbolGraph) -> BTreeMap<SymbolKey, BTreeSet<String>> {
+    let mut hashes: BTreeMap<SymbolKey, BTreeSet<String>> = BTreeMap::new();
+    for file in graph.files() {
+        for symbol in &file.symbols {
+            let key = SymbolKey {
+                path: file.path.clone(),
+                qualname: symbol.qualname.clone(),
+                kind: symbol.kind,
+            };
+            hashes
+                .entry(key)
+                .or_default()
+                .insert(symbol.hash.as_str().to_owned());
+        }
+    }
+    hashes
+}
+
+fn baseline_edge_keys(graph: &SymbolGraph) -> BTreeSet<EdgeKey> {
+    graph
+        .edges()
+        .iter()
+        .filter_map(|edge| {
+            Some(EdgeKey {
+                from: graph.key(edge.from)?,
+                kind: edge.kind,
+                to: graph.key(edge.to)?,
+            })
+        })
+        .collect()
+}
+
+fn baseline_by_only_hash<'a>(
+    keys: &'a BTreeSet<SymbolKey>,
+    hashes: &'a BTreeMap<SymbolKey, BTreeSet<String>>,
+) -> BTreeMap<(SymbolKind, &'a str), Option<&'a SymbolKey>> {
+    let mut found = BTreeMap::new();
+    for key in keys {
+        let Some(own) = hashes.get(key) else {
+            continue;
+        };
+        for hash in own {
+            found
+                .entry((key.kind, hash.as_str()))
+                .and_modify(|only| *only = None)
+                .or_insert((own.len() == 1).then_some(key));
+        }
+    }
+    found
+}
+
+fn baseline_uses<'a>(
+    edges: &'a BTreeSet<EdgeKey>,
+    as_old: impl Fn(&'a SymbolKey) -> &'a SymbolKey,
+) -> BTreeMap<&'a SymbolKey, BTreeSet<(EdgeKind, &'a SymbolKey)>> {
+    let mut found: BTreeMap<&SymbolKey, BTreeSet<(EdgeKind, &SymbolKey)>> = BTreeMap::new();
+    for edge in edges.iter().filter(|e| e.kind != EdgeKind::Contains) {
+        found
+            .entry(&edge.from)
+            .or_default()
+            .insert((edge.kind, as_old(&edge.to)));
+    }
+    found
 }
 
 fn measure(rounds: usize, mut f: impl FnMut()) -> Duration {

@@ -156,7 +156,7 @@ fn only_changed_functions_that_a_test_reaches_are_broken() {
     ]);
 
     let targets = plan_mutation(
-        &base.arch_diff(&head),
+        &base.symbol_diff(&head),
         &head,
         &BTreeSet::from([String::new()]),
     );
@@ -239,7 +239,7 @@ fn tests_reaching_follows_transitive_calls_cycles_and_ignores_non_calls() {
     )]);
 
     let crate_dirs = BTreeSet::from([String::new()]);
-    let targets = plan_mutation(&base.arch_diff(&head), &head, &crate_dirs);
+    let targets = plan_mutation(&base.symbol_diff(&head), &head, &crate_dirs);
     assert_eq!(targets.len(), 1);
     assert_eq!(targets[0].key.qualname, "leaf");
     let test_paths: Vec<&str> = targets[0]
@@ -315,7 +315,7 @@ fn plan_mutation_scales_on_large_synthetic_graph() {
     let head = make_tree("v2");
     assert!(head.edges().len() >= 2000);
     let targets = plan_mutation(
-        &base.arch_diff(&head),
+        &base.symbol_diff(&head),
         &head,
         &BTreeSet::from([String::new()]),
     );

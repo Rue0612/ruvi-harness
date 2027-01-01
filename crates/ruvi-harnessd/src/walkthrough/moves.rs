@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use collective::cartography::arch_diff::{ArchDiff, SymbolKey};
+use collective::cartography::arch_diff::{SymbolDiff, SymbolKey};
 
 /// The moves of one turn.
 pub struct Moves<'a> {
@@ -14,7 +14,7 @@ pub struct Moves<'a> {
 impl<'a> Moves<'a> {
     /// The moves `diff` found.
     #[must_use]
-    pub fn new(diff: &'a ArchDiff) -> Self {
+    pub fn new(diff: &'a SymbolDiff) -> Self {
         Self {
             from: &diff.moved_symbols,
             to: diff

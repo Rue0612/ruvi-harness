@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 
-use collective::cartography::arch_diff::{ArchDiff, SymbolKey};
+use collective::cartography::arch_diff::{SymbolDiff, SymbolKey};
 use collective::cartography::symbol::{QUALNAME_SEPARATOR, SymbolKind};
 
 /// Qualname segment of a test module.
@@ -80,7 +80,7 @@ pub struct ProofPlan {
 /// the head tree and `changed_paths` every path the turn changed.
 #[must_use]
 pub fn plan_proofs(
-    diff: &ArchDiff,
+    diff: &SymbolDiff,
     crate_dirs: &BTreeSet<String>,
     changed_paths: &BTreeSet<String>,
 ) -> ProofPlan {

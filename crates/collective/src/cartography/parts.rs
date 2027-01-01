@@ -132,7 +132,7 @@ fn compare(
             part.new_needs = part.needs.iter().filter(is_new).cloned().collect();
         }
     }
-    let diff = base.arch_diff(head);
+    let diff = base.symbol_diff(head);
     let all = [
         (&diff.added_symbols, Change::Added, head, head_places),
         (&diff.changed_symbols, Change::Changed, head, head_places),
