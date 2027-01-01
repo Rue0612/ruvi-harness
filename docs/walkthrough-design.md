@@ -70,13 +70,13 @@ Inside a group, a symbol comes before the ones that use it. The index doesn't kn
 - Not seen: what a build script or a macro takes from other files and crates.
 - When directories don't all fit, the ones with a risk stay.
 
-**Edges** go from what is needed to what needs it: "used by", "implemented by", "verified by". Edges to a risk are red. Over 128, edges between groups go first.
+**Edges** go from what is needed to what needs it: "used by", "implemented by", "verified by". Only a sure link is an edge. An unsure one is words in the box of what may need the other: "May use Disk::save or Tape::save: only the name says so." ([decision 0150](./decisions/0150-only-a-sure-link-is-drawn-in-a-review.md)). Edges to a risk are red. Over 128, edges between groups go first.
 
 **Filters:** Added, Changed, Removed, Risks. It always opens as a map, a small one too: the review is answered there (Ruvi decision 0061).
 
 **Second line of a box:** the kind of change, in its color (`+ new fn`, `~ changed`, `− removed fn`, `− removed file`), then what needs a look: `can run` (Ruvi's mark on a change, [0126](./decisions/0126-what-needs-you-is-one-card.md)), `invisible characters`, `no test`. It shows without opening the box, and above what the agent says. The first box has the size of the change and how many files can run.
 
-**Text:** the facts that help to decide, one per line, like "2 callers outside this change." The first box ends with how many names the map could follow in the code (one exact target), out of all it saw. A symbol that only moved says from where or to where, and gets no test signal. A deleted file says how much of its code is now elsewhere, and where. The title has the lines. A node points to the lines of its symbol; a removed one, to its lines in the old text.
+**Text:** the facts that help to decide, one per line, like "2 callers outside this change, 1 not for sure." The first box ends with how many names the map could follow in the code (one exact target), out of all it saw. A symbol that only moved says from where or to where, and gets no test signal. A deleted file says how much of its code is now elsewhere, and where. The title has the lines. A node points to the lines of its symbol; a removed one, to its lines in the old text.
 
 **Actions:** ask (`r`), request a change (`e`) and explain (`x`), when Ruvi can show the answers.
 

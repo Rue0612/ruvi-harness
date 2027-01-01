@@ -93,7 +93,8 @@ A CI test holds expected hashes. If a new `syn` changes one, the scheme becomes 
 - A call or a type never points at a module, so `text.parse()` doesn't "use" a module named `parse`.
 - `#[path]`, `cfg` and macro bodies aren't followed, except arguments that are plain expressions (`assert_eq!`, `format!`).
 - Blast radius follows every link but `contains` backwards, 3 deep by default and 16 at most. Symbols reached only through an ambiguous link are uncertain.
-- Known gaps: the review map draws an ambiguous link like any other, a type with more than 16 `impl` blocks in its crate is lost, and a `use` inside a function isn't seen.
+- The review map draws only sure links, and says the others in words ([decision 0150](./decisions/0150-only-a-sure-link-is-drawn-in-a-review.md)).
+- Known gaps: a type with more than 16 `impl` blocks in its crate is lost, and a `use` inside a function isn't seen.
 - The architecture diff compares two graphs by `(path, qualname, kind)`.
 
 ### Whose method
