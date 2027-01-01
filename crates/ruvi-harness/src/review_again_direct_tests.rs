@@ -184,11 +184,12 @@ async fn what_changed_during_the_check_is_checked_again() {
 async fn the_agents_title_and_text_come_first() {
     let mut fx = asked_for(Direct::AfterWords).await;
     fx.reviews.tests.explain(&fx.host, REVIEW, false);
-    let Some(Call::Proofs(first)) = fx.calls.recv().await else {
-        panic!("not tested first");
-    };
-    let Some(Call::Words(words)) = fx.calls.recv().await else {
-        panic!("the agent was not asked");
+    // Both are asked at once, so either can come first.
+    let calls = (fx.calls.recv().await, fx.calls.recv().await);
+    let ((Some(Call::Proofs(first)), Some(Call::Words(words)))
+    | (Some(Call::Words(words)), Some(Call::Proofs(first)))) = calls
+    else {
+        panic!("not tested, or the agent was not asked");
     };
     first.answer.send(green()).unwrap();
     fx.updated(REVIEW).await;

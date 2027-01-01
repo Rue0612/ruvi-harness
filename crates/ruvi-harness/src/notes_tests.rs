@@ -1,11 +1,12 @@
 use std::path::Path;
 use std::time::Duration;
 
+use ruvi_harnessd::project_chat::PROJECT_CHAT;
 use ruvi_plugin_sdk::protocol::methods;
 
 use super::*;
 use crate::notes_text::headings;
-use crate::test_daemon::{Ruvi, fake, fake_calls};
+use crate::test_daemon::{Ruvi, fake, fake_calls, fake_calls_in_turn};
 
 /// What a daemon in `dir` is asked, once it says that `notes` wait and
 /// `answered` to the user's answer.
@@ -187,4 +188,39 @@ async fn nothing_is_said_when_no_note_waits_or_the_daemon_is_old() {
     notes.look(&target, &feed).await;
     assert_eq!(notes.needs(), []);
     assert!(notes.open(&ruvi.host, &target).await.is_err());
+}
+
+/// That chat never ends, so its line comes to the end again when there are
+/// more notes, and no earlier one waits beside it.
+#[tokio::test]
+async fn in_the_projects_chat_one_line_waits_after_the_newest_notes() {
+    let dir = tempfile::tempdir().unwrap();
+    let first = json!({ "notes": [two()[0]] });
+    let both = json!({ "notes": two() });
+    let waiting = [&first, &first, &both].map(|notes| ("memory/waiting", notes.clone()));
+    fake_calls_in_turn(dir.path(), &waiting);
+    let (mut ruvi, notes) = (Ruvi::new(), notes_in(dir.path()));
+    let target = target(dir.path(), PROJECT_CHAT);
+    let feed = Feed::new(ruvi.host.clone(), 1, crate::news::News::default());
+    notes.look(&target, &feed).await;
+    let line = ruvi.take(methods::CHAT_APPEND, &json!({})).await;
+    assert_eq!(line["blocks"][0]["text"], "1 note to look at");
+    ruvi.take(methods::CHAT_PENDING, &json!({})).await;
+    notes.look(&target, &feed).await;
+    notes.look(&target, &feed).await;
+    let old = line["blocks"][0]["id"].clone();
+    let line = ruvi.take(methods::CHAT_APPEND, &json!({})).await;
+    assert_eq!(line["blocks"][0]["text"], "2 notes to look at");
+    ruvi.take(methods::CHAT_PENDING, &json!({})).await;
+    let update = ruvi.take(methods::CHAT_UPDATE, &json!({})).await;
+    assert_eq!(
+        (&update["block"], &update["text"]),
+        (&old, &json!(FURTHER_DOWN))
+    );
+    let waits = ruvi.take(methods::CHAT_PENDING, &json!({})).await;
+    assert_eq!(waits["blocks"], json!([line["blocks"][0]["id"]]));
+    assert_eq!(notes.needs().len(), 1);
+
+    let params = opened(&mut ruvi, &notes, &target).await;
+    assert_eq!(params["title"], "Notes Project chat");
 }

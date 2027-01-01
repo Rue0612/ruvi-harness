@@ -5,14 +5,16 @@
 use std::collections::BTreeMap;
 
 use crate::daemon::DaemonClient;
+use ruvi_harnessd::explain::steps::CHECKS;
 use ruvi_harnessd::explain::words::{PULL_TEXT_ID, PULL_TITLE_ID};
-use ruvi_harnessd::proofs::PROOFS_TAG;
+use ruvi_harnessd::proofs::{GATES_NODE_ID, PROOFS_TAG};
 use ruvi_harnessd::walkthrough::{MAX_NODE_BODY_CHARS, SUMMARY_NODE_ID, clip};
 use serde_json::{Value, json};
 
 use crate::chat_output::{clean, turn_spend};
 use crate::review_checks::add_to_line;
-use crate::review_proofs::OpenedReview;
+use crate::review_proofs::{OpenedReview, PROOF_PROBLEMS_NODE_ID};
+use crate::review_rejoin::REJOIN_STALE_NODE_ID;
 
 /// Daemon method that asks the agent.
 const REVIEW_WORDS: &str = "review/words";
@@ -27,6 +29,13 @@ const NOT_EXPLAINED: &str = " · Not explained";
 const NOT_EXPLAINED_STYLE: &str = "warn";
 /// The review's block in the chat while the agent writes.
 pub(crate) const WRITING: &str = "The agent is explaining this work…";
+/// The group of the harness's own steps, and each with its node. The daemon
+/// keeps the agent from a group of this name.
+const CHECK_STEPS: [(&str, &str); 3] = [
+    ("This review is out of date", REJOIN_STALE_NODE_ID),
+    ("Some of it could not be tested", PROOF_PROBLEMS_NODE_ID),
+    ("The checks of the whole project", GATES_NODE_ID),
+];
 /// Least room worth using after a node's facts, in characters.
 const LEAST_ROOM: usize = 40;
 
@@ -39,6 +48,8 @@ pub(crate) struct Words {
     /// The title and the text of the review's pull request.
     pub pull_title: Option<String>,
     pub pull_text: Option<String>,
+    /// The same work as steps, as `ui/flow/update` takes them.
+    pub paths: Vec<Value>,
 }
 
 /// Asks the agent of `opened` about its nodes, or with `kept_only` only for
@@ -79,6 +90,7 @@ pub(crate) async fn ask(opened: &OpenedReview, kept_only: bool) -> Words {
         note,
         pull_title,
         pull_text,
+        paths: with_checks(answer["paths"].as_array().cloned()),
     }
 }
 
@@ -104,7 +116,21 @@ fn no_words(why: &str) -> Words {
         note: Some(format!("Not explained by the agent: {}", clean(why))),
         pull_title: None,
         pull_text: None,
+        paths: Vec::new(),
     }
+}
+
+/// The agent's `paths` and then what the harness checked, whose nodes come
+/// and go: Ruvi shows a step only while one of its nodes is on the map.
+/// Nothing when the agent told no steps, and the map keeps its groups.
+fn with_checks(paths: Option<Vec<Value>>) -> Vec<Value> {
+    let mut paths = paths.unwrap_or_default();
+    if !paths.is_empty() {
+        let step = |(title, id): (&str, &str)| json!({ "title": title, "nodes": [id] });
+        let steps: Vec<Value> = CHECK_STEPS.into_iter().map(step).collect();
+        paths.push(json!({ "title": CHECKS, "group": true, "steps": steps }));
+    }
+    paths
 }
 
 /// The nodes the agent can explain: its work, not the harness's proofs.

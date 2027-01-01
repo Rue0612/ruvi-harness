@@ -213,6 +213,23 @@ impl Supervisor {
         let Some(memory) = self.memories.of(&root, &self.config.memory) else {
             return Ok(json!({ "refused": GONE }));
         };
+        let notes = self.notes_in_saved_files(memory, root);
+        Ok(match change(&notes, &note) {
+            Ok(id) => json!({ "id": id }),
+            Err(why) => {
+                let why = why.strip_prefix(NOT_NOTED).unwrap_or(&why);
+                json!({ "refused": why })
+            }
+        })
+    }
+
+    /// What checks a note that the user changed when no agent runs: in the
+    /// files of the project at `root` as they are saved now.
+    pub(crate) fn notes_in_saved_files(
+        &self,
+        memory: Arc<ProjectMemory>,
+        root: PathBuf,
+    ) -> AgentNotes {
         let files = SavedFiles {
             supervisor: self.clone(),
             root,
@@ -226,13 +243,7 @@ impl Supervisor {
             id: String::new(),
             secrets: Arc::default(),
         });
-        Ok(match change(&notes, &note) {
-            Ok(id) => json!({ "id": id }),
-            Err(why) => {
-                let why = why.strip_prefix(NOT_NOTED).unwrap_or(&why);
-                json!({ "refused": why })
-            }
-        })
+        notes
     }
 
     /// Deletes notes for good.

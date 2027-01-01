@@ -2,8 +2,10 @@
 
 use super::*;
 use crate::agent_mcp_service::AGENT_TOOLS;
+use crate::config::HarnessConfig;
 use crate::project_chat::PROJECT_CHAT;
-use crate::test_agent::{ID, fixture};
+use crate::project_chat::opened::Message;
+use crate::test_agent::{Fixture, ID, fixture, fixture_with_config};
 
 /// Has every tool an agent can have, and answers each.
 struct Everything;
@@ -40,7 +42,7 @@ fn ask(tools: &ReadingTools, method: &str, params: &Value) -> Value {
 }
 
 #[test]
-fn it_reads_opens_agents_and_proposes_plans() {
+fn it_reads_opens_agents_and_proposes_plans_and_notes() {
     let fx = fixture();
     let chat = ChatKey::new(&fx.repo, PROJECT_CHAT).unwrap();
     let project = ProjectOfChat {
@@ -67,6 +69,7 @@ fn it_reads_opens_agents_and_proposes_plans() {
             "propose_team",
             "ruvi_help",
             "memory_search",
+            "memory_propose",
             own[0],
             own[1],
             own[2],
@@ -93,6 +96,57 @@ fn it_reads_opens_agents_and_proposes_plans() {
             .unwrap()
             .contains(ID)
     );
+}
+
+fn tools_of(fx: &Fixture) -> ReadingTools {
+    let project = ProjectOfChat {
+        supervisor: fx.sup.clone(),
+        root: fx.repo.clone(),
+        chat: ChatKey::new(&fx.repo, PROJECT_CHAT).unwrap(),
+    };
+    ReadingTools::new(Arc::new(Everything), Some(project))
+}
+
+/// A note comes from what the user talks about, never from what an agent of a
+/// team said when it gave up.
+#[test]
+fn it_writes_notes_only_while_it_answers_the_user() {
+    let fx = fixture();
+    let tools = tools_of(&fx);
+    let text = || {
+        let params = json!({ "name": TOOL_MEMORY_PROPOSE, "arguments": {} });
+        let answer = ask(&tools, TOOLS_CALL, &params);
+        let result = &answer["result"];
+        (
+            result["isError"] == true,
+            result["content"][0]["text"].as_str().unwrap().to_owned(),
+        )
+    };
+    assert_eq!(text(), (true, NO_NOTES.to_owned()));
+    let key = ChatKey::new(&fx.repo, PROJECT_CHAT).unwrap();
+    let woken = Message::waking("It is stuck", "why".to_owned());
+    let answer = fx.sup.project_chats.answer(&key, Some(Arc::new(woken)));
+    assert_eq!(text(), (true, NO_NOTES.to_owned()));
+    drop(answer);
+    let req = json!({ "repoPath": fx.repo, "id": PROJECT_CHAT, "prompt": "how?" });
+    let message = Message::new(&serde_json::from_value(req).unwrap());
+    let _answer = fx.sup.project_chats.answer(&key, Some(Arc::new(message)));
+    assert_eq!(text(), (false, "inner".to_owned()));
+}
+
+/// Nothing of this chat goes to the disk then.
+#[test]
+fn it_writes_no_notes_when_its_messages_stay_in_memory() {
+    let fx = fixture_with_config(HarnessConfig {
+        saved_chats_days: 0,
+        ..HarnessConfig::default()
+    });
+    let tools = tools_of(&fx);
+    let list = ask(&tools, TOOLS_LIST, &Value::Null);
+    assert!(list.to_string().contains(TOOL_MEMORY_SEARCH));
+    assert!(!list.to_string().contains(TOOL_MEMORY_PROPOSE));
+    let called = ask(&tools, TOOLS_CALL, &json!({ "name": TOOL_MEMORY_PROPOSE }));
+    assert_eq!(called["error"]["code"], METHOD_NOT_FOUND);
 }
 
 /// The agent that organizes the code map has no business with the others.

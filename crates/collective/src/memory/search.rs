@@ -39,7 +39,8 @@ impl Memory {
         let asked = query.trim();
         let query = words(query);
         let notes: Vec<(&StoredNote, BTreeSet<String>)> = self
-            .seen_by(task)
+            .notes()
+            .filter(|note| sees(task, note))
             .map(|note| (note, words(&text_of(note))))
             .collect();
         // A word that few notes have says more.
@@ -63,6 +64,20 @@ impl Memory {
     /// whole conversation.
     #[must_use]
     pub fn fitting(&self, task: &str, message: &str) -> Vec<StoredNote> {
+        self.best(self.by_fit(task, message))
+    }
+
+    /// Every note that `task` may see: first those of [`Self::fitting`], then
+    /// the strongest. For a conversation that is about all of the project.
+    #[must_use]
+    pub fn fitting_first(&self, task: &str, message: &str) -> Vec<StoredNote> {
+        let all = self.by_fit(task, message).into_iter();
+        self.best(all.map(|(points, note)| (points + 1, note)))
+    }
+
+    /// The notes that `task` may see, each with how many of its names
+    /// `message` has.
+    fn by_fit(&self, task: &str, message: &str) -> Vec<(usize, &StoredNote)> {
         let mentioned = names_in(message);
         let has = words(message);
         let points = |note: &StoredNote| {
@@ -72,7 +87,8 @@ impl Memory {
                 .filter(|name| fits(name, &mentioned, &has))
                 .count()
         };
-        self.best(self.seen_by(task).map(|note| (points(note), note)))
+        let seen = self.notes().filter(|note| sees(task, note));
+        seen.map(|note| (points(note), note)).collect()
     }
 
     /// Records that `task` read a note, so it lasts longer (§5). The first
@@ -90,17 +106,13 @@ impl Memory {
         Ok(())
     }
 
-    fn seen_by<'a>(&'a self, task: &'a str) -> impl Iterator<Item = &'a StoredNote> {
-        self.notes().filter(move |note| {
-            let front = &note.frontmatter;
-            let own = front.task.as_deref().unwrap_or_default();
-            may_serve(&front.provenance, note.status, own, task)
-        })
-    }
-
     /// Those with points: most points first, then the strongest.
-    fn best<'a>(&self, notes: impl Iterator<Item = (usize, &'a StoredNote)>) -> Vec<StoredNote> {
+    fn best<'a>(
+        &self,
+        notes: impl IntoIterator<Item = (usize, &'a StoredNote)>,
+    ) -> Vec<StoredNote> {
         let mut found: Vec<(usize, f64, &StoredNote)> = notes
+            .into_iter()
             .filter(|(points, _)| *points > 0)
             .map(|(points, note)| (points, self.strength(note), note))
             .collect();
@@ -110,6 +122,13 @@ impl Memory {
         });
         found.into_iter().map(|(.., note)| note.clone()).collect()
     }
+}
+
+/// Whether an agent of `task` may see `note`.
+fn sees(task: &str, note: &StoredNote) -> bool {
+    let front = &note.frontmatter;
+    let own = front.task.as_deref().unwrap_or_default();
+    may_serve(&front.provenance, note.status, own, task)
 }
 
 /// The words of `text`, in lower case, those of a name apart.

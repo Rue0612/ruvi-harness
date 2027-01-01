@@ -15,6 +15,7 @@ use serde_json::Value;
 use crate::access_waits::{self, InChat};
 use crate::agents_map::{GROUPED, OnMap, RETRY, running, running_after};
 use crate::ai_plan::AiPlan;
+use crate::areas_share::Offer;
 use crate::chat::{Chats, one_line, team_place};
 use crate::home_facts::Place;
 use crate::news::News;
@@ -44,8 +45,7 @@ pub struct Waits {
 #[derive(Default)]
 struct State {
     teams: Teams,
-    /// The daemon answered the last call.
-    up: bool,
+    told: Known,
     /// The agents that run.
     agents: Vec<OnMap>,
     sent: Vec<UiPendingItem>,
@@ -53,6 +53,8 @@ struct State {
     refused: bool,
     /// What the list has of the other Ruvis, by id.
     elsewhere: HashMap<String, Elsewhere>,
+    /// The teams that other projects share with this one.
+    offers: Vec<Offer>,
     /// What agents ask in their chats.
     in_chats: Vec<(UiPendingItem, InChat)>,
     /// This Ruvi lists only what is in the chats.
@@ -105,7 +107,12 @@ impl TeamWaits {
             chats: &owed,
             questions: &chats.questions.list(),
         };
-        everything(&from, scope)
+        let mut all = everything(&from, scope);
+        if scope.team.is_none() {
+            let items = self.lock().offers.iter().map(Offer::item).collect();
+            all.add_offers(items);
+        }
+        all
     }
 
     /// Shows what the teams of the project at `place` want when `with_teams`,
@@ -140,7 +147,11 @@ impl TeamWaits {
                 chats.opened.set_plans(now.teams.goals.clone(), now.woken);
                 {
                     let mut state = self.lock();
-                    state.up = true;
+                    state.told = if with_teams {
+                        Known::Teams
+                    } else {
+                        Known::Agents
+                    };
                     state.agents = now.agents;
                     state.teams = if with_teams {
                         now.teams
@@ -161,7 +172,7 @@ impl TeamWaits {
                 // They went with their daemon.
                 {
                     let mut state = self.lock();
-                    state.up = false;
+                    state.told = Known::Nothing;
                     state.agents.clear();
                 }
                 // A daemon that starts again counts from the start.
@@ -201,6 +212,9 @@ impl TeamWaits {
             .into_iter()
             .map(|(item, it)| (item.clone(), (item.id, it)))
             .unzip();
+        let offers = self.offers(own, place);
+        let shared: Vec<_> = offers.iter().map(Offer::item).collect();
+        self.lock().offers = offers;
         let open: HashSet<Agent> = chats.agents().into_iter().collect();
         // The project's chat asks what the agents it opened want.
         let is_shown = |(root, id): &Agent| {
@@ -217,6 +231,7 @@ impl TeamWaits {
             .map(|waits| waits.item)
             .chain(access.into_iter().filter(not_open).map(|(item, _)| item))
             .chain(reviews.into_iter().filter(|item| !in_line(item)))
+            .chain(shared)
             .chain(elsewhere)
             .collect();
         items.truncate(MAX_ITEMS);
@@ -260,7 +275,7 @@ impl TeamWaits {
                 // Its goal says what waits.
                 agent.repo_root == root && state.teams.task_of(&its).is_none()
             };
-            let agents = state.up.then(|| state.agents.iter().filter(here));
+            let agents = (state.told != Known::Nothing).then(|| state.agents.iter().filter(here));
             self.reviews.saw(agents, open);
         }
         let waiting = self.reviews.list();
@@ -475,6 +490,10 @@ fn of_task(
         _ => Vec::new(),
     }
 }
+
+#[path = "team_waits_offers.rs"]
+mod own_offers;
+use own_offers::Known;
 
 #[cfg(test)]
 #[path = "team_waits_tests.rs"]

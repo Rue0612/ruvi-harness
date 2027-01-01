@@ -106,3 +106,22 @@ fn an_agents_note_stays_in_its_task() {
     memory.quarantine(0, "s").unwrap();
     assert_eq!(memory.find("t-0", about), []);
 }
+
+/// For a conversation that is about all of the project.
+#[test]
+fn all_titles_start_with_those_that_fit_and_have_no_waiting_note() {
+    let mut waits = note("It only waits", "d.rs", "w");
+    waits.provenance = Provenance::Agent {
+        agent_id: "a".to_owned(),
+        session_id: "t-0".to_owned(),
+    };
+    let (_tmp, memory) = memory(vec![
+        note("The counter is fast", "c.rs", "z"),
+        spend(),
+        waits,
+    ]);
+    let all = memory.fitting_first(TASK, "Fix day_spend.rs please");
+    assert_eq!(all.len(), 2);
+    assert_eq!(all[0].frontmatter.title, spend().title);
+    assert_eq!(all[1].frontmatter.title, "The counter is fast");
+}
