@@ -1,4 +1,4 @@
-# 0155. The agent tells its review as steps
+# 0156. The agent tells its review as steps
 
 Accepted, 2027-01-01. Changes [0068](./0068-the-agent-explains-its-review.md).
 

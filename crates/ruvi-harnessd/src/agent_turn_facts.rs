@@ -10,6 +10,7 @@ use collective::capsule::Check;
 use serde_json::Value;
 
 use crate::agent_confirm::SUMMARY_LIMIT;
+use crate::agent_pull_request::TOOL_PROPOSE_PULL_REQUEST;
 use crate::agent_shell_cargo::TOOL_SHELL_CARGO;
 use crate::agent_stats_calls::exit_code;
 use crate::agent_surgical_edit::TOOL_EDIT_SYMBOL;
@@ -29,6 +30,8 @@ pub struct TurnFacts {
     pub checks: Vec<Check>,
     /// The symbols it edited, as `<path>#<name>`.
     pub symbols: Vec<String>,
+    /// The agent says that the user wants a pull request of it.
+    pub for_pull_request: bool,
 }
 
 impl TurnFacts {
@@ -45,6 +48,7 @@ impl TurnFacts {
                 let symbol = format!("{}{IN_FILE}{}", text("path"), text("qualname"));
                 self.symbols.push(one_line(&symbol));
             }
+            TOOL_PROPOSE_PULL_REQUEST => self.for_pull_request = true,
             _ => {}
         }
     }

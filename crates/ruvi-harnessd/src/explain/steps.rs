@@ -1,6 +1,6 @@
 //! The same work told as steps, in the answer of [`super::words`]: "When"
 //! something happens, "Then" these steps, each about some of the numbered
-//! items (decision 0155). Ruvi shows them as another look at the same map.
+//! items (decision 0156). Ruvi shows them as another look at the same map.
 
 use std::collections::BTreeSet;
 

@@ -1,6 +1,6 @@
 # 0068. The agent explains its review
 
-Accepted, 2026-12-27. Changes the walkthrough design, §5: tokens were spent only when you asked. Changed by 0151 and 0155.
+Accepted, 2026-12-27. Changes the walkthrough design, §5: tokens were spent only when you asked. Changed by 0151 and 0156.
 
 **Decision:** when a turn ends in a review, the agent that did the work explains every node of the map, once, in one Plan-mode turn. The cost is in the chat and on the map. `explain_reviews = false` turns it off.
 

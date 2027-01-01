@@ -51,6 +51,8 @@ impl Supervisor {
         });
         let files = files.and_then(|files| files.inspect_err(|(_, err)| tell(slot, err)).ok());
         let facts = slot.stats.take_facts();
+        let for_pull = facts.for_pull_request && report.is_some();
+        self.pull_wishes.note(&slot.chat, for_pull);
         let now = current_epoch_secs();
         let update = TurnUpdate {
             provider_id: Some(slot.info.backend.clone()),

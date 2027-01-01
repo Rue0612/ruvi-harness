@@ -16,6 +16,35 @@ const CHECKED: &str = "## Checked with all of the proposed changes";
 /// How issues of GitHub can also be written, before the number.
 const ISSUE_PREFIX: &str = "gh-";
 
+/// Whether a review can become a pull request before the user reads it
+/// (decision 0155), and what it waits for.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Direct {
+    /// The user reads it first, as always.
+    #[default]
+    No,
+    /// The user asked for it. The agent still writes its title and text.
+    AfterWords,
+    /// Nothing but the tests is missing.
+    AfterTests,
+}
+
+impl Direct {
+    /// For a review that is `wanted` so, and that the agent `explains`.
+    pub(crate) const fn of(wanted: bool, explains: bool) -> Self {
+        match (wanted, explains) {
+            (false, _) => Self::No,
+            (true, true) => Self::AfterWords,
+            (true, false) => Self::AfterTests,
+        }
+    }
+
+    /// The agent wrote what it had to say, or never will.
+    pub(crate) fn explained(self) -> Self {
+        Self::of(self != Self::No, false)
+    }
+}
+
 /// A review and its pull request.
 #[derive(Clone, Default)]
 pub(crate) struct Pull {
@@ -28,6 +57,7 @@ pub(crate) struct Pull {
     pub tests: Vec<Value>,
     /// What Ruvi was told last.
     pub told: Value,
+    pub direct: Direct,
     /// Where the code of every chat's pull request is.
     pub sent: Sent,
 }
