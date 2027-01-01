@@ -25,7 +25,7 @@ The rest of the real calls are mostly to methods that `derive` writes, which are
 
 **Limits:**
 - 21 of 72,179 real calls that had a link, sure or not, have none now. Before, they were linked by name alone.
-- The links of Ruvi's 140,000 lines take about 0.15 s more for each new tree.
+- The links of all of Ruvi's code take about 0.15 s more for each new tree.
 - Not followed: what a closure gives, `dyn` and generics beyond their first trait, macro bodies, and a type that a library's function gives.
 - A type that implements `Deref` may lend another's methods, so one that it doesn't have itself is looked up by name.
 
