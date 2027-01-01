@@ -8,7 +8,7 @@ use collective::cartography::symbol::{FileSymbols, LineSpan, SymbolKind, SymbolR
 use serde_json::json;
 
 use super::super::{ChangedFile, MAX_FLOW_EDGES, Status, WalkthroughInput, build_flow};
-use super::{LIB, changed, graph, turn};
+use super::{LIB, STORE, changed, file, graph, turn};
 
 fn symbol(name: &str, kind: SymbolKind, body: &str, line: u32) -> SymbolRecord {
     let mut hasher = Ast1Hasher::new();
@@ -293,4 +293,50 @@ fn a_symbols_node_points_at_its_lines() {
         removed += usize::from(gone);
     }
     assert!(removed > 0);
+}
+
+#[test]
+fn only_a_sure_link_is_drawn_and_an_unsure_one_is_said() {
+    use SymbolKind::{Fn, Method};
+    // Both types have a `twin`, so the call of it on an unknown value may be
+    // either one.
+    let head = graph(&[file(
+        STORE,
+        &[
+            ("A::twin", Method, "a", 1, &[]),
+            ("B::twin", Method, "b", 4, &[]),
+            ("only", Fn, "c", 7, &[]),
+            ("both", Fn, "d", 10, &[".twin", "only"]),
+        ],
+    )]);
+    let flow = build_flow(&WalkthroughInput {
+        base: &graph(&[]),
+        head: &head,
+        files: &[changed(STORE, Status::Added)],
+        held: &[],
+    });
+    let id = |name: &str| format!("sym:{STORE}:{name}");
+    assert_eq!(
+        flow["edges"],
+        json!([{
+            "from": id("only:fn"),
+            "to": id("both:fn"),
+            "label": "used by",
+            "style": "default",
+        }])
+    );
+    let body = |name: &str| {
+        let nodes = flow["nodes"].as_array().unwrap();
+        let found = nodes.iter().find(|node| node["id"] == id(name)).unwrap();
+        found["body"].as_str().unwrap().to_owned()
+    };
+    let both = body("both:fn");
+    assert!(
+        both.contains("May use A::twin or B::twin: only the name says so."),
+        "{both}"
+    );
+    let twin = body("A::twin:method");
+    assert!(twin.contains("Used by 1 symbol, 1 not for sure."), "{twin}");
+    let only = body("only:fn");
+    assert!(only.contains("Used by 1 symbol."), "{only}");
 }

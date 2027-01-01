@@ -35,9 +35,12 @@ const CHOOSE_KEY: &str = "<CR>";
 const BACK: &str = "back";
 /// The key that does.
 const BACK_KEY: &str = "<BS>";
-/// Size of the window, in percent of the screen.
+/// Size of the window, in percent of the screen. Ruvi makes it no taller than
+/// its text.
 const WIDTH: u8 = 72;
-const HEIGHT: u8 = 60;
+const HEIGHT: u8 = 80;
+/// Height of the page with an address to open by hand, the longest one.
+const ADDRESS_HEIGHT: u8 = 100;
 
 struct Open {
     view: u64,
@@ -68,12 +71,16 @@ impl Open {
         if matches!(self.page, Page::Agent(_)) && self.agents.len() > 1 {
             keys.push(view_key(BACK_KEY, BACK, "back"));
         }
+        let height = match self.page {
+            Page::Waiting(_, Browser::Failed(..)) => ADDRESS_HEIGHT,
+            _ => HEIGHT,
+        };
         View {
             kind: ViewKind::Float,
             title: Some(title),
             lines,
             width: Some(WIDTH),
-            height: Some(HEIGHT),
+            height: Some(height),
             list: true,
             cursor: selectable.first().copied(),
             selectable: Some(selectable),
