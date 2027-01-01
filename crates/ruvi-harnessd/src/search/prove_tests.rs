@@ -14,6 +14,7 @@ struct FakeTree {
     old: Vec<(Option<i32>, &'static str)>,
     new: Vec<(Option<i32>, &'static str)>,
     side: RefCell<Side>,
+    prepared: RefCell<Vec<Side>>,
     ran: RefCell<Vec<Side>>,
     text: RefCell<String>,
 }
@@ -22,6 +23,7 @@ impl ProvingTree for FakeTree {
     fn prepare(&self, side: Side, path: &str, text: &str) -> Result<(), String> {
         assert_eq!(path, PATH);
         *self.side.borrow_mut() = side;
+        self.prepared.borrow_mut().push(side);
         text.clone_into(&mut self.text.borrow_mut());
         Ok(())
     }
@@ -50,6 +52,7 @@ fn tree(old: &[(Option<i32>, &'static str)], new: &[(Option<i32>, &'static str)]
         old: old.to_vec(),
         new: new.to_vec(),
         side: RefCell::new(Side::New),
+        prepared: RefCell::default(),
         ran: RefCell::default(),
         text: RefCell::default(),
     }
@@ -159,4 +162,114 @@ fn a_panic_outside_of_the_test_names_no_line() {
     assert_eq!(failed_line(elsewhere, &claim()), None);
     let other = "thread 'x' panicked at src/other.rs:11:5:\nboom\n";
     assert_eq!(failed_line(other, &claim()), None);
+}
+
+#[test]
+fn batches_all_new_checks_before_old_with_at_most_one_transition() {
+    let claims = [claim(), claim(), claim()];
+    let tree = tree(
+        &[PASS, PASS, PASS, PASS, PASS, PASS],
+        &[FAIL, FAIL, FAIL, FAIL, FAIL, FAIL],
+    );
+    let (verdicts, errors) = prove(&claims, &crates(), &tree);
+
+    assert_eq!(errors, [] as [String; 0]);
+    assert_eq!(verdicts.len(), 3);
+    assert!(verdicts.iter().all(|v| v.outcome == Outcome::FailsNow));
+
+    let prepared = tree.prepared.borrow();
+    assert_eq!(
+        *prepared,
+        vec![
+            Side::New,
+            Side::New,
+            Side::New,
+            Side::Old,
+            Side::Old,
+            Side::Old,
+        ]
+    );
+    let transitions = prepared
+        .windows(2)
+        .filter(|pair| pair[0] != pair[1])
+        .count();
+    assert_eq!(transitions, 1);
+
+    // When no claim fails on Side::New, Side::Old is never prepared.
+    let passing = tree_passing_three();
+    let (verdicts, errors) = prove(&claims, &crates(), &passing);
+    assert_eq!(errors, [] as [String; 0]);
+    assert!(verdicts.iter().all(|v| v.outcome == Outcome::Passes));
+    assert_eq!(
+        *passing.prepared.borrow(),
+        vec![Side::New, Side::New, Side::New]
+    );
+}
+
+fn tree_passing_three() -> FakeTree {
+    tree(&[], &[PASS, PASS, PASS, PASS, PASS, PASS])
+}
+
+#[test]
+fn mixed_outcomes_preserve_original_claim_order() {
+    let claim_with = |body: &str| Claim {
+        test: format!("let x = 0;\n{body}\n"),
+        ..claim()
+    };
+    let claims = [
+        claim_with("assert_eq!(x, 0);"),
+        claim_with("assert_eq!(x, 1);"),
+        claim_with("assert_eq!(x, 2);"),
+        claim_with("assert_eq!(x, 3);"),
+        claim_with("assert_eq!(x, 4);"),
+    ];
+    // Phase 1 (New): 0=Passes, 1=Failed, 2=Failed, 3=Failed, 4=BuildFailed(Unproven)
+    // Phase 2 (Old): 1=Passed(FailsNow), 2=BuildFailed(FailsOnNew), 3=Failed(NotFromChange)
+    let tree = tree(
+        &[PASS, PASS, NO_BUILD, FAIL, FAIL],
+        &[PASS, PASS, FAIL, FAIL, FAIL, FAIL, FAIL, FAIL, NO_BUILD],
+    );
+    let (verdicts, errors) = prove(&claims, &crates(), &tree);
+
+    assert_eq!(errors, [] as [String; 0]);
+    assert_eq!(
+        verdicts,
+        vec![
+            Verdict {
+                outcome: Outcome::Passes,
+                failed: None,
+            },
+            Verdict {
+                outcome: Outcome::FailsNow,
+                failed: Some("assert_eq!(x, 1); (left: 2, right: 1)".to_owned()),
+            },
+            Verdict {
+                outcome: Outcome::FailsOnNew,
+                failed: Some("assert_eq!(x, 2); (left: 2, right: 1)".to_owned()),
+            },
+            Verdict {
+                outcome: Outcome::NotFromChange,
+                failed: Some("assert_eq!(x, 3); (left: 2, right: 1)".to_owned()),
+            },
+            Verdict {
+                outcome: Outcome::Unproven,
+                failed: None,
+            },
+        ]
+    );
+
+    let prepared = tree.prepared.borrow();
+    assert_eq!(
+        *prepared,
+        vec![
+            Side::New,
+            Side::New,
+            Side::New,
+            Side::New,
+            Side::New,
+            Side::Old,
+            Side::Old,
+            Side::Old,
+        ]
+    );
 }

@@ -37,6 +37,8 @@ const WHOLE: u8 = 100;
 const LABEL_COLUMNS: usize = 9;
 /// Between a text and its place at the right end.
 const GAP: usize = 2;
+/// Narrower than this, the text is kept whole so the place wraps onto its own row.
+const LEAST_TEXT_COLUMNS: usize = 12;
 /// Beside the text of a request, inside its box.
 const MARGIN: &str = " ";
 /// What the time left is told in.
@@ -398,8 +400,8 @@ fn opened(one: &Opens, cols: Option<usize>) -> Vec<Vec<Span>> {
     // It opens whole elsewhere, so here its end can go.
     let taken = LABEL_COLUMNS + GAP + fit::width(&one.place);
     let text = match cols.and_then(|cols| cols.checked_sub(taken)) {
-        Some(room) => fit::cut_end(&one.text, room),
-        None => one.text.clone(),
+        Some(room) if room >= LEAST_TEXT_COLUMNS => fit::cut_end(&one.text, room),
+        _ => one.text.clone(),
     };
     let left = vec![
         span(fit::pad(one.label, LABEL_COLUMNS), Style::Warn),
