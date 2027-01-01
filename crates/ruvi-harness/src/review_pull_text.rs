@@ -15,6 +15,8 @@ const CHANGES: &str = "## Changes";
 const CHECKED: &str = "## Checked with all of the proposed changes";
 /// How issues of GitHub can also be written, before the number.
 const ISSUE_PREFIX: &str = "gh-";
+/// What GitHub makes a link of without `://`.
+const BARE_LINK: &str = "www.";
 
 /// Whether a review can become a pull request before the user reads it
 /// (decision 0155), and what it waits for.
@@ -159,16 +161,27 @@ fn code(text: &str) -> String {
     )
 }
 
+/// Whether `word` has a character written by its name or number, such as
+/// `&commat;` for `@`.
+fn has_entity(word: &str) -> bool {
+    word.split_once('&')
+        .is_some_and(|(_, rest)| rest.contains(';'))
+}
+
 /// `text` in one paragraph, with everything in it that could tell somebody,
 /// close an issue or be a link as code. The agent wrote it.
 fn without_references(text: &str) -> String {
     let refers = |word: &str| {
+        let lower = word.to_ascii_lowercase();
         let numbered =
             |(at, _): (usize, &str)| word[at + 1..].starts_with(|c: char| c.is_ascii_digit());
         word.contains(['@', '<', '[', '`'])
             || word.contains("://")
             || word.match_indices('#').any(numbered)
-            || word.to_ascii_lowercase().contains(ISSUE_PREFIX)
+            || [ISSUE_PREFIX, BARE_LINK]
+                .iter()
+                .any(|start| lower.contains(start))
+            || has_entity(word)
     };
     let word = |word: &str| {
         if refers(word) {
