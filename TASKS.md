@@ -14,7 +14,7 @@ Daemon, three zones, quotas, worktrees, driver agents, tool permission dialog, `
 - [ ] Benchmark: one agent, uncoordinated agents, a queue and one orchestrator in charge; each role
 - [ ] C. Direct talk in fixed forms; accepted work reaches running agents. Done: both. Missing: the *settle* form for two agents that disagree. In a small comparison (eight conflicts) the fixed rule was enough: the owner of the function in the plan goes first. So it needs no judge
 - [ ] D. Several teams: queue for busy files, background joins, limits, roles, an orchestrator on call for each. Benchmark with and without it. Done: goals take turns on the same code, a warning when two goals fail together, a token limit per goal, teams for areas of the code, stopping a goal. The orchestrator is the project's chat: it plans teams and proposes a fix for a stuck task. Missing: the tester role (drawn, not approved), the reviewer role and the benchmark
-- [ ] E. Teams across two projects: both new versions tested together, provider merges first. On the map such a team has a folder of its own. How it works is not approved yet
+- [ ] E. Teams across two projects, one half in each and the provider first ([decision 0153](./docs/decisions/0153-a-team-of-two-projects.md)). Done: a team keeps its other project. Missing: the screen that sets it, the goal for the other half, the team on the map in a folder of its own, and both new versions tested together
 - [ ] After the Collective: send a message to an agent in the middle of its turn. Until then it waits for the turn to finish ([decision 0027](./docs/decisions/0027-messages-wait-for-the-turn.md))
 
 **Approved since, now**
@@ -27,7 +27,7 @@ Daemon, three zones, quotas, worktrees, driver agents, tool permission dialog, `
 - [x] The daily limit counts tokens read again from the cache apart ([decision 0094](./docs/decisions/0094-cached-tokens-count-only-in-the-cost.md))
 - [ ] The Antigravity driver, brought forward from 3.2. Its pull request 10 has the install and the sign-in, tried only against a stand-in of Google. The real `agy` was never tried
 - [ ] Sign in with a pasted code, when the browser's answer can't reach this computer. Then `paste_code = true` in each driver that takes a code. Started in #353
-- [ ] A page for every screen and each choice on it (Ruvi `T8.5`). Missing: sign-in and the pages of a team's plan
+- [x] A page for every screen and each choice on it (Ruvi `T8.5`), in [`docs/screens/`](./docs/screens/README.md)
 
 - [ ] One chat per project: you talk in one place, it starts the agents and brings back their answers. Each new agent shows as one thin line under the reply. Approved. It includes the orchestrator of 1.C part D
   1. A capsule of each chat, written after every turn (1.4). Done
@@ -37,11 +37,11 @@ Daemon, three zones, quotas, worktrees, driver agents, tool permission dialog, `
   5. Team plans, and the orchestrator that wakes when one of its tasks gets stuck ([decision 0139](./docs/decisions/0139-the-projects-chat-plans-teams.md)). Done
   6. Notes
   7. Measuring
-- [ ] One screen with everything that waits for you in a project or a team: you mark each answer and send the marked ones together. Approved
+- [x] One screen with everything that waits for you in a project or a team: you mark each answer and send the marked ones together. Approved
   1. The agent's reason comes with its call ([decision 0131](./docs/decisions/0131-the-reason-of-a-call.md)). Done
   2. The screen, with the calls that wait ([decision 0137](./docs/decisions/0137-one-window-for-everything-that-waits.md)). Done
   3. Requests for access, with the command you write. Done
-  4. Questions of a chat that you opened
+  4. Questions of a chat that you opened. Done
 - [ ] Agents read the same code again less often, with a free measurement of where the tokens go that can be run again
 
 - [x] Plan mode shows the agent the editing tools and refuses each use, instead of leaving them out. Rule 10 of `AGENTS.md` says so ([decision 0104](./docs/decisions/0104-plan-mode-has-the-same-tools.md))
@@ -88,7 +88,7 @@ Daemon, three zones, quotas, worktrees, driver agents, tool permission dialog, `
 - [x] A screen of all notes, to read, change and delete them
 - [ ] Surprise of a test outside the blast radius of an edit, once the code graph resolves more links
 - [x] A note with a command that worked, or a name that doesn't match the code, can pass to other tasks, each only after your yes. No note when the code map already answers
-- [ ] Quarantine and purge
+- [x] Quarantine and purge ([decision 0154](./docs/decisions/0154-notes-of-a-stopped-agent.md))
 - [x] Stable first-prompt block
 - [ ] Export notes, and read committed ones as `repo`
 - [ ] `:harnessstats`

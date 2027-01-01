@@ -20,4 +20,4 @@ Accepted, 2027-01-01. Rue chose both layouts with an option, and what the Ruvis 
 
 **Limits:**
 - A goal of two teams counts in both for what needs you, as in its own Ruvi.
-- A team that works on two projects has no folder of its own yet.
+- A team that works on two projects has no folder of its own yet ([0153](./0153-a-team-of-two-projects.md)).
