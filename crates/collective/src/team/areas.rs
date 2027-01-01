@@ -39,7 +39,9 @@ pub struct Partner {
 }
 
 impl Partner {
-    fn is_valid(&self) -> bool {
+    /// Whether the harness names a project and a team like that.
+    #[must_use]
+    pub fn is_valid(&self) -> bool {
         let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.');
         let number = |id: &str| id.strip_prefix(ID_PREFIX).map(str::parse::<u64>);
         (1..=MAX_PROJECT).contains(&self.project.len())

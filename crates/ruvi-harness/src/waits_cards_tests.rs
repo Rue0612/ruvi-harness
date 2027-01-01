@@ -325,3 +325,59 @@ fn the_minutes_change_with_the_time() {
     assert_eq!(next(0), Some(MINUTE), "never at once again and again");
     assert_eq!(next_minute(&self::all(vec![ask(&json!({}))]), now), None);
 }
+
+#[test]
+fn an_opened_item_wraps_place_instead_of_erasing_text_when_narrow() {
+    let all = all(Vec::new());
+    let place = &all.opens[0].place;
+    let taken = LABEL_COLUMNS + GAP + fit::width(place);
+
+    // At cols == taken and cols == taken + 1..=11, room < LEAST_TEXT_COLUMNS,
+    // so text stays intact and place wraps onto a second row.
+    for extra in 0..LEAST_TEXT_COLUMNS {
+        let cols = taken + extra;
+        let view = draw(&all, &Answers::new(), Some(cols));
+        let lines = text(&view);
+        assert_eq!(
+            lines,
+            [
+                "Open one after the other",
+                "Plan     Marks in two files",
+                "Core",
+            ],
+            "cols={cols} (taken + {extra}) should wrap place instead of truncating text"
+        );
+        let card = &view.cards[0];
+        assert_eq!((&*card.id, card.first, card.last), ("plan", 1, 2));
+    }
+}
+
+#[test]
+fn an_opened_item_stays_single_row_when_wide_or_text_fits() {
+    let all = all(Vec::new());
+    let place = &all.opens[0].place;
+    let taken = LABEL_COLUMNS + GAP + fit::width(place);
+
+    // At the exact threshold cols == taken + LEAST_TEXT_COLUMNS, truncation
+    // keeps at least LEAST_TEXT_COLUMNS of text on a single row.
+    let threshold = taken + LEAST_TEXT_COLUMNS;
+    let view = draw(&all, &Answers::new(), Some(threshold));
+    let lines = text(&view);
+    assert_eq!(
+        lines,
+        ["Open one after the other", "Plan     Marks in tw…  Core"]
+    );
+    let card = &view.cards[0];
+    assert_eq!((&*card.id, card.first, card.last), ("plan", 1, 1));
+
+    // When text is short enough to fit alongside place even below the
+    // threshold, it stays on one row without truncation.
+    let mut short = all;
+    short.opens[0].text = "Fix".to_owned();
+    let cols = taken + 5;
+    let view = draw(&short, &Answers::new(), Some(cols));
+    let lines = text(&view);
+    assert_eq!(lines, ["Open one after the other", "Plan     Fix    Core"]);
+    let card = &view.cards[0];
+    assert_eq!((&*card.id, card.first, card.last), ("plan", 1, 1));
+}

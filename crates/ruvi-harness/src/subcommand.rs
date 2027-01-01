@@ -2,7 +2,7 @@
 //! typed.
 
 /// The subcommands, in the order the usage message lists them.
-const SUBCOMMANDS: &str = "project, code-map, teams, sign-in, notifications, notes, commands, new, list, open, checkpoint, remove, discard, start, prompt, chat, cancel, stop, running, usage, restart";
+const SUBCOMMANDS: &str = "project, code-map, teams, sign-in, notifications, notes, stats, commands, new, list, open, checkpoint, remove, discard, start, prompt, chat, cancel, stop, running, usage, restart";
 
 /// `chat` took an agent id once.
 const CHAT_TAKES_NO_ID: &str = "chat takes no id: it lists the chats, and Enter opens one";
@@ -25,6 +25,8 @@ pub enum Subcommand {
     Notifications,
     /// Open the notes kept for agents (harness decision `0103`).
     Notes,
+    /// Open what the agents used (harness flight recorder design).
+    Stats,
     /// Open the commands agents may run (harness decision `0112`).
     Commands,
     /// Create a worktree for this agent name.
@@ -74,6 +76,7 @@ impl Subcommand {
                 | Self::SignIn(_)
                 | Self::Notifications
                 | Self::Notes
+                | Self::Stats
                 | Self::Commands
                 | Self::Prompt(..)
                 | Self::Chat
@@ -108,6 +111,7 @@ pub fn parse(args: &str) -> Result<Subcommand, String> {
         "sign-in" => one("an agent name").map(|agent| Subcommand::SignIn(Some(agent))),
         "notifications" if rest.is_empty() => Ok(Subcommand::Notifications),
         "notes" if rest.is_empty() => Ok(Subcommand::Notes),
+        "stats" if rest.is_empty() => Ok(Subcommand::Stats),
         "commands" if rest.is_empty() => Ok(Subcommand::Commands),
         "new" => one("an agent name").map(Subcommand::New),
         "list" if rest.is_empty() => Ok(Subcommand::List),

@@ -24,6 +24,8 @@ mod areas_draft;
 #[cfg(unix)]
 mod areas_screen;
 #[cfg(unix)]
+mod areas_share;
+#[cfg(unix)]
 mod areas_state;
 #[cfg(unix)]
 mod areas_window;
@@ -148,6 +150,10 @@ mod sign_in_rows;
 mod sign_in_view;
 #[cfg(unix)]
 mod singleton_float;
+#[cfg(unix)]
+mod stats_rows;
+#[cfg(unix)]
+mod stats_view;
 mod subcommand;
 #[cfg(unix)]
 mod team_asks;

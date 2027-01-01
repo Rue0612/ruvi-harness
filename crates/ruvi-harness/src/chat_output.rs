@@ -53,7 +53,7 @@ pub fn tool(line: &str, worktree: &str) -> ChatOut {
 const LIMITS_NAME: &str = "spending limits";
 
 /// What the user calls the agent `id`: its id, but for the project's chat.
-fn name(id: &str) -> &str {
+pub(crate) fn name(id: &str) -> &str {
     if id == PROJECT_CHAT { TITLE } else { id }
 }
 

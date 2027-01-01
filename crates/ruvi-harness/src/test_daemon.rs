@@ -159,6 +159,26 @@ pub fn fake_calls(dir: &Path, answers: &[(&str, Value)]) -> Arc<Mutex<Vec<Value>
     asked
 }
 
+/// A daemon in `dir` that gives the answers of each method in turn, and the
+/// last one from then on. Returns what it was asked.
+pub fn fake_calls_in_turn(dir: &Path, answers: &[(&'static str, Value)]) -> Arc<Mutex<Vec<Value>>> {
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let (asked, answers) = (Arc::clone(&calls), Mutex::new(answers.to_vec()));
+    serve(dir.join(DEFAULT_SOCKET_NAME), move |request| {
+        asked.lock().unwrap().push(request.clone());
+        let mut answers = answers.lock().unwrap();
+        let its = |(method, _): &(&str, Value)| request["method"] == *method;
+        let at = answers.iter().position(its).unwrap();
+        let more = answers[at + 1..].iter().any(its);
+        let answer = answers[at].1.clone();
+        if more {
+            answers.remove(at);
+        }
+        Some(json!({ "id": request["id"], "result": answer }))
+    });
+    calls
+}
+
 fn fake_told(dir: &Path, answers: &[(&str, Value)], tell: impl Fn(&Value) + Send + Sync + 'static) {
     let answers: HashMap<String, Value> = answers
         .iter()

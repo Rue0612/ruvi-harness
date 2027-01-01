@@ -38,6 +38,14 @@ fn deletes(question: &Question) -> Vec<(&str, &[String])> {
 }
 
 #[test]
+fn the_notes_of_the_projects_chat_are_not_of_an_agent() {
+    let all = [note("n1", Some((PROJECT_CHAT, "t-1")))];
+    let question = Question::several(&all[0], &all).unwrap();
+    let start = "From the project's chat:\n- Title of n1";
+    assert!(question.message.starts_with(start), "{}", question.message);
+}
+
+#[test]
 fn an_agent_with_the_same_name_in_another_chat_is_another() {
     let all = all();
     let question = Question::several(&all[0], &all).unwrap();

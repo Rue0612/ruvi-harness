@@ -4,6 +4,7 @@ use collective::memory::anchor::TaggedHash;
 use collective::memory::events::{EventKind, replay};
 use collective::memory::provenance::Provenance;
 use collective::memory::store::{Memory, NewNote};
+use ruvi_harness_sandbox::ExecutionMode;
 
 use super::*;
 use crate::agent_surgical_map::MapFiles;
@@ -205,4 +206,40 @@ fn one_look_covers_every_path() {
     assert_eq!(shared_start(&["a.rs"]), Some("a.rs"));
     assert_eq!(shared_start(&["é/a", "è/a"]), Some(""));
     assert_eq!(shared_start(&[]), None);
+}
+
+/// The project's chat is about all of it, and its conversations end without
+/// the user noticing: what one of them wrote tells the next one nothing until
+/// the user said yes.
+#[test]
+fn the_projects_chat_starts_with_every_title_but_those_that_wait() {
+    let mut fx = fixture(limits(), Ok(files(&["src/limits.rs", "src/picker.rs"])));
+    fx.notes = fx.notes.of_project_chat();
+    fx.notes.begin();
+    let told = fx.before("How is it going?");
+    assert!(told.contains("The limit is odd"), "{told}");
+    let title = "Search is called `picker` here";
+    let note = json!({ "title": title, "text": "Look.", "at": ["src/picker.rs stops"] });
+    fx.notes.propose(ExecutionMode::Plan, &note).unwrap();
+    fx.notes.begin();
+    let told = fx.before("Look at src/picker.rs");
+    assert!(
+        told.contains("The limit is odd") && !told.contains(title),
+        "{told}"
+    );
+    assert!(!fx.search("picker").contains(title));
+
+    let keep = |memory: &mut Memory| {
+        let id = memory.waiting(TASK)[0].frontmatter.id.clone();
+        memory.keep(1, TASK, &id, None)
+    };
+    fx.notes.memory.with(keep).unwrap();
+    fx.notes.begin();
+    let told = fx.before("Look at src/picker.rs");
+    let at = |text: &str| told.find(text).unwrap();
+    assert!(
+        at(title) < at("The limit is odd"),
+        "what fits is first: {told}"
+    );
+    assert!(fx.search("picker").contains(title));
 }

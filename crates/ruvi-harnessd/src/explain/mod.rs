@@ -8,6 +8,7 @@
 //! credential pattern, at most [`MAX_NODE_BODY_CHARS`] characters.
 
 mod pending;
+pub mod steps;
 mod store;
 pub mod words;
 

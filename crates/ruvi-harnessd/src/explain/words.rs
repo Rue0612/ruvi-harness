@@ -8,7 +8,7 @@ use std::fmt::Write as _;
 use ruvi_harness_sandbox::CanaryRegistry;
 use serde::Deserialize;
 
-use super::sanitize;
+use super::{sanitize, steps};
 use crate::walkthrough::{SUMMARY_NODE_ID, clip, names_file};
 
 /// Longest text kept for one node, in characters: about two sentences, and
@@ -78,7 +78,9 @@ impl Node {
 /// session already has it.
 #[must_use]
 pub fn question(nodes: &[Node]) -> String {
-    format!("{FIRST} {}{}", how_to_answer(), items(nodes))
+    let steps = steps::ask(nodes).map(|ask| format!("{ask}\n"));
+    let steps = steps.unwrap_or_default();
+    format!("{FIRST} {}{steps}{}", how_to_answer(), items(nodes))
 }
 
 /// `nodes` as the numbered lines of a question.
@@ -128,7 +130,7 @@ pub fn words_of(
 ) -> BTreeMap<String, String> {
     let mut found: BTreeMap<usize, String> = BTreeMap::new();
     let mut open = None;
-    for line in answer.lines() {
+    for line in steps::split(answer).0.lines() {
         if let Some((number, rest)) = numbered(line) {
             // A number that names nothing still ends the item before it.
             let at = number.checked_sub(1).filter(|at| *at < nodes.len());
