@@ -114,6 +114,10 @@ A turn that changed files ends with a review block, and the review opens in tabs
 
 When it ends, the chat says what you kept. Your reject reasons go ahead of your next message. A rejection never starts a turn by itself.
 
+When the accepted code went to GitHub and a plugin opens its pull request there, its number and address come in a line of their own, some seconds later ([Ruvi 0161](https://github.com/Rue0612/ruvi/blob/main/docs/decisions/0161-a-plugin-opens-the-pull-request.md)):
+
+![The number and address of the pull request](https://raw.githubusercontent.com/Rue0612/ruvi-media/eda5a9d54f09558b2e82d3886763fc62c2b6aa99/ruvi/plugin-opens-pull-request/3-chat.png)
+
 When you asked for the pull request itself, the block also says what comes of it: `For a pull request: Ruvi asks you when the tests end`, then `Checked for a pull request: no known secret is in it` under Ruvi's question, or why you have to read the review first. Code that you sent this way is `sent unread`, and not accepted ([0155](../decisions/0155-a-pull-request-before-the-review.md)).
 
 ![Code that went out unread](https://raw.githubusercontent.com/Rue0612/ruvi-media/6ddfe1c5856b26197d03b85942f9878b97279f1e/ruvi-harness/direct-pull-request/2-sent.png)

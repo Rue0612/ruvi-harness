@@ -98,3 +98,20 @@ fn nothing_in_the_text_refers_to_others() {
     );
     assert_eq!(wire["body"][2]["text"], "- `a'@rue'` in `a.rs`");
 }
+
+/// Each of these would be a mention, an issue or a link on GitHub.
+#[test]
+fn other_ways_to_refer_are_code_too() {
+    let words = [
+        "&commat;rue",
+        "&num;7",
+        "&#64;rue",
+        "www.x.example",
+        "(WWW.x.example)",
+    ];
+    for word in words {
+        assert_eq!(without_references(word), format!("`{word}`"));
+    }
+    let plain = "save && quit, R&D & more; awww";
+    assert_eq!(without_references(plain), plain);
+}
