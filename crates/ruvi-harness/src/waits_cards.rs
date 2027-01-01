@@ -80,6 +80,8 @@ pub struct Shown<'a> {
     pub name: &'a str,
     pub all: &'a Everything,
     pub answers: &'a Answers,
+    /// How many answers arrived since the window opened.
+    pub sent: usize,
     /// The columns of the window, when Ruvi says them.
     pub cols: Option<usize>,
     pub keys: &'a KeysConfig,
@@ -197,21 +199,32 @@ fn lines(shown: &Shown<'_>) -> (Vec<Vec<Span>>, Vec<ViewCard>) {
     (lines, cards)
 }
 
-/// How many of the requests that still wait have an answer.
+/// How many of the requests that still wait have an answer, and how many
+/// answers left since the window opened.
 fn heading_line(shown: &Shown<'_>) -> Vec<Span> {
-    let is_gone = |one: &&Request| {
-        let answer = shown.answers.get(&one.id);
-        matches!(answer, Some(Answer::Sending(_) | Answer::Sent(_)))
+    let answers = |is: fn(&Answer) -> bool| {
+        let requests = shown.all.requests.iter();
+        let given = requests.filter_map(|one| shown.answers.get(&one.id));
+        given.filter(|answer| is(answer)).count()
     };
-    let requests = &shown.all.requests;
-    let left = requests.len() - requests.iter().filter(is_gone).count();
-    let marked = marked(shown);
+    let sending = answers(|answer| matches!(answer, Answer::Sending(_)));
+    let arrived = answers(|answer| matches!(answer, Answer::Sent(_)));
+    let left = shown.all.requests.len() - sending - arrived;
+    let mut parts = Vec::new();
+    if left > 0 {
+        parts.push(format!("{} of {left} answered", marked(shown)));
+    }
+    if sending + shown.sent == 0 {
+        parts.push("nothing sent yet".to_owned());
+    }
+    for (count, word) in [(sending, "sending"), (shown.sent, "sent")] {
+        if count > 0 {
+            parts.push(format!("{count} {word}"));
+        }
+    }
     vec![
         span("Answer here", Style::Title),
-        span(
-            format!("  {marked} of {left} answered, nothing sent yet"),
-            Style::Muted,
-        ),
+        span(format!("  {}", parts.join(", ")), Style::Muted),
     ]
 }
 
