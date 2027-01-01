@@ -133,3 +133,29 @@ fn a_failed_question_marks_every_part() {
     let body = nodes[0]["body"].as_str().unwrap();
     assert!(body.contains("no usage left"), "{body}");
 }
+
+/// The chat and the first box say how many parts have no text, since a box
+/// can be out of sight on a long map.
+#[test]
+fn the_note_counts_the_parts_without_a_text() {
+    let spend = || Some("4.2k tok".to_owned());
+    for (explained, missing, spend, note) in [
+        (2, 0, spend(), Some("Explained by the agent · 4.2k tok")),
+        (2, 1, None, Some("Explained by the agent, except 1 part")),
+        (
+            2,
+            3,
+            spend(),
+            Some("Explained by the agent, except 3 parts · 4.2k tok"),
+        ),
+        (
+            0,
+            3,
+            spend(),
+            Some("The agent explained nothing · 4.2k tok"),
+        ),
+        (0, 3, None, None),
+    ] {
+        assert_eq!(note_of(explained, missing, spend).as_deref(), note);
+    }
+}

@@ -2,7 +2,7 @@
 
 Accepted, 2027-01-01. Changes [0068](./0068-the-agent-explains-its-review.md), which asked once and said nothing of a part without a text.
 
-**Decision:** when the agent leaves parts of its review without an explanation, the harness asks it one more time, only about those. A part that still has none says `Not explained` on its box, in the color of a warning. `explain_reviews = false` asks nothing and marks nothing.
+**Decision:** when the agent leaves parts of its review without an explanation, the harness asks it one more time, only about those. A part that still has none says `Not explained` on its box, in the color of a warning, and the chat and the map's first box say how many there are. `explain_reviews = false` asks nothing and marks nothing.
 
 **Why:** a part that nobody explained looked like one with nothing to say. You should see it without opening the box.
 

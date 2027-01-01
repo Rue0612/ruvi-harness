@@ -31,7 +31,7 @@ A **panel** has a bar on its left and an empty row above and below. A **plain** 
 | Agent's text | `●`, plain | Streams in as it is written | nothing |
 | Tool | `∵` | The tool and what it works on, paths from the agent's folder | Opens that file, only if it is inside the agent's folder |
 | End of turn | `■`, muted | `<agent> · turn ended`, what it spent, and why it stopped when that was not normal | nothing |
-| Review | panel, title in bold | `Review N · k files`, or `Review N · nothing left to apply` when your files changed in the same lines, what to watch, and whether the agent is explaining or what that cost | Opens the review |
+| Review | panel, title in bold | `Review N · k files`, or `Review N · nothing left to apply` when your files changed in the same lines, what to watch, and whether the agent is explaining, or what that cost and how many parts it left out | Opens the review |
 | Review ended | panel | What you kept, one line per file, and what happens to your reasons | On reasons not sent yet, says that they go with your next message |
 | Question, permission | panel, warning color | What is asked, with its answers below | see [Answering](#4-answering) |
 | Notice | muted | A note of the harness, such as `error: …` or `status: …`. A command that finds all places taken says `` status: `cargo test` waits for its turn `` | On a failed turn, takes it off the pending list |

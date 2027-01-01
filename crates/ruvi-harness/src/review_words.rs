@@ -45,7 +45,8 @@ pub(crate) struct Words {
 /// what it wrote before. A failure is a note: the map has its facts anyway.
 pub(crate) async fn ask(opened: &OpenedReview, kept_only: bool) -> Words {
     let work = &opened.work;
-    let mut nodes = questions(&opened.raw_nodes);
+    let parts = questions(&opened.raw_nodes);
+    let mut nodes = parts.clone();
     if !work.of_team && !nodes.is_empty() {
         let extra = [PULL_TITLE_ID, PULL_TEXT_ID];
         nodes.extend(extra.map(|id| json!({ "id": id, "title": id })));
@@ -67,13 +68,10 @@ pub(crate) async fn ask(opened: &OpenedReview, kept_only: bool) -> Words {
     };
     let mut by_node: BTreeMap<String, String> =
         serde_json::from_value(answer["words"].clone()).unwrap_or_default();
+    let has_text = |node: &&Value| by_node.contains_key(node["id"].as_str().unwrap_or_default());
+    let explained = parts.iter().filter(has_text).count();
     let spend = turn_spend(&answer["turnUsage"]);
-    let note = match (by_node.is_empty(), spend) {
-        (true, None) => None,
-        (true, Some(spend)) => Some(format!("The agent explained nothing · {spend}")),
-        (false, None) => Some("Explained by the agent".to_owned()),
-        (false, Some(spend)) => Some(format!("Explained by the agent · {spend}")),
-    };
+    let note = note_of(explained, parts.len() - explained, spend);
     let mut pull = |id| by_node.remove(id).map(|text: String| one_line(&text));
     let (pull_title, pull_text) = (pull(PULL_TITLE_ID), pull(PULL_TEXT_ID));
     Words {
@@ -82,6 +80,22 @@ pub(crate) async fn ask(opened: &OpenedReview, kept_only: bool) -> Words {
         pull_title,
         pull_text,
     }
+}
+
+/// What the chat and the first box say once `explained` parts have a text and
+/// `missing` ones don't, for what `spend` says.
+fn note_of(explained: usize, missing: usize, spend: Option<String>) -> Option<String> {
+    let said = match (explained, missing) {
+        (0, _) if spend.is_none() => return None,
+        (0, _) => "The agent explained nothing".to_owned(),
+        (_, 0) => "Explained by the agent".to_owned(),
+        (_, 1) => "Explained by the agent, except 1 part".to_owned(),
+        _ => format!("Explained by the agent, except {missing} parts"),
+    };
+    Some(match spend {
+        Some(spend) => format!("{said} · {spend}"),
+        None => said,
+    })
 }
 
 fn no_words(why: &str) -> Words {
