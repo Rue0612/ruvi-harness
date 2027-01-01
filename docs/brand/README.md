@@ -24,18 +24,19 @@ The ruvi mark, with the cursor still being built.
 
 ## Why
 
-- **Missing corner and dots:** the cursor is rusting, for Rust, and still being assembled, for agents at work.
+- **Missing corner and dots:** the cursor is still being assembled, for agents at work.
 - **No V:** the cursor isn't finished, so it isn't cut yet.
 - **Curved dots:** they follow the icon's rounded corner.
 - **Braille at small sizes:** the dots disappear at 16 px and both icons would look the same. `⣷` keeps the missing corner and still reads as an h.
 
 ## Construction
 
-<img alt="Construction of the ruvi harness mark: the cursor on a 4 by 9 grid, top-right piece missing, dots inside the icon corner" src="./guide/construction.svg" width="620">
+<img alt="Construction of the ruvi harness mark: the ruvi mark's frame, the cursor on a 4 by 9 grid, a 2 by 2 piece missing at the top right, dots inside the icon corner" src="./guide/construction.svg" width="620">
 
-- The ruvi mark scaled to 84%, to make room for the dots.
-- The cursor is cut on a 4 × 9 grid, and the top-right piece is gone.
-- 13 square dots get smaller as they move away.
+- The r and the cursor have the size and the place they have in the ruvi mark, at every icon size.
+- The cursor is cut on a 4 × 9 grid, and a 2 × 2 piece is gone at the top right: half the width, like the missing dot of `⣷`.
+- 13 square dots get smaller as they move away, from the missing piece to the icon's corner.
+- In the wordmark and on the start screen, only 1 piece is gone.
 
 ## Icon sizes
 

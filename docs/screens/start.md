@@ -14,19 +14,19 @@ To start an agent by writing what you want, and to reach the harness's other scr
 
 The logo, the box, and under its placeholder the mode and the AI. Sending starts a new agent in its own chat, with that text as its first message. If the agent can't start, the text goes back to the box and the reason shows under it.
 
-![The start screen with its text box](https://raw.githubusercontent.com/Rue0612/ruvi-media/8980a0f755eff6431bed7e95a4a989840bc80f34/ruvi-harness/screens-other-2/start.png)
+![The start screen with its text box](https://raw.githubusercontent.com/Rue0612/ruvi-media/df5c2f40e29645cfb54f251267eb2bd007fb856d/ruvi-harness/brand-purple/start-agent.png)
 
 ### 2. The menu
 
 `<Esc>` in the box puts the menu in its place. Each line has its letter and, on the right, a real count: agents open, what waits for you, worktrees, chats, [commands](commands.md) you allow, [notes](notes.md) of the agents, money spent.
 
-![The menu of the start screen](https://raw.githubusercontent.com/Rue0612/ruvi-media/8980a0f755eff6431bed7e95a4a989840bc80f34/ruvi-harness/screens-other-2/start-menu.png)
+![The menu of the start screen](https://raw.githubusercontent.com/Rue0612/ruvi-media/df5c2f40e29645cfb54f251267eb2bd007fb856d/ruvi-harness/brand-purple/start-menu.png)
 
 ### 3. The project's first message
 
 The same screen, before the project's chat exists ([0110](../decisions/0110-one-chat-for-each-project.md)). Under the box stand `Project chat` and the AI that answers. There is no mode and no other AI to switch to here, and `n` in the menu goes to the screen for a separate agent.
 
-![The start screen for the project's chat](https://raw.githubusercontent.com/Rue0612/ruvi-media/b836b6f4461a40950c5ef6416be3affeff930178/ruvi-harness/project-chat/start.png)
+![The start screen for the project's chat](https://raw.githubusercontent.com/Rue0612/ruvi-media/df5c2f40e29645cfb54f251267eb2bd007fb856d/ruvi-harness/brand-purple/start-project.png)
 
 ## Actions
 
