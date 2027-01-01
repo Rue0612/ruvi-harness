@@ -43,8 +43,10 @@ fn layout_edges_preserve_edge_index_order_and_parallel_edge_labels() {
                 from: 1,
                 kind: RefKind::Calls,
                 path: vec!["Legacy".to_owned()],
+                on: None,
             }],
             imports: Vec::new(),
+            written: Vec::new(),
         },
     );
     let head_file = (
@@ -66,24 +68,29 @@ fn layout_edges_preserve_edge_index_order_and_parallel_edge_labels() {
                     from: 2,
                     kind: RefKind::Calls,
                     path: vec!["Api".to_owned()],
+                    on: None,
                 },
                 SymbolRef {
                     from: 1,
                     kind: RefKind::Implements,
                     path: vec!["Api".to_owned()],
+                    on: None,
                 },
                 SymbolRef {
                     from: 1,
                     kind: RefKind::Calls,
                     path: vec!["Api".to_owned()],
+                    on: None,
                 },
                 SymbolRef {
                     from: 2,
                     kind: RefKind::Implements,
                     path: vec!["Api".to_owned()],
+                    on: None,
                 },
             ],
             imports: Vec::new(),
+            written: Vec::new(),
         },
     );
 
@@ -153,6 +160,7 @@ fn layout_edges_preserve_deterministic_truncation_past_max_flow_edges() {
                     from: u32::try_from(from).unwrap(),
                     kind: RefKind::Calls,
                     path: vec![target.clone()],
+                    on: None,
                 });
             }
         }
@@ -162,6 +170,7 @@ fn layout_edges_preserve_deterministic_truncation_past_max_flow_edges() {
         FileRefs {
             refs,
             imports: Vec::new(),
+            written: Vec::new(),
         },
     )]);
     let flow = build_flow(&WalkthroughInput {
@@ -206,6 +215,7 @@ fn build_flow_scales_on_large_synthetic_graph() {
                         from: u32::try_from(s).unwrap(),
                         kind: RefKind::Calls,
                         path: vec![format!("fn_{f}_{}", s + 1)],
+                        on: None,
                     });
                 }
             }
@@ -214,6 +224,7 @@ fn build_flow_scales_on_large_synthetic_graph() {
                 FileRefs {
                     refs,
                     imports: Vec::new(),
+                    written: Vec::new(),
                 },
             ));
         }

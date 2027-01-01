@@ -82,12 +82,14 @@ fn charges_by_size() {
                 from: 0,
                 kind: RefKind::Calls,
                 path: vec!["save".to_owned()],
+                on: None,
             }],
             imports: vec![Import {
                 scope: String::new(),
                 alias: "Map".to_owned(),
                 path: vec!["std".to_owned(), "collections".to_owned()],
             }],
+            written: Vec::new(),
         },
     };
     assert!(charged(with_refs) > charged(symbols(1)));

@@ -4,6 +4,7 @@ use collective::cartography::ast1::Ast1Hasher;
 use collective::cartography::graph::{FileInput, SymbolGraph};
 use collective::cartography::refs::{FileRefs, RefKind, SymbolRef};
 use collective::cartography::symbol::{FileSymbols, LineSpan, SymbolKind, SymbolRecord};
+use collective::cartography::written::Receiver;
 use serde_json::{Value, json};
 
 use super::*;
@@ -24,7 +25,7 @@ mod node_ids;
 mod runs;
 
 /// A symbol: qualname, kind, body (its hash), first line, and the names it
-/// calls.
+/// calls. A name after a dot is a method of an unknown value.
 type Sym<'a> = (&'a str, SymbolKind, &'a str, u32, &'a [&'a str]);
 
 fn file(path: &str, list: &[Sym<'_>]) -> (FileSymbols, FileRefs) {
@@ -51,18 +52,17 @@ fn file(path: &str, list: &[Sym<'_>]) -> (FileSymbols, FileRefs) {
             calls.iter().map(move |name| SymbolRef {
                 from: u32::try_from(from).unwrap(),
                 kind: RefKind::Calls,
-                path: vec![(*name).to_owned()],
+                path: vec![name.trim_start_matches('.').to_owned()],
+                on: name.starts_with('.').then(Receiver::default),
             })
         })
         .collect();
     refs.sort();
-    (
-        FileSymbols::new(path.to_owned(), records).unwrap(),
-        FileRefs {
-            refs,
-            imports: Vec::new(),
-        },
-    )
+    let refs = FileRefs {
+        refs,
+        ..FileRefs::default()
+    };
+    (FileSymbols::new(path.to_owned(), records).unwrap(), refs)
 }
 
 fn graph(files: &[(FileSymbols, FileRefs)]) -> SymbolGraph {
@@ -322,7 +322,7 @@ fn a_function_no_test_reaches_is_a_risk() {
         file(
             TESTS,
             &[
-                ("works", Fn, "t", 1, &["direct", "twin"]),
+                ("works", Fn, "t", 1, &["direct", ".twin"]),
                 ("Fake::unused", Method, "u", 4, &[]),
             ],
         ),
