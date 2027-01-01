@@ -276,6 +276,51 @@ async fn a_review_that_went_to_a_pull_request_says_where_the_code_is() {
     );
 }
 
+fn sent(review: u64) -> Value {
+    json!({
+        "review": review, "decision": "accepted",
+        "applied": [{ "path": "/project/a.rs", "acceptedHunks": 1, "rejectedHunks": 0 }],
+        "pullRequest": { "repository": "o/n", "branch": "ruvi/louder" },
+    })
+}
+
+fn opened_there(review: u64, branch: &str) -> Value {
+    json!({ "review": review, "repository": "o/n", "branch": branch, "number": 7,
+        "url": "https://github.com/o/n/pull/7" })
+}
+
+/// Ruvi's plugin opens it after the review ended (Ruvi's decision 0161).
+#[tokio::test]
+async fn the_number_of_the_pull_request_comes_after_its_review() {
+    let (outcomes, (mut tab, feed)) = (Outcomes::default(), Tab::open());
+    outcomes.opened(REVIEW, &target(), &feed, "Review 5 · 1 file".to_owned());
+    outcomes.resolved(sent(REVIEW));
+    tab.take(4).await;
+    outcomes.pull_opened(&opened_there(REVIEW + 1, "ruvi/louder"));
+    outcomes.pull_opened(&opened_there(REVIEW, "ruvi/other"));
+    outcomes.pull_opened(&opened_there(REVIEW, "ruvi/louder"));
+    assert_eq!(
+        tab.take(1).await.blocks[&3],
+        "Pull request #7: https://github.com/o/n/pull/7"
+    );
+    outcomes.pull_opened(&opened_there(REVIEW, "ruvi/louder"));
+    tab.take(0).await;
+}
+
+/// The chat may close and open again while GitHub is asked.
+#[tokio::test]
+async fn the_number_goes_to_the_chat_as_it_is_open_now() {
+    let (outcomes, (mut tab, feed)) = (Outcomes::default(), Tab::open());
+    outcomes.opened(REVIEW, &target(), &feed, "Review 5 · 1 file".to_owned());
+    outcomes.resolved(sent(REVIEW));
+    tab.take(4).await;
+    let (mut again, feed) = Tab::open();
+    outcomes.reopened(&target(), &feed);
+    outcomes.pull_opened(&opened_there(REVIEW, "ruvi/louder"));
+    assert!(again.take(1).await.blocks[&1].starts_with("Pull request #7"));
+    tab.take(0).await;
+}
+
 /// Nobody read it, so nothing says that it was accepted.
 #[test]
 fn a_review_that_went_out_unread_says_so() {

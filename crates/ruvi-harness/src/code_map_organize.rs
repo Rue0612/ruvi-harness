@@ -158,6 +158,7 @@ fn view(page: &Page) -> View {
         copy: None,
         selectable: Some(choices(&rows, |row| *row == Row::Text)),
         keys,
+        page: None,
     }
 }
 

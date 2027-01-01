@@ -11,7 +11,7 @@ Accepted, 2026-12-28. Changes [0041](./0041-accepted-code-reaches-running-agents
 - **The pull request says** what the agent wrote, then one line for each change and test. Ruvi leaves out the lines about changes you rejected. The agent writes its title and text in the turn where it explains the review, in the language of the project's commits.
 - **In the agent's text,** what could tell someone, close an issue or be a link is shown as code.
 - **The work of a team is never offered as a pull request:** its next task starts from your files.
-- **The chat says** that the code is on the branch and that your files did not change.
+- **The chat says** that the code is on the branch and that your files did not change. Once a plugin opened the pull request ([Ruvi decision 0161](https://github.com/Rue0612/ruvi/blob/main/docs/decisions/0161-a-plugin-opens-the-pull-request.md)), it also says its number and address.
 
 **Why:** without this the harness took your unchanged files for the accepted ones. The next review of the same lines was a conflict, its proofs missed the first half, and the other agents were told of code that was not there.
 
