@@ -59,6 +59,13 @@ impl TurnUsage {
         Some(amount)
     }
 
+    /// Adds what another turn spent.
+    pub fn add_turn(&mut self, other: &Self) {
+        self.amount.add(other.amount);
+        self.has_tokens |= other.has_tokens;
+        self.has_cost |= other.has_cost;
+    }
+
     /// Summary of reported turn usage for JSON-RPC responses, omitting
     /// unreported figures.
     #[must_use]

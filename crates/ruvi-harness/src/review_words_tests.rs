@@ -84,3 +84,52 @@ fn only_the_work_is_asked_about() {
         ]
     );
 }
+
+fn card(text: &str) -> Value {
+    json!({ "lines": [[{ "text": text, "style": "muted" }]] })
+}
+
+/// A part without a text says so on its box, which shows without opening it.
+/// The harness's own tests are not the agent's to explain.
+#[test]
+fn a_part_without_a_text_is_marked() {
+    let mut nodes = vec![
+        json!({ "id": "sym:a", "body": FACTS, "card": card("~ changed") }),
+        json!({ "id": "sym:b", "body": FACTS, "card": card("+ new fn") }),
+        json!({ "id": "gates", "tags": [PROOFS_TAG], "card": card("2 passed") }),
+    ];
+    words(None).add_to(&mut nodes);
+    let marked = json!([
+        { "text": "+ new fn", "style": "muted" },
+        { "text": " · Not explained", "style": "warn" },
+    ]);
+    assert_eq!(nodes[0]["card"], card("~ changed"));
+    assert_eq!(nodes[1]["card"]["lines"][0], marked);
+    assert_eq!(nodes[1]["body"], FACTS, "the facts stay as they were");
+    assert_eq!(nodes[2]["card"], card("2 passed"));
+}
+
+/// A text that finds no room shows nowhere, so its part isn't explained.
+#[test]
+fn a_text_without_room_leaves_its_part_marked() {
+    let full = "x".repeat(MAX_NODE_BODY_CHARS);
+    let mut nodes = vec![json!({ "id": "sym:a", "body": full, "card": card("~ changed") })];
+    words(None).add_to(&mut nodes);
+    assert_eq!(nodes[0]["card"]["lines"][0][1]["text"], NOT_EXPLAINED);
+}
+
+/// When the agent could not be asked, no part has a text, and the first box
+/// says why.
+#[test]
+fn a_failed_question_marks_every_part() {
+    let mut nodes = vec![
+        json!({ "id": SUMMARY_NODE_ID, "body": "1 file.", "card": card("1 change") }),
+        json!({ "id": "sym:a", "body": FACTS, "card": card("~ changed") }),
+    ];
+    no_words("no usage left").add_to(&mut nodes);
+    for node in &nodes {
+        assert_eq!(node["card"]["lines"][0][1]["text"], NOT_EXPLAINED);
+    }
+    let body = nodes[0]["body"].as_str().unwrap();
+    assert!(body.contains("no usage left"), "{body}");
+}
