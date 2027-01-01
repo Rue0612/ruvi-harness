@@ -135,17 +135,23 @@ async fn an_old_chat_without_its_worktree_opens_without_its_agent() {
     assert!(!rig.was_asked("chat/continue"));
 }
 
-/// `:harness chat` and its key open the list of the home.
+/// `:harness chat` and its key open the list of the home, reusing the float.
 #[tokio::test]
 async fn the_command_and_the_key_list_the_chats() {
     let mut rig = Rig::new(&[], &[]).await;
-    for (name, args) in [("Harness", "chat"), ("HarnessChat", "")] {
+    for (i, (name, args)) in [("Harness", "chat"), ("HarnessChat", "")]
+        .into_iter()
+        .enumerate()
+    {
         rig.plugin.handle(&json!({ "id": 5, "method": "command/run",
             "params": { "name": name, "args": args } }));
         rig.ruvi.skip().await;
-        let view = rig
-            .take(home_methods::UI_OPEN, &json!({ "view": VIEW }))
-            .await;
+        let expected = if i == 0 {
+            home_methods::UI_OPEN
+        } else {
+            home_methods::UI_UPDATE
+        };
+        let view = rig.take(expected, &json!({ "view": VIEW })).await;
         assert_eq!(view["title"], "Chats");
     }
 }
@@ -197,7 +203,7 @@ async fn an_unknown_chat_is_said_to_be_one() {
 #[tokio::test]
 async fn both_keys_of_the_home_list_the_chats() {
     let mut rig = Rig::new(&[], &[]).await;
-    rig.plugin.open_home(false);
+    rig.plugin.open_home(About::Agent, false);
     let mut input = 0;
     while input == 0 {
         let answer = json!({ "tab": TAB, "input": 8 });
@@ -208,18 +214,137 @@ async fn both_keys_of_the_home_list_the_chats() {
     }
     let menu = json!({ "tab": TAB, "action": home::CHATS });
     let boxed = json!({ "input": input, "action": home::CHATS });
-    for (method, params) in [
+    for (i, (method, params)) in [
         (home_methods::HOME_ACTION, menu),
         (home_methods::UI_INPUT_KEY, boxed),
-    ] {
+    ]
+    .into_iter()
+    .enumerate()
+    {
         rig.plugin
             .handle(&json!({ "method": method, "params": params }));
+        let expected = if i == 0 {
+            home_methods::UI_OPEN
+        } else {
+            home_methods::UI_UPDATE
+        };
         loop {
             let (called, view) = rig.ruvi.next(&json!({ "view": VIEW })).await;
-            if called == home_methods::UI_OPEN {
+            if called == expected {
                 assert_eq!(view["title"], "Chats");
                 break;
             }
         }
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn sign_in_command_opens_list_and_targeted_agent() {
+    let sign_ins = json!([
+        { "agent": "claude", "name": "Claude", "program": "Claude Code", "keptIn": "/k1" },
+        { "agent": "codex", "name": "Codex", "program": "Codex CLI", "keptIn": "/k2" }
+    ]);
+    let mut rig = Rig::new(&[], &[("sign_in/list", json!({ "signIns": sign_ins }))]).await;
+    rig.plugin
+        .handle(&json!({ "id": 10, "method": "command/run",
+        "params": { "name": "Harness", "args": "sign-in" } }));
+    rig.ruvi.skip().await;
+    let opened = rig.take(home_methods::UI_OPEN, &json!({ "view": 7 })).await;
+    assert_eq!(opened["title"], "Sign-ins");
+
+    rig.plugin
+        .handle(&json!({ "id": 11, "method": "command/run",
+        "params": { "name": "Harness", "args": "sign-in codex" } }));
+    rig.ruvi.skip().await;
+    let updated = rig.take(home_methods::UI_UPDATE, &Value::Null).await;
+    assert_eq!(updated["view"], 7);
+    assert_eq!(updated["title"], "Set up Codex for the agents");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn notifications_command_opens_and_reuses_float() {
+    let saved = json!(ruvi_harnessd::notices::Saved::default());
+    let mut rig = Rig::new(&[], &[("notice/list", saved)]).await;
+    rig.plugin.handle(&json!({
+        "id": 12,
+        "method": "command/run",
+        "params": { "name": "Harness", "args": "notifications" }
+    }));
+    rig.ruvi.skip().await;
+    let opened = rig.take(home_methods::UI_OPEN, &json!({ "view": 9 })).await;
+    assert_eq!(opened["title"], "Notify me when");
+
+    rig.plugin.handle(&json!({
+        "id": 13,
+        "method": "command/run",
+        "params": { "name": "Harness", "args": "notifications" }
+    }));
+    rig.ruvi.skip().await;
+    let updated = rig.take(home_methods::UI_UPDATE, &Value::Null).await;
+    assert_eq!(updated["view"], 9);
+    assert_eq!(updated["title"], "Notify me when");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn notes_and_commands_commands_open_and_reuse_floats() {
+    let mut rig = Rig::new(
+        &[],
+        &[
+            ("memory/notes", json!({ "notes": [] })),
+            ("access/list", json!({ "commands": [] })),
+        ],
+    )
+    .await;
+
+    for (args, view_id, title) in [
+        ("notes", 10, "Notes of this project"),
+        ("commands", 11, "Commands agents may run here"),
+    ] {
+        rig.plugin.handle(&json!({
+            "id": view_id,
+            "method": "command/run",
+            "params": { "name": "Harness", "args": args }
+        }));
+        rig.ruvi.skip().await;
+        let opened = rig
+            .take(home_methods::UI_OPEN, &json!({ "view": view_id }))
+            .await;
+        assert_eq!(opened["title"], title);
+
+        rig.plugin.handle(&json!({
+            "id": view_id + 100,
+            "method": "command/run",
+            "params": { "name": "Harness", "args": args }
+        }));
+        rig.ruvi.skip().await;
+        let updated = rig.take(home_methods::UI_UPDATE, &Value::Null).await;
+        assert_eq!(updated["view"], view_id);
+        assert_eq!(updated["title"], title);
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn notes_and_commands_require_the_ui_grant() {
+    let (dir, mut ruvi) = (tempfile::tempdir().unwrap(), Ruvi::new());
+    let mut plugin = Plugin::new(ruvi.host.clone());
+    initialize(&mut plugin, &[], dir.path(), &json!("/p"));
+    ruvi.skip().await;
+
+    for (id, args) in [(20, "notes"), (21, "commands")] {
+        plugin.handle(&json!({
+            "id": id,
+            "method": "command/run",
+            "params": { "name": "Harness", "args": args }
+        }));
+        ruvi.skip().await;
+        let logged = ruvi.take(home_methods::LOG, &Value::Null).await;
+        assert_eq!(
+            logged["message"],
+            format!(":harness {args} needs the ui grant")
+        );
     }
 }

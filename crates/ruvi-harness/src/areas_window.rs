@@ -113,16 +113,13 @@ pub fn list(
         width: Some(WIDTH),
         height: Some(HEIGHT),
         list: true,
-        field: None,
-        selectable: None,
-        copy: None,
-        cursor: None,
         keys: vec![
             view_key(&keys.mark, MARK, "mark"),
             view_key(&keys.split, SPLIT, "split"),
             view_key(&keys.send, SEND, "send to a team"),
             view_key(&keys.take_out, TAKE_OUT, "take out"),
         ],
+        ..View::default()
     };
     let lines = paths.iter().map(|(path, _)| (*path).to_owned()).collect();
     Some((view, lines))

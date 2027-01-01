@@ -6,6 +6,7 @@
 //! session forking.
 
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use ruvi_harness_sandbox::Launch;
@@ -21,6 +22,7 @@ use super::{
     ModelDescriptor, PromptRequest, QuotaExhaustedEvent, SessionHandle, SessionOpenRequest,
     TurnHooks, TurnReport,
 };
+use crate::turn_waits::TurnWaits;
 
 /// Wire protocol version spoken with external `ruvi-harness-driver` binaries.
 pub const DRIVER_PROTOCOL_VERSION: u32 = 1;
@@ -28,6 +30,10 @@ pub const DRIVER_PROTOCOL_VERSION: u32 = 1;
 /// Error code of a `driver/prompt` whose provider takes no login the agent
 /// has: the user must sign in (harness ADR `0060`).
 pub const NOT_SIGNED_IN: i64 = -32002;
+/// Error code of a `driver/prompt` whose session the provider no longer has.
+/// Only when nothing of the prompt reached the model, so the same one can be
+/// sent in a new session (decision `0138`).
+pub const CONVERSATION_LOST: i64 = -32003;
 
 /// JSON-RPC method names defined by the `ruvi-harness-driver` v1 protocol.
 pub mod methods {
@@ -144,6 +150,13 @@ impl DriverBackend {
         self
     }
 
+    /// The time that commands of the agent wait for their turn is not counted.
+    #[must_use]
+    pub(crate) fn with_turn_waits(mut self, waits: Arc<TurnWaits>) -> Self {
+        self.transport.turn_waits = waits;
+        self
+    }
+
     /// Requests the driver to fork `session_id` into a new handle for parallel
     /// exploration or A/B comparison.
     pub fn fork_session(
@@ -226,11 +239,11 @@ impl AgentBackend for DriverBackend {
         })?;
         let mut events = Vec::new();
         let mut quota_exhausted: Option<QuotaExhaustedEvent> = None;
-        let turn_timeout = self.transport.turn_timeout();
-        let raw = self.transport.ensure_transport()?.call_with_timeout(
+        let (timeout, waits) = self.transport.turn_limit();
+        let raw = self.transport.ensure_transport()?.call_turn(
             methods::PROMPT,
             &params,
-            turn_timeout,
+            (timeout, &waits),
             |writer, msg| {
                 if let (Some(id), Some(method)) = (msg.get("id"), msg.get("method")) {
                     if method.as_str() == Some(methods::REQUEST_PERMISSION) {
@@ -253,7 +266,17 @@ impl AgentBackend for DriverBackend {
                 }
                 Ok(())
             },
-        )?;
+        );
+        // One that already did something is no lost conversation: sent again,
+        // the prompt would do its work twice.
+        let raw = raw.map_err(|err| match err {
+            BackendError::RpcError { code, message }
+                if code == CONVERSATION_LOST && events.is_empty() =>
+            {
+                BackendError::ConversationLost(message)
+            }
+            err => err,
+        })?;
         let parsed: DriverPromptResult = serde_json::from_value(raw)?;
         Ok(TurnReport {
             session_id: req.session_id.clone(),
@@ -269,7 +292,7 @@ impl AgentBackend for DriverBackend {
             writer: transport.writer(),
             process: transport.process(),
             method: methods::CANCEL,
-            params: json!({ "sessionId": session_id }),
+            session: Arc::new(Mutex::new(session_id.to_owned())),
         })
     }
 

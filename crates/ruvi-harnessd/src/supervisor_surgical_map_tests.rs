@@ -18,8 +18,8 @@ use serde_json::json;
 use super::{MapBackend, resolve_worktree_map, slice_committed};
 use crate::agent_surgical_map::{MapFiles, MapQuery, MapSource, SurgicalMap};
 use crate::cartography::{
-    BlobIndex, BlobKey, DEFAULT_CACHE_BYTES, DEFAULT_TREE_CACHE_BYTES, RepoTreeSymbolCaches,
-    SharedBlobCache, SkipCause, TreeReader, TreeSymbols, index_tree_symbols,
+    BlobIndex, BlobKey, CommittedLinks, DEFAULT_CACHE_BYTES, DEFAULT_TREE_CACHE_BYTES,
+    RepoTreeSymbolCaches, SharedBlobCache, SkipCause, TreeReader, TreeSymbols, index_tree_symbols,
 };
 use crate::git_reader::{
     BlobRead, GitReadError, ObjectId, ReaderPool, Skipped, TreeFile, TreeListing,
@@ -210,6 +210,10 @@ impl MapBackend for Harness {
         )
         .map_err(|err| err.to_string())?;
         Ok(tree_cache.insert(Some(commit), symbols))
+    }
+
+    fn committed_links(&self, _head: &str) -> Result<Arc<CommittedLinks>, String> {
+        unreachable!("repo_map reads symbols only")
     }
 
     fn read_dirty(&self, paths: &[&str]) -> Vec<Result<(String, String), String>> {

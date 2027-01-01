@@ -41,7 +41,6 @@ impl Rig {
             dir.path(),
             &[
                 ("team/stop", json!({})),
-                ("team/retry", json!({})),
                 ("team/accept", json!({})),
                 ("plan/answer", json!({})),
                 ("agent/list", json!({ "agents": [], "goals": [goal] })),
@@ -81,21 +80,6 @@ async fn a_goal_stops_only_after_a_yes() {
     rig.wait_for("team/stop").await;
     let stops = rig.asked.lock().unwrap();
     assert_eq!(stops.iter().filter(|m| *m == "team/stop").count(), 1);
-}
-
-#[tokio::test]
-async fn a_stuck_task_says_what_happened_and_asks() {
-    let mut rig = Rig::new().await;
-    rig.plugin.team_action(about("stuck"), wish(DECIDE));
-    let again = json!({ "choice": RETRY });
-    let asked = rig.ruvi.take("ui/confirm", &again).await;
-    let message = asked["message"].as_str().unwrap();
-    assert!(
-        message.contains("c-1: its test failed the same way"),
-        "{message}"
-    );
-    assert!(message.contains("Test: lua_works"), "{message}");
-    rig.wait_for("team/retry").await;
 }
 
 /// The question about a plan that ran out names no agent, and says yes to
@@ -162,16 +146,19 @@ async fn waiting() -> Rig {
 /// A plugin whose team's agent `c-5` closed, with `task` in the pending list,
 /// on a daemon that also answers `more`.
 async fn closed_agent(task: Value, more: &[(&str, Value)]) -> Rig {
-    let (dir, mut ruvi) = (tempfile::tempdir().unwrap(), Ruvi::new());
     let goal = json!({ "id": "goal-1", "name": "n", "repoRoot": "/p", "state": "running",
         "done": 0, "tasks": [task] });
+    listing(json!({ "agents": [], "seen": 1, "goals": [goal] }), more).await
+}
+
+/// A plugin on a daemon whose `agent/list` says `now`, and that also answers
+/// `more`.
+async fn listing(now: Value, more: &[(&str, Value)]) -> Rig {
+    let (dir, mut ruvi) = (tempfile::tempdir().unwrap(), Ruvi::new());
     let worktree = json!({ "id": "c-5", "path": "/w/c-5", "branch": "b", "base": "x",
         "locked": null, "missing": false });
     let mut answers = vec![
-        (
-            "agent/list",
-            json!({ "agents": [], "seen": 1, "goals": [goal] }),
-        ),
+        ("agent/list", now),
         ("worktree/get", json!({ "worktree": worktree })),
         ("chat/place", json!({ "worktree": worktree["path"] })),
         // A chat that opens saves its lines, sooner or later than the test.
@@ -257,6 +244,41 @@ async fn work_to_review_in_the_list_opens_its_review_and_starts_no_agent() {
     assert!(!asked.iter().any(|m| m == "chat/continue"), "{asked:?}");
 }
 
+/// After Ruvi closed with a review open, and nothing of a team.
+#[tokio::test]
+async fn a_review_that_waits_in_a_saved_chat_is_listed_and_opens_it() {
+    let (dir, mut ruvi) = (tempfile::tempdir().unwrap(), Ruvi::new());
+    let chat = json!({ "id": "c-5", "title": "Fix it" });
+    let worktree = json!({ "id": "c-5", "branch": "b", "path": "/wt", "missing": false });
+    let answers = [
+        ("agent/list", json!({ "agents": [], "seen": 1 })),
+        ("chat/waiting", json!({ "chats": [chat] })),
+        ("chat/list", json!({ "chats": [chat] })),
+        ("chat/place", json!({ "worktree": "/wt" })),
+        ("worktree/get", json!({ "worktree": worktree })),
+        ("chat/read", json!({ "blocks": [], "next": null })),
+    ];
+    fake(dir.path(), &answers);
+    let mut plugin = Plugin::new(ruvi.host.clone());
+    initialize(&mut plugin, &["ui"], dir.path(), &json!("/p"));
+    ruvi.skip().await;
+    let session = plugin.session.clone().unwrap();
+    plugin.follow_waits(&session);
+    let item = loop {
+        let sent = ruvi.take("ui/pending", &Value::Null).await;
+        if let Some(item) = sent["items"].get(0) {
+            break item.clone();
+        }
+    };
+    assert_eq!(item["text"], "Fix it");
+    plugin.pending_open(json!({ "id": item["id"] }));
+    let opened = ruvi.take("tab/open", &Value::Null).await;
+    assert!(
+        opened["title"].as_str().unwrap().contains("c-5"),
+        "{opened}"
+    );
+}
+
 #[tokio::test]
 async fn a_thing_of_the_list_and_its_chat_go_to_the_card() {
     let mut rig = waiting().await;
@@ -284,4 +306,32 @@ async fn a_thing_of_the_list_and_its_chat_go_to_the_card() {
     rig.plugin.pending_open(json!({ "id": "gone" }));
     let told = until(&mut rig, "ui/notify").await;
     assert_eq!(told["message"], NOT_WAITING);
+}
+
+/// An agent of no team waits for nothing here, and its chat has a card too.
+#[tokio::test]
+async fn the_chat_of_an_agent_without_a_team_goes_to_its_card() {
+    let agent = json!({ "id": "c-5", "repoRoot": "/p", "worktree": "/w/c-5",
+        "state": "idle", "task": "Fix it", "now": null });
+    let saved = [("chat/read", json!({ "blocks": [], "next": null }))];
+    let now = json!({ "agents": [agent], "seen": 1 });
+    let mut rig = listing(now, &saved).await;
+    rig.plugin.open_review("c-5".to_owned(), false);
+    until(&mut rig, "tab/open").await;
+    // The chat is known once Ruvi took this.
+    until(&mut rig, "chat/pending").await;
+    let known = async {
+        while rig.plugin.chats.in_tab(1).is_none() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(10), known)
+        .await
+        .unwrap();
+    rig.plugin.chat_map(json!({ "tab": 1 }));
+    let map = until(&mut rig, "ui/flow/open").await;
+    let focus = until(&mut rig, "ui/flow/focus").await;
+    let nodes = map["nodes"].as_array().unwrap();
+    let card = nodes.iter().find(|node| node["id"] == focus["node"]);
+    assert_eq!(card.unwrap()["title"], "Fix it");
 }

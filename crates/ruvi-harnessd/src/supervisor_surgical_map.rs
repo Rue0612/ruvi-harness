@@ -13,20 +13,22 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Bound;
 use std::path::PathBuf;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use collective::cartography::symbol::FileSymbols;
 use collective::verify::status::{MAX_CHANGED_PATHS, STATUS_ARGS, WorktreeStatus, parse_status};
 
+use crate::agent_find_uses::ProjectUses;
 use crate::agent_shell_git::ShellGit;
 use crate::agent_surgical::SurgicalReads;
 use crate::agent_surgical_map::{MapFiles, MapQuery, MapSource};
 use crate::cartography::{
-    BlobIndex, DEFAULT_BLOB_TIMEOUT, RUST_SOURCE_SUFFIX, TreeSymbols, index_blobs,
-    index_tree_symbols,
+    BlobIndex, CommittedLinks, DEFAULT_BLOB_TIMEOUT, RUST_SOURCE_SUFFIX, TreeSymbols, index_blobs,
+    index_tree_symbols, lock_or_recover,
 };
 use crate::git_reader::ObjectId;
 use crate::supervisor::Supervisor;
+use crate::supervisor_find_uses::{CachedWorktreeUses, DirtyUsesKey};
 use crate::worktrees::WorktreeStore;
 
 /// The exit code of a run that succeeded.
@@ -38,18 +40,28 @@ const EXIT_OK: i32 = 0;
 pub(crate) trait MapBackend {
     fn status(&self) -> Result<WorktreeStatus, String>;
     fn committed(&self, head: &str) -> Result<Arc<TreeSymbols>, String>;
+    /// Like [`committed`](Self::committed), with what each symbol names.
+    fn committed_links(&self, head: &str) -> Result<Arc<CommittedLinks>, String>;
     fn read_dirty(&self, paths: &[&str]) -> Vec<Result<(String, String), String>>;
     fn index_dirty(&self, blobs: &[&[u8]]) -> Result<Vec<BlobIndex>, String>;
+    /// Returns the memoized dirty `find_uses` graph when its content signature
+    /// matches `key`.
+    fn cached_dirty_uses(&self, _key: &DirtyUsesKey) -> Option<ProjectUses> {
+        None
+    }
+    /// Stores the memoized dirty `find_uses` graph for `key`.
+    fn store_dirty_uses(&self, _key: DirtyUsesKey, _uses: ProjectUses) {}
 }
 
 /// The map of one agent's worktree.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct WorktreeMap {
     supervisor: Supervisor,
     worktree: PathBuf,
     git: Arc<ShellGit>,
     reads: Arc<SurgicalReads>,
     objects: OnceLock<Vec<PathBuf>>,
+    dirty_uses: Arc<Mutex<Option<CachedWorktreeUses>>>,
 }
 
 impl WorktreeMap {
@@ -68,6 +80,7 @@ impl WorktreeMap {
             git,
             reads,
             objects: OnceLock::new(),
+            dirty_uses: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -98,6 +111,12 @@ impl MapBackend for WorktreeMap {
         self.supervisor.symbols_at(objects, commit)
     }
 
+    fn committed_links(&self, head: &str) -> Result<Arc<CommittedLinks>, String> {
+        let objects = self.objects()?;
+        let commit = ObjectId::parse(head).map_err(|err| err.to_string())?;
+        self.supervisor.links_at(objects, commit)
+    }
+
     fn read_dirty(&self, paths: &[&str]) -> Vec<Result<(String, String), String>> {
         self.reads.files(paths)
     }
@@ -107,6 +126,16 @@ impl MapBackend for WorktreeMap {
         index_blobs(&|| sandbox.command(), blobs, DEFAULT_BLOB_TIMEOUT)
             .map_err(|err| err.to_string())
     }
+
+    fn cached_dirty_uses(&self, key: &DirtyUsesKey) -> Option<ProjectUses> {
+        let guard = lock_or_recover(&self.dirty_uses);
+        guard.as_ref().and_then(|cached| cached.get(key))
+    }
+
+    fn store_dirty_uses(&self, key: DirtyUsesKey, uses: ProjectUses) {
+        let mut guard = lock_or_recover(&self.dirty_uses);
+        *guard = Some(CachedWorktreeUses::new(key, uses));
+    }
 }
 
 impl Supervisor {
@@ -115,7 +144,7 @@ impl Supervisor {
     ///
     /// # Errors
     /// When git or the parser helper can't read them.
-    fn symbols_at(
+    pub(crate) fn symbols_at(
         &self,
         objects: &[PathBuf],
         commit: ObjectId,
@@ -166,6 +195,66 @@ impl MapSource for WorktreeMap {
     }
 }
 
+/// The worktree's status, or a refusal when it doesn't list every change: the
+/// answer could show old symbols as current.
+pub(crate) fn current_status<B: MapBackend>(backend: &B) -> Result<WorktreeStatus, String> {
+    let status = backend.status()?;
+    if status.truncated {
+        return Err(format!(
+            "more than {MAX_CHANGED_PATHS} files changed; the map cannot tell which \
+             symbols are current"
+        ));
+    }
+    Ok(status)
+}
+
+/// What became of a Rust file that `git status` shows changed.
+pub(crate) enum ChangedFile {
+    Deleted,
+    /// It is there and can't be read.
+    Unreadable,
+    /// What the parser helper answered for its current text.
+    Indexed(BlobIndex),
+}
+
+/// The changed Rust files that match `query`, each read and indexed again.
+pub(crate) fn changed_files<B: MapBackend>(
+    backend: &B,
+    status: &WorktreeStatus,
+    query: MapQuery<'_>,
+) -> Result<Vec<(String, ChangedFile)>, String> {
+    let mut changed = Vec::new();
+    let mut present = Vec::new();
+    for change in &status.changes {
+        if !change.path.ends_with(RUST_SOURCE_SUFFIX) || !query.matches(&change.path) {
+            continue;
+        }
+        if change.deleted {
+            changed.push((change.path.clone(), ChangedFile::Deleted));
+        } else {
+            present.push(change.path.as_str());
+        }
+    }
+    if present.is_empty() {
+        return Ok(changed);
+    }
+    let mut texts = Vec::new();
+    for (path, read) in present.iter().zip(backend.read_dirty(&present)) {
+        match read {
+            Ok(read) => texts.push(read),
+            Err(_) => changed.push(((*path).to_owned(), ChangedFile::Unreadable)),
+        }
+    }
+    if !texts.is_empty() {
+        let blobs: Vec<&[u8]> = texts.iter().map(|(_, text)| text.as_bytes()).collect();
+        let answers = backend.index_dirty(&blobs)?;
+        for ((path, _), answer) in texts.into_iter().zip(answers) {
+            changed.push((path, ChangedFile::Indexed(answer)));
+        }
+    }
+    Ok(changed)
+}
+
 /// Core `WorktreeMap::files` algorithm: checks live `git status`, slices
 /// committed symbols and skipped paths via `BTreeMap::range` / `BTreeSet::range`,
 /// and overlays only matching dirty `.rs` files.
@@ -173,15 +262,7 @@ pub(crate) fn resolve_worktree_map<B: MapBackend>(
     backend: &B,
     query: MapQuery<'_>,
 ) -> Result<MapFiles, String> {
-    let status = backend.status()?;
-    if status.truncated {
-        // Some changed files are not listed, so the map could show their
-        // old symbols as current: refuse instead.
-        return Err(format!(
-            "more than {MAX_CHANGED_PATHS} files changed; the map cannot tell which \
-             symbols are current"
-        ));
-    }
+    let status = current_status(backend)?;
     let (mut files, mut skipped) = match &status.head {
         Some(head) => {
             let committed = backend.committed(head)?;
@@ -189,45 +270,23 @@ pub(crate) fn resolve_worktree_map<B: MapBackend>(
         }
         None => (BTreeMap::new(), BTreeSet::new()),
     };
-    let mut present = Vec::new();
-    for change in status
-        .changes
-        .iter()
-        .filter(|c| c.path.ends_with(RUST_SOURCE_SUFFIX) && query.matches(&c.path))
-    {
-        // A changed file's committed symbols (or committed skip) no longer describe it.
-        files.remove(&change.path);
-        skipped.remove(&change.path);
-        if !change.deleted {
-            present.push(change.path.as_str());
-        }
-    }
-    let mut texts = Vec::new();
-    if !present.is_empty() {
-        for (path, read) in present.iter().zip(backend.read_dirty(&present)) {
-            match read {
-                Ok(read) => texts.push(read),
-                Err(_) => {
-                    skipped.insert((*path).to_owned());
-                }
+    // A changed file's committed symbols (or committed skip) no longer describe it.
+    for (path, change) in changed_files(backend, &status, query)? {
+        files.remove(&path);
+        skipped.remove(&path);
+        let symbols = match change {
+            ChangedFile::Deleted => continue,
+            ChangedFile::Indexed(BlobIndex::Symbols { symbols, .. }) => {
+                FileSymbols::new(path.clone(), symbols).ok()
             }
-        }
-    }
-    if !texts.is_empty() {
-        let blobs: Vec<&[u8]> = texts.iter().map(|(_, text)| text.as_bytes()).collect();
-        let answers = backend.index_dirty(&blobs)?;
-        for ((path, _), answer) in texts.into_iter().zip(answers) {
-            let symbols = match answer {
-                BlobIndex::Symbols { symbols, .. } => FileSymbols::new(path.clone(), symbols).ok(),
-                BlobIndex::Skipped(_) => None,
-            };
-            match symbols {
-                Some(symbols) => {
-                    files.insert(path, symbols);
-                }
-                None => {
-                    skipped.insert(path);
-                }
+            ChangedFile::Indexed(BlobIndex::Skipped(_)) | ChangedFile::Unreadable => None,
+        };
+        match symbols {
+            Some(symbols) => {
+                files.insert(path, symbols);
+            }
+            None => {
+                skipped.insert(path);
             }
         }
     }

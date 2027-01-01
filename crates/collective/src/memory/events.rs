@@ -2,6 +2,7 @@
 //!
 //! State is derived by replaying events. Events carry ids and hashes, never
 //! note text or command output, so purging a note never rewrites the log.
+//! Only its size does, which drops old results of commands (decision `0142`).
 //! Exactly one writer holds `writer.lock`; readers need no lock.
 
 use std::fs::{self, File, OpenOptions};
@@ -10,6 +11,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::memory::trim;
 use crate::private_fs::{create_private_dir, private_options};
 
 /// Version written to, and the newest accepted from, every event line.
@@ -20,8 +22,13 @@ pub const EVENTS_DIR: &str = "events";
 pub const LOCK_FILE: &str = "writer.lock";
 /// A segment that reached this many bytes is closed before the next append.
 pub const SEGMENT_SIZE_CAP_BYTES: u64 = 8 * 1024 * 1024;
+/// A log that reached this many bytes loses old results before it goes on.
+const LOG_SIZE_CAP_BYTES: u64 = 32 * 1024 * 1024;
+/// How many bytes of results stay then. Less than the cap, so it does not
+/// happen again at every segment.
+const KEPT_RESULTS_BYTES: u64 = 16 * 1024 * 1024;
 /// Segment file extension.
-const SEGMENT_EXT: &str = "jsonl";
+pub(super) const SEGMENT_EXT: &str = "jsonl";
 /// Width of the zero-padded first sequence number in a segment file name.
 const SEQ_NAME_WIDTH: usize = 20;
 
@@ -32,13 +39,21 @@ const SEQ_NAME_WIDTH: usize = 20;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum EventKind {
-    /// A note file was written.
-    NoteCreated { note_id: String },
-    /// A command was observed passing or failing on a tree.
+    /// A note's file is about to be written. The surprise of its `evidence`
+    /// decides promotion and first strength (§5).
+    NoteCreated {
+        note_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        evidence: Option<Evidence>,
+    },
+    /// A command was observed passing or failing on a tree. `failed` has the
+    /// hashes of the tests that failed, when they are known and few.
     Observation {
         key: String,
         pass: bool,
         tree: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        failed: Vec<String>,
     },
     /// A note was served to a task.
     Served { note_id: String, task_id: String },
@@ -46,13 +61,40 @@ pub enum EventKind {
     Invalidated { note_id: String, tree: String },
     /// A note moved from L1 to L2.
     Promoted { note_id: String },
+    /// The user said yes to a note, for other tasks too.
+    Confirmed { note_id: String },
     /// Every note of an agent session is quarantined.
     Quarantined { agent_session: String },
-    /// An earlier event's content was purged.
+    /// The note that event `target_seq` created was purged.
     Tombstone {
         target_seq: u64,
+        reason: PurgeReason,
         content_hash: String,
     },
+}
+
+/// The observation a note is about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Evidence {
+    /// Its `seq`.
+    pub seq: u64,
+    /// How surprising it was when it happened, in thousandths of a bit.
+    pub millibits: u32,
+}
+
+/// Why a note was purged (§4 and §5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PurgeReason {
+    /// The user asked to forget it.
+    Forgotten,
+    /// The secret check stopped the agent that wrote it.
+    Canary,
+    /// Its repository was detached or is no longer trusted.
+    Detached,
+    /// It decayed, or went unused for too long.
+    Decayed,
 }
 
 /// One log line. Not `deny_unknown_fields`: serde cannot combine it with
@@ -88,29 +130,38 @@ pub enum EventLogError {
     },
 }
 
+/// How large the log gets.
+#[derive(Clone, Copy, Debug)]
+struct Sizes {
+    segment: u64,
+    log: u64,
+    results: u64,
+}
+
+const SIZES: Sizes = Sizes {
+    segment: SEGMENT_SIZE_CAP_BYTES,
+    log: LOG_SIZE_CAP_BYTES,
+    results: KEPT_RESULTS_BYTES,
+};
+
 /// Exclusive writer handle on the event log.
 #[derive(Debug)]
 pub struct EventLog {
     dir: PathBuf,
-    cap: u64,
+    sizes: Sizes,
     next_seq: u64,
     active: Option<(File, u64)>,
-    _lock: File,
+    _lock: WriterLock,
 }
 
-impl EventLog {
-    /// Opens the log for writing, creating `events/` and locking `writer.lock`.
-    ///
-    /// # Errors
-    /// [`EventLogError::Locked`] if another writer exists; corruption or I/O
-    /// errors from replaying existing segments.
-    pub fn open(memory_dir: &Path) -> Result<Self, EventLogError> {
-        Self::open_with_cap(memory_dir, SEGMENT_SIZE_CAP_BYTES)
-    }
+/// The right to write in one memory directory, held until it is dropped.
+#[derive(Debug)]
+pub(crate) struct WriterLock(#[expect(dead_code, reason = "held for its lock")] File);
 
-    fn open_with_cap(memory_dir: &Path, cap: u64) -> Result<Self, EventLogError> {
-        let dir = memory_dir.join(EVENTS_DIR);
-        create_private_dir(&dir)?;
+impl WriterLock {
+    /// Takes the lock without waiting, creating the directory if needed.
+    pub(crate) fn take(memory_dir: &Path) -> Result<Self, EventLogError> {
+        create_private_dir(memory_dir)?;
         let lock = private_options()
             .read(true)
             .write(true)
@@ -121,6 +172,28 @@ impl EventLog {
             fs::TryLockError::WouldBlock => EventLogError::Locked,
             fs::TryLockError::Error(io) => EventLogError::Io(io),
         })?;
+        Ok(Self(lock))
+    }
+}
+
+impl EventLog {
+    /// Opens the log for writing, creating `events/` and locking `writer.lock`.
+    ///
+    /// # Errors
+    /// [`EventLogError::Locked`] if another writer exists; corruption or I/O
+    /// errors from replaying existing segments.
+    pub fn open(memory_dir: &Path) -> Result<Self, EventLogError> {
+        Self::open_locked(memory_dir, WriterLock::take(memory_dir)?)
+    }
+
+    /// Like [`Self::open`], for a caller that already is the writer.
+    pub(crate) fn open_locked(memory_dir: &Path, lock: WriterLock) -> Result<Self, EventLogError> {
+        Self::open_with(memory_dir, SIZES, lock)
+    }
+
+    fn open_with(memory_dir: &Path, sizes: Sizes, lock: WriterLock) -> Result<Self, EventLogError> {
+        let dir = memory_dir.join(EVENTS_DIR);
+        create_private_dir(&dir)?;
         let scan = scan(&dir)?;
         let active = match scan.last_segment {
             Some((path, valid_len)) => {
@@ -135,11 +208,17 @@ impl EventLog {
         };
         Ok(Self {
             dir,
-            cap,
+            sizes,
             next_seq: scan.last_seq + 1,
             active,
             _lock: lock,
         })
+    }
+
+    /// The sequence number the next event gets.
+    #[must_use]
+    pub fn next_seq(&self) -> u64 {
+        self.next_seq
     }
 
     /// Appends one event, assigning and returning its sequence number.
@@ -156,7 +235,13 @@ impl EventLog {
         };
         let mut line = serde_json::to_vec(&event).map_err(io::Error::from)?;
         line.push(b'\n');
-        if self.active.as_ref().is_none_or(|(_, len)| *len >= self.cap) {
+        let goes_on = |(_, len): &(File, u64)| *len < self.sizes.segment;
+        if !self.active.as_ref().is_some_and(goes_on) {
+            // Closed first: what follows may put another file in its place.
+            self.active = None;
+            if trim::size(&self.dir)? >= self.sizes.log {
+                trim::trim(&self.dir, self.sizes.results)?;
+            }
             let path = self
                 .dir
                 .join(format!("{seq:0SEQ_NAME_WIDTH$}.{SEGMENT_EXT}"));
@@ -189,7 +274,8 @@ struct Scan {
     last_segment: Option<(PathBuf, u64)>,
 }
 
-fn scan(dir: &Path) -> Result<Scan, EventLogError> {
+/// The segment files in `dir`, the oldest first.
+pub(super) fn segments(dir: &Path) -> io::Result<Vec<PathBuf>> {
     let mut paths = Vec::new();
     match fs::read_dir(dir) {
         Ok(entries) => {
@@ -201,9 +287,14 @@ fn scan(dir: &Path) -> Result<Scan, EventLogError> {
             }
         }
         Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-        Err(e) => return Err(e.into()),
+        Err(e) => return Err(e),
     }
     paths.sort();
+    Ok(paths)
+}
+
+fn scan(dir: &Path) -> Result<Scan, EventLogError> {
+    let paths = segments(dir)?;
     let mut out = Scan {
         events: Vec::new(),
         last_seq: 0,

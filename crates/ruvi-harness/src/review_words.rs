@@ -5,8 +5,9 @@
 use std::collections::BTreeMap;
 
 use crate::daemon::DaemonClient;
+use ruvi_harnessd::explain::words::{PULL_TEXT_ID, PULL_TITLE_ID};
 use ruvi_harnessd::proofs::PROOFS_TAG;
-use ruvi_harnessd::walkthrough::{MAX_NODE_BODY_CHARS, MUTATE_NODE_ID, SUMMARY_NODE_ID, clip};
+use ruvi_harnessd::walkthrough::{MAX_NODE_BODY_CHARS, SUMMARY_NODE_ID, clip};
 use serde_json::{Value, json};
 
 use crate::chat_output::{clean, turn_spend};
@@ -18,6 +19,8 @@ const REVIEW_WORDS: &str = "review/words";
 const AGENT_SAYS: &str = "The agent says:";
 /// Opens the facts under it, which nobody but the harness wrote.
 const CHECKED: &str = "Checked, not from the agent:";
+/// The same once another AI says something in the node too.
+const CHECKED_ALONE: &str = "Checked, not from an AI:";
 /// The review's block in the chat while the agent writes.
 pub(crate) const WRITING: &str = "The agent is explaining this work…";
 /// Least room worth using after a node's facts, in characters.
@@ -29,19 +32,27 @@ pub(crate) struct Words {
     by_node: BTreeMap<String, String>,
     /// What the review's block in the chat says of it, if anything.
     pub note: Option<String>,
+    /// The title and the text of the review's pull request.
+    pub pull_title: Option<String>,
+    pub pull_text: Option<String>,
 }
 
 /// Asks the agent of `opened` about its nodes, or with `kept_only` only for
 /// what it wrote before. A failure is a note: the map has its facts anyway.
 pub(crate) async fn ask(opened: &OpenedReview, kept_only: bool) -> Words {
     let work = &opened.work;
+    let mut nodes = questions(&opened.raw_nodes);
+    if !work.of_team && !nodes.is_empty() {
+        let extra = [PULL_TITLE_ID, PULL_TEXT_ID];
+        nodes.extend(extra.map(|id| json!({ "id": id, "title": id })));
+    }
     let socket = work.target.socket.clone();
     let params = json!({
         "repoPath": work.target.project_root,
         "id": work.target.id,
         "base": work.base,
         "head": work.head,
-        "nodes": questions(&opened.raw_nodes),
+        "nodes": nodes,
         "keptOnly": kept_only,
     });
     let call = move || DaemonClient::new(socket).call(REVIEW_WORDS, &params);
@@ -50,7 +61,7 @@ pub(crate) async fn ask(opened: &OpenedReview, kept_only: bool) -> Words {
         Ok(Err(err)) => return no_words(&err.to_string()),
         Err(err) => return no_words(&err.to_string()),
     };
-    let by_node: BTreeMap<String, String> =
+    let mut by_node: BTreeMap<String, String> =
         serde_json::from_value(answer["words"].clone()).unwrap_or_default();
     let spend = turn_spend(&answer["turnUsage"]);
     let note = match (by_node.is_empty(), spend) {
@@ -59,21 +70,30 @@ pub(crate) async fn ask(opened: &OpenedReview, kept_only: bool) -> Words {
         (false, None) => Some("Explained by the agent".to_owned()),
         (false, Some(spend)) => Some(format!("Explained by the agent · {spend}")),
     };
-    Words { by_node, note }
+    let mut pull = |id| by_node.remove(id).map(|text: String| one_line(&text));
+    let (pull_title, pull_text) = (pull(PULL_TITLE_ID), pull(PULL_TEXT_ID));
+    Words {
+        by_node,
+        note,
+        pull_title,
+        pull_text,
+    }
 }
 
 fn no_words(why: &str) -> Words {
     Words {
         by_node: BTreeMap::new(),
         note: Some(format!("Not explained by the agent: {}", clean(why))),
+        pull_title: None,
+        pull_text: None,
     }
 }
 
-/// The nodes the agent can explain: its work, not the harness's tests of it.
+/// The nodes the agent can explain: its work, not the harness's proofs.
 fn questions(nodes: &[Value]) -> Vec<Value> {
     let is_work = |node: &&Value| {
         let tags = node["tags"].as_array().into_iter().flatten();
-        node["id"] != MUTATE_NODE_ID && !tags.into_iter().any(|tag| tag == PROOFS_TAG)
+        !tags.into_iter().any(|tag| tag == PROOFS_TAG)
     };
     let question = |node: &Value| json!({ "id": node["id"], "title": node["title"], "path": node["target"]["file"] });
     nodes.iter().filter(is_work).map(question).collect()
@@ -114,9 +134,55 @@ pub(crate) fn with_line(body: &str, line: &str) -> String {
     format!("{body}{gap}{line}")
 }
 
+fn one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// `body` with the checked fact `line` after it. When a node has no room for
+/// both, what the agent says is cut, and the facts stay.
+pub(crate) fn with_fact(body: &str, line: &str) -> String {
+    let whole = with_line(body, line);
+    if whole.chars().count() <= MAX_NODE_BODY_CHARS {
+        return whole;
+    }
+    let (words, facts) = body.split_once("\n\n").unwrap_or((body, ""));
+    let facts = with_line(facts, line);
+    let room = MAX_NODE_BODY_CHARS.saturating_sub(facts.chars().count() + 2);
+    if room < LEAST_ROOM {
+        return clip(&facts, MAX_NODE_BODY_CHARS);
+    }
+    format!("{}\n\n{facts}", clip(words, room))
+}
+
+/// `body` with what another AI `found`, unproven, before the checked facts.
+/// When a node has no room for all, the facts stay, and what the agent says is
+/// cut first.
+pub(crate) fn with_found(body: &str, found: &str) -> String {
+    let checked = format!("{CHECKED}\n");
+    let (words, facts) = match body.split_once(&checked) {
+        Some((words, facts)) => (words.trim_end(), facts),
+        None => ("", body),
+    };
+    let after = if facts.is_empty() {
+        String::new()
+    } else {
+        format!("\n\n{CHECKED_ALONE}\n{facts}")
+    };
+    let room = MAX_NODE_BODY_CHARS.saturating_sub(after.chars().count());
+    if room < LEAST_ROOM {
+        return clip(&format!("{found}{after}"), MAX_NODE_BODY_CHARS);
+    }
+    let found = clip(found, room);
+    let left = room.saturating_sub(found.chars().count() + 2);
+    if words.is_empty() || left < LEAST_ROOM {
+        return found + &after;
+    }
+    format!("{}\n\n{found}{after}", clip(words, left))
+}
+
 /// What the agent says, cut to the room `facts` leave in a node, then them.
 fn with_words(text: &str, facts: String) -> String {
-    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let text = one_line(text);
     let after = if facts.is_empty() {
         String::new()
     } else {

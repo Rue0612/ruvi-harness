@@ -16,7 +16,7 @@ use crate::cartography::find_indexer;
 use crate::chats::now;
 use crate::day_spend::today;
 use crate::lifetime::{Attached, Busy, Kind, Leaving, Teams};
-use crate::team_files::write_whole;
+use crate::private_store::write_whole;
 use crate::trusted_config::load_trusted_config;
 
 /// Tells the next daemon that it takes the place of this one.
@@ -33,14 +33,19 @@ const LEAVES: &str = "the harness's service restarts: send it again in a moment"
 
 /// The methods with which the user asks agents for work. The first of a day
 /// starts a new count of what they spend.
-const ASKS_FOR_WORK: [&str; 10] = [
+const ASKS_FOR_WORK: [&str; 15] = [
     "agent/prompt",
+    "code/organize",
     "plan/answer",
     "review/explain",
+    "review/search",
     "team/start",
     "team/approve",
     "team/go_on",
     "team/retry",
+    "team/go_on_agent",
+    "team/replace_agent",
+    "team/write",
     "team/answer",
     "team/allow",
     "team/accept",
@@ -63,9 +68,9 @@ struct Restart {
 fn kind_of(method: &str) -> Kind {
     match method {
         "agent/start" | "agent/prompt" | "chat/continue" | "review/explain" | "review/words"
-        | "team/answer" => Kind::Turn,
+        | "review/search" | "code/organize" | "team/answer" => Kind::Turn,
         "sign_in/start" => Kind::SignIn,
-        "review/proofs" | "review/mutants" => Kind::Proof,
+        "review/proofs" | "review/mutants" | "review/prove" => Kind::Proof,
         "agent/list" | "turn/watch" => Kind::Watch,
         _ if method.starts_with("daemon/") => Kind::Watch,
         _ => Kind::Quick,
@@ -185,6 +190,7 @@ impl Supervisor {
 
     fn close_all_agents(&self) {
         thread::scope(|scope| {
+            scope.spawn(|| self.project_chats.stop_all());
             for agent in self.agents.list() {
                 let info = agent.info;
                 scope.spawn(move || self.close_agent(&info.repo_root, &info.id));

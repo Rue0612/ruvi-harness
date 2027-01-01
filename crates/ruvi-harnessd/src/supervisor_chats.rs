@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 
 use crate::agents::AgentSlot;
 use crate::chats::messages::Block;
+use crate::chats::sent::SentCode;
 use crate::chats::{ChatError, ChatKey, DAY, WorksFor, now};
 use crate::explain::forget_unused;
 use crate::git_reader::ObjectId;
@@ -16,6 +17,7 @@ use crate::supervisor::{
     err_code, parse_params,
 };
 use crate::supervisor_agent::AgentIdParams;
+use crate::supervisor_project_chat::is_project_chat;
 use crate::worktrees::{WORKTREES_DIR, WorktreeStore, project_key};
 
 /// How every method here starts.
@@ -23,8 +25,8 @@ pub(crate) const CHAT_METHODS: &str = "chat/";
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct ChatListParams {
-    repo_path: PathBuf,
+pub(crate) struct ChatListParams {
+    pub(crate) repo_path: PathBuf,
 }
 
 #[derive(Deserialize)]
@@ -35,10 +37,15 @@ struct ChatSaveParams {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct ChatReviewedParams {
     #[serde(flatten)]
     chat: AgentIdParams,
     head: String,
+    /// The accepted code that went to a pull request, all of the chat's.
+    /// Without it what is kept stays.
+    #[serde(default)]
+    pull_request: Option<SentCode>,
 }
 
 #[derive(Deserialize)]
@@ -69,15 +76,17 @@ impl Supervisor {
             "chat/reviewed" => self.handle_chat_reviewed(params),
             "chat/save" => self.handle_chat_save(params),
             "chat/list" => self.handle_chat_list(params),
+            "chat/waiting" => self.handle_chat_waiting(params),
             "chat/read" => self.handle_chat_read(params),
             "chat/place" => self.handle_chat_place(params),
             "chat/delete" => self.handle_chat_delete(params),
             "chat/continue" => self.handle_chat_continue(params),
+            "chat/start_over" => self.handle_chat_start_over(params),
             _ => Err((METHOD_NOT_FOUND, format!("unknown method `{method}`"))),
         }
     }
 
-    fn chat_root(&self, repo_path: &std::path::Path) -> Result<PathBuf, RpcError> {
+    pub(crate) fn chat_root(&self, repo_path: &std::path::Path) -> Result<PathBuf, RpcError> {
         if let Some(root) = self.repo_cache.get(repo_path) {
             return Ok(root);
         }
@@ -105,11 +114,36 @@ impl Supervisor {
     fn handle_chat_save(&self, params: Value) -> RpcResult {
         let req: ChatSaveParams = parse_params(params)?;
         let key = self.chat_key(&req.chat)?;
-        let saved = self
-            .chats
-            .save(&key, &req.blocks)
-            .map_err(err_code(CHAT_ERROR))?;
-        Ok(json!({ "saved": saved }))
+        let saved = self.save_blocks(&key, req.blocks);
+        Ok(json!({ "saved": saved.map_err(err_code(CHAT_ERROR))? }))
+    }
+
+    /// Keeps `blocks` of the chat, on the disk unless its text must not be
+    /// there. `false` when the chat is gone.
+    pub(crate) fn save_blocks(
+        &self,
+        key: &ChatKey,
+        mut blocks: Vec<Block>,
+    ) -> Result<bool, ChatError> {
+        let in_memory = self.is_only_in_memory(key);
+        if in_memory || is_project_chat(key.id()) {
+            let now = now();
+            for block in &mut blocks {
+                block.at = Some(now);
+            }
+        }
+        if in_memory {
+            self.project_chats.unsaved.save(key, blocks);
+            return Ok(true);
+        }
+        self.chats.save(key, &blocks)
+    }
+
+    /// Whether the chat holds messages of the project's chat that must not
+    /// go to the disk: it is that chat, or an agent has one of them.
+    fn is_only_in_memory(&self, key: &ChatKey) -> bool {
+        let has_some = is_project_chat(key.id()) || self.project_chats.agents.has(key);
+        has_some && self.keeps_project_chat_in_memory()
     }
 
     /// Keeps the commit the user's reviews of the agent's work got to.
@@ -127,12 +161,19 @@ impl Supervisor {
             .and_then(|range| store.on_the_way(head.as_str(), &range.tip))
             .unwrap_or_else(|_| head.as_str().to_owned());
         let key = ChatKey::new(store.repo_root(), &req.chat.id).map_err(err_code(CHAT_ERROR))?;
+        // First: work counts as reviewed only once it is known where it went.
+        if let Some(sent) = &req.pull_request {
+            self.chats
+                .keep_sent(&key, sent)
+                .map_err(err_code(CHAT_ERROR))?;
+        }
         self.chats
             .change(&key, |chat| {
                 chat.reviewed = Some(head);
                 chat.reviewed_test = test;
             })
             .map_err(err_code(CHAT_ERROR))?;
+        self.opened_was_reviewed(store.repo_root(), &key);
         Ok(json!({}))
     }
 
@@ -148,7 +189,8 @@ impl Supervisor {
                 "model": chat.model,
                 "title": chat.title,
                 "lastUsed": chat.last_used,
-                "running": self.agents.get(&root, &chat.id).is_some(),
+                "planTask": chat.plan_task,
+                "running": self.is_running(&root, &chat.id),
             })
         });
         Ok(json!({ "chats": listed.collect::<Vec<_>>() }))
@@ -172,6 +214,9 @@ impl Supervisor {
     fn handle_chat_read(&self, params: Value) -> RpcResult {
         let req: ChatReadParams = parse_params(params)?;
         let key = self.chat_key(&req.chat)?;
+        if self.is_only_in_memory(&key) {
+            return Ok(json!(self.project_chats.unsaved.read(&key, req.from)));
+        }
         let page = self
             .chats
             .read_page(&key, req.from, req.revision)
@@ -184,6 +229,9 @@ impl Supervisor {
         let root = self.chat_root(&req.chat.repo_path)?;
         let key = ChatKey::new(&root, &req.chat.id).map_err(err_code(CHAT_ERROR))?;
         self.chats.load(&key).map_err(err_code(CHAT_ERROR))?;
+        if req.stop_if_running && is_project_chat(&req.chat.id) {
+            self.stop_project_answer(&key);
+        }
         let stopped = req.stop_if_running && self.close_agent(&root, &req.chat.id).is_some();
         let hold = self.chats.hold(&key).map_err(err_code(CHAT_ERROR))?;
         match self.chats.load(&key) {
@@ -193,9 +241,24 @@ impl Supervisor {
             Err(ChatError::NotFound(_)) if stopped => {}
             Err(err) => return Err(err_code(CHAT_ERROR)(err)),
         }
+        if self.requests.forget(&root, &req.chat.id) {
+            self.agents.changes().tell();
+        }
+        if is_project_chat(&req.chat.id) {
+            let store = WorktreeStore::open(&root, self.collective.data_dir())
+                .map_err(err_code(WORKTREE_ERROR))?;
+            self.forget_project_chat(&store, &key);
+        }
+        self.forget_opened(&key);
         // Only an empty one goes: what `chat/place` made and no agent used.
         let _ = std::fs::remove_dir(self.place_of_chat(&root, &req.chat.id));
         Ok(json!({ "deleted": req.chat.id }))
+    }
+
+    /// Whether an agent of the chat `id` runs.
+    fn is_running(&self, root: &Path, id: &str) -> bool {
+        let answers = |key| self.project_chats.is_answering(&key);
+        self.agents.get(root, id).is_some() || ChatKey::new(root, id).is_ok_and(answers)
     }
 
     fn place_of_chat(&self, root: &Path, id: &str) -> PathBuf {
@@ -211,10 +274,12 @@ impl Supervisor {
             chat.title = chat.title.take().or(title);
             chat.last_used = now();
             (chat.remade, chat.unread) = (false, false);
+            self.project_chats.agents.learn(&slot.info.repo_root, chat);
         });
         if let Err(err) = kept {
             eprintln!("ruvi-harnessd: chat `{}`: {err}", slot.chat.id());
         }
+        self.start_capsule(slot);
     }
 
     /// Notes that the agent of `key` does a task of a team.
@@ -228,15 +293,23 @@ impl Supervisor {
     }
 
     /// Ends the agent of `slot` when it is a team's and its team doesn't use
-    /// it, so talking to it or reviewing its work holds no place. Its chat
-    /// starts it again. One cut off by the egress kill-switch stays refused.
+    /// it, or when the project's chat opened it, so talking to it or
+    /// reviewing its work holds no place. Its chat starts it again, which
+    /// takes a saved chat. One cut off by the egress kill-switch stays
+    /// refused.
     pub(crate) fn close_if_idle(&self, slot: &AgentSlot) {
         let info = &slot.info;
         let team = self
             .chats
             .load(&slot.chat)
             .is_ok_and(|chat| chat.works_for == WorksFor::Team);
-        if team && !slot.proxy_killed() && !self.goals.at_work(&info.repo_root, &info.id) {
+        let agents = &self.project_chats.agents;
+        // An answer that comes meanwhile finds it either open or closed.
+        let _closing = agents.has(&slot.chat).then(|| agents.closing());
+        let rests = agents.has(&slot.chat) && !agents.has_news(&slot.chat);
+        let opened = self.config.saved_chats_days > 0 && rests;
+        let rests = opened || team && !self.goals.at_work(&info.repo_root, &info.id);
+        if rests && !slot.proxy_killed() {
             self.close_agent(&info.repo_root, &info.id);
         }
     }
@@ -248,6 +321,7 @@ impl Supervisor {
         if let Err(err) = self.chats.tidy(key, days, awaited) {
             eprintln!("ruvi-harnessd: chat `{}` is not deleted: {err}", key.id());
         }
+        self.forget_deleted_opened();
     }
 
     /// Deletes the chats and the explanations of every project that were not
@@ -258,6 +332,8 @@ impl Supervisor {
         if let Err(err) = self.chats.tidy_all(days, awaited) {
             eprintln!("ruvi-harnessd: old chats are not deleted: {err}");
         }
+        self.tidy_project_chats();
+        self.forget_deleted_opened();
         forget_unused(self.collective.data_dir(), DAY * days);
     }
 }

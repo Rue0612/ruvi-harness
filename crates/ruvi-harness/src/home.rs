@@ -1,5 +1,6 @@
 //! The home tab: write what you want, and a new agent starts on it in its
-//! own chat (harness decision `0022`, Ruvi decision 0041).
+//! own chat (harness decision `0022`, Ruvi decision 0041), or it is the first
+//! message of the project's chat (`0110`).
 //!
 //! Ruvi draws it. The plugin sends all it shows on every change, in order,
 //! and what it shows is real: the agents in the config, the mode, and how
@@ -9,9 +10,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use ruvi_harnessd::config::{HarnessConfig, KeysConfig};
 use ruvi_plugin_sdk::protocol::{
-    HomeActionParams, HomeContent, HomeItem, HomeItemKind, HomeUpdateParams, InputRef,
-    METHOD_NOT_FOUND, Span, Style, TabOpenParams, TabOpenResult, TabRef, UiInputKeyParams,
-    UiInputOpenParams, UiInputOpenResult, UiInputRefParams, UiInputSubmitParams, methods,
+    HomeActionParams, HomeContent, HomeUpdateParams, InputRef, METHOD_NOT_FOUND, Span, Style,
+    TabOpenParams, TabOpenResult, TabRef, UiInputKeyParams, UiInputOpenParams, UiInputOpenResult,
+    UiInputRefParams, UiInputSubmitParams, methods,
 };
 use ruvi_plugin_sdk::tokio::host::{Host, HostError};
 use serde_json::Value;
@@ -22,8 +23,7 @@ pub use crate::home_facts::Place;
 use crate::home_facts::{Facts, facts};
 use crate::home_launch::Launch;
 use crate::home_logo::{Frame, frames, logo};
-use crate::home_sign_ins::line;
-use crate::mode::{Mode, SWITCH_MODE, span, view_key};
+use crate::mode::{Mode, SWITCH_MODE, span};
 use crate::models_rows::Choice;
 use crate::sign_in_view::SignInView;
 
@@ -72,12 +72,19 @@ pub(crate) struct State {
     /// Index of the chosen agent.
     agent: usize,
     mode: Mode,
+    about: About,
+    /// Which AI answers in the project's chat.
+    project_ai: Option<Choice>,
     worktrees: Option<usize>,
+    commands: Option<usize>,
+    notes: Option<usize>,
     chats: Option<usize>,
     running: Option<usize>,
     default_ai: Option<Choice>,
     /// What all agents spent, of their limit.
     spent: Option<String>,
+    /// How much of it the user is told of, with teams.
+    notices: Option<String>,
     chats_ai: Option<Choice>,
     /// Who the agents are signed in as, when the harness keeps a login.
     pub(crate) sign_ins: Option<Span>,
@@ -104,6 +111,9 @@ impl State {
     }
 
     fn status(&self) -> Vec<Span> {
+        if self.about == About::Project {
+            return self.project_status();
+        }
         let mut status = vec![self.mode.span()];
         if self.agents.is_some() {
             status.push(span(SEPARATOR, Style::Muted));
@@ -113,56 +123,6 @@ impl State {
             ));
         }
         status
-    }
-
-    fn menu(&self) -> Vec<HomeItem> {
-        let item = |key: &str, desc: &str, kind| HomeItem {
-            key: key.to_owned(),
-            desc: desc.to_owned(),
-            kind,
-            action: String::new(),
-            note: String::new(),
-            note_style: Style::Muted,
-        };
-        let open = self.running.map(|n| format!("{n} open"));
-        let count = |n: Option<usize>| n.map(|n| n.to_string()).unwrap_or_default();
-        let mut menu = vec![
-            item(&self.keys.new_agent, "New agent", HomeItemKind::Write),
-            HomeItem {
-                action: MAP.to_owned(),
-                note: open.unwrap_or_default(),
-                note_style: Style::Info,
-                ..item(&self.keys.map, "Map of the agents", HomeItemKind::Action)
-            },
-            item(&self.keys.pending, "Pending", HomeItemKind::Pending),
-            HomeItem {
-                action: WORKTREES.to_owned(),
-                note: count(self.worktrees),
-                ..item(&self.keys.worktrees, "Worktrees", HomeItemKind::Action)
-            },
-            HomeItem {
-                action: CHATS.to_owned(),
-                note: count(self.chats),
-                ..item(&self.keys.chats, "Chats", HomeItemKind::Action)
-            },
-            HomeItem {
-                action: MODELS.to_owned(),
-                note: self
-                    .default_ai
-                    .as_ref()
-                    .map(Choice::name)
-                    .unwrap_or_default(),
-                ..item(&self.keys.models, "AI models", HomeItemKind::Action)
-            },
-            HomeItem {
-                action: LIMITS.to_owned(),
-                note: self.spent.clone().unwrap_or_default(),
-                ..item(&self.keys.limits, "Spending limits", HomeItemKind::Action)
-            },
-        ];
-        let who = self.sign_ins.as_ref();
-        menu.extend(who.map(|who| line(&self.keys.sign_ins, who)));
-        menu
     }
 
     fn shown(&self) -> HomeUpdateParams {
@@ -187,11 +147,15 @@ impl State {
                 self.agent = at.unwrap_or(0);
                 self.agents = Some(facts.agents);
                 self.worktrees = facts.worktrees;
+                self.commands = facts.commands;
+                self.notes = facts.notes;
                 self.chats = facts.chats;
                 self.running = facts.running;
                 self.default_ai = facts.default_ai;
                 self.spent = facts.spent;
+                self.notices = facts.notices;
                 self.chats_ai = facts.chats_ai;
+                self.project_ai = facts.project_ai;
                 self.message.take_if(|m| m.style == Style::Warn);
             }
             Err(problem) => self.message = Some(span(problem, Style::Warn)),
@@ -231,8 +195,9 @@ impl Home {
         host: &Host,
         place: Place,
         config: &HarnessConfig,
-        at_start: bool,
+        (about, at_start): (About, bool),
     ) -> Result<(), HostError> {
+        self.make_way(host, about).await;
         let params = TabOpenParams {
             root: place
                 .root
@@ -252,7 +217,7 @@ impl Home {
         } = host.request(methods::TAB_OPEN, &params).await?;
         if self.lock().as_ref().is_none_or(|s| s.tab != tab) {
             let frames = frames(&config.home);
-            let opened = self.fill(host, tab, config, &frames).await;
+            let opened = self.fill(host, (tab, about), config, &frames).await;
             if opened.is_err() {
                 self.lock().take_if(|s| s.tab == tab);
             }
@@ -272,7 +237,8 @@ impl Home {
     /// Asks the daemon what the home in `tab` shows. Returns the chosen
     /// agent, or why there was no answer.
     pub(crate) async fn ask(&self, tab: u64, place: Place) -> Result<Option<String>, String> {
-        let facts = tokio::task::spawn_blocking(move || facts(&place)).await;
+        let about = self.about();
+        let facts = tokio::task::spawn_blocking(move || facts(&place, about)).await;
         let facts = facts.unwrap_or_else(|err| Err(err.to_string()));
         let problem = facts.as_ref().err().cloned();
         let mut chosen = None;
@@ -304,7 +270,7 @@ impl Home {
     async fn fill(
         &self,
         host: &Host,
-        tab: u64,
+        (tab, about): (u64, About),
         config: &HarnessConfig,
         frames: &[Frame],
     ) -> Result<(), HostError> {
@@ -318,11 +284,16 @@ impl Home {
             agents: None,
             agent: 0,
             mode: Mode::default(),
+            about,
+            project_ai: None,
             worktrees: None,
+            commands: None,
+            notes: None,
             chats: None,
             running: None,
             default_ai: None,
             spent: None,
+            notices: None,
             chats_ai: None,
             sign_ins: None,
             message: None,
@@ -343,12 +314,8 @@ impl Home {
             images: false,
             tab: TabRef(tab),
             prompt: Some(String::new()),
-            placeholder: Some(PLACEHOLDER.to_owned()),
-            keys: vec![
-                Mode::key(&config.keys.switch_mode),
-                view_key(&config.keys.switch_agent, SWITCH_AGENT, "agent"),
-                view_key(&config.keys.open_chats, CHATS, "chats"),
-            ],
+            placeholder: Some(about.placeholder().to_owned()),
+            keys: about.keys(&config.keys),
         };
         let UiInputOpenResult {
             input: InputRef(input),
@@ -443,12 +410,13 @@ impl Home {
             input,
             text,
         };
+        let about_project = self.about() == About::Project;
         let mut ready = Err(None);
         self.change(tab, |state| {
             ready = match (&place.root, state.chosen()) {
                 _ if state.starting => Err(None),
                 (None, _) => Err(Some(NO_PROJECT_ERROR)),
-                (_, None) if state.agents.is_some() => Err(Some(NO_AGENT_ERROR)),
+                (_, None) if state.agents.is_some() && !about_project => Err(Some(NO_AGENT_ERROR)),
                 (Some(root), agent) => Ok((root.clone(), agent.cloned())),
             };
             if let Ok((_, agent)) = &ready {
@@ -464,6 +432,10 @@ impl Home {
                     keys: self.keys(),
                     ..Start::default()
                 };
+                if about_project {
+                    launch.talk(root, place.clone(), start);
+                    return true;
+                }
                 tokio::spawn(launch.run(agent, root, place.clone(), start));
             }
             // The one that starts already has a message.
@@ -471,6 +443,10 @@ impl Home {
             Err(Some(problem)) => launch.fail(problem.to_owned()),
         }
         true
+    }
+
+    fn about(&self) -> About {
+        self.lock().as_ref().map(|s| s.about).unwrap_or_default()
     }
 
     fn mode(&self) -> Mode {
@@ -492,6 +468,13 @@ async fn send_updates(host: Host, mut updates: mpsc::UnboundedReceiver<HomeUpdat
             .await;
     }
 }
+
+#[path = "home_menu.rs"]
+mod menu;
+#[path = "home_project.rs"]
+mod project;
+pub(crate) use project::project_ai;
+pub use project::{About, NEW_AGENT};
 
 #[cfg(test)]
 #[path = "home_tests.rs"]

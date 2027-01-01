@@ -3,6 +3,7 @@
 //! dispatcher for `ruvi-harnessd` (Ruvi ADR 0015).
 
 use std::path::PathBuf;
+use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use collective::store::CollectiveStore;
@@ -11,6 +12,8 @@ use serde_json::{Value, json};
 
 use crate::agent_help::HelpStore;
 use crate::agents::AgentTable;
+use crate::allowed::requests::AccessRequests;
+use crate::allowed::store::AllowedCommands;
 use crate::cartography::CartographyState;
 use crate::chats::Chats;
 use crate::config::HarnessConfig;
@@ -20,15 +23,24 @@ use crate::explain::PendingExplains;
 use crate::lifetime::Lifetime;
 use crate::limits::Limits;
 use crate::models::Models;
+use crate::notices::Notices;
+use crate::organizing::Organizing;
 use crate::peer::PeerAsk;
 use crate::plan_limits::PlanLimits;
+use crate::project_chat::ProjectChats;
+use crate::project_memory::ProjectMemories;
 pub use crate::quotas::{DEFAULT_MAX_GLOBAL_AGENTS, DEFAULT_MAX_GLOBAL_COMMANDS, GlobalQuotas};
 use crate::quotas::{QuotaEnforcer, QuotaError, QuotaSnapshot};
 use crate::registry::TaskRepoRegistry;
 use crate::shared::SharedDir;
 use crate::sign_in_start::SigningIn;
+use crate::supervisor_access::ACCESS_METHODS;
 use crate::supervisor_chats::CHAT_METHODS;
+use crate::supervisor_code_map::CODE_METHODS;
+use crate::supervisor_project_chat::PROJECT_CHAT_METHODS;
+use crate::supervisor_proof_runs::Proven;
 use crate::supervisor_repo_cache::RepoRootCache;
+use crate::supervisor_roadmap::ROADMAP_METHODS;
 use crate::supervisor_sign_in::SIGN_IN_METHODS;
 use crate::supervisor_team::TEAM_METHODS;
 use crate::supervisor_turns::TURN_METHODS;
@@ -70,6 +82,10 @@ pub const RESTARTING: i64 = -32009;
 /// work in a moment.
 pub const NOT_NOW: i64 = -32010;
 
+/// The agent's provider no longer has the conversation. Nothing of the message
+/// reached it: `chat/start_over`, then send it again.
+pub const CONVERSATION_LOST: i64 = -32011;
+
 pub(crate) type RpcError = (i64, String);
 pub(crate) type RpcResult = Result<Value, RpcError>;
 
@@ -95,14 +111,27 @@ pub struct Supervisor {
     pub(crate) cartography: CartographyState,
     /// Explanations waiting for their agent's turn.
     pub(crate) explains: PendingExplains,
+    /// What open reviews showed on files that may come again.
+    pub(crate) proven: Proven,
     /// The chats kept on disk.
     pub(crate) chats: Chats,
+    /// The project's chat, and its answers that run.
+    pub(crate) project_chats: ProjectChats,
+    pub(crate) organizing: Organizing,
+    /// What agents found out about each project.
+    pub(crate) memories: ProjectMemories,
     /// Bounded cache of verified `repo_path -> repo_root` resolutions.
     pub(crate) repo_cache: RepoRootCache,
     /// What teams of agents work on.
     pub(crate) goals: Goals,
+    /// The commands the user allowed in each project.
+    pub(crate) allowed: AllowedCommands,
+    /// What agents asked access for, and what they may run once.
+    pub(crate) requests: AccessRequests,
     /// The spending limits the user chose.
     pub(crate) limits: Limits,
+    /// What the user wants to be told of.
+    pub(crate) notices: Notices,
     /// The plans that ran out.
     pub(crate) plans: PlanLimits,
     /// The AI models the user chose.
@@ -113,6 +142,8 @@ pub struct Supervisor {
     pub(crate) help: HelpStore,
     /// What keeps the daemon alive.
     pub(crate) life: Lifetime,
+    /// How many times the plan of the project changed since the start.
+    pub(crate) plan_changes: Arc<AtomicU64>,
     /// What the services of all projects share.
     pub(crate) shared: SharedDir,
     /// The file `config` comes from.
@@ -127,6 +158,7 @@ impl Supervisor {
         let config = HarnessConfig {
             max_global_agents: quotas.max_global_agents,
             max_global_commands: quotas.max_global_commands,
+            max_global_small_commands: quotas.max_global_small_commands,
             max_disk_bytes: quotas.max_disk_bytes,
             max_session_tokens: quotas.max_session_tokens,
             max_session_cost_micros: quotas.max_session_cost_micros,
@@ -162,10 +194,17 @@ impl Supervisor {
         Self {
             life: Lifetime::new(Arc::clone(agents.changes())),
             config_file: None,
+            plan_changes: Arc::default(),
             goals: Goals::new(Arc::clone(agents.changes()), team_files, areas),
+            allowed: AllowedCommands::new(collective.data_dir()),
+            requests: AccessRequests::default(),
             chats: Chats::new(collective.data_dir()),
+            project_chats: ProjectChats::default(),
+            organizing: Organizing::default(),
+            memories: ProjectMemories::new(collective.data_dir()),
             models: Models::new(&shared),
             limits: Limits::of(&shared),
+            notices: Notices::of(&shared),
             // Each project asks for itself, so a yes to pay never counts in another.
             plans: PlanLimits::new(collective.data_dir()),
             repo_cache: RepoRootCache::default(),
@@ -180,6 +219,7 @@ impl Supervisor {
             sidecars_dir: default_sidecars_dir(),
             cartography: CartographyState::default(),
             explains: PendingExplains::default(),
+            proven: Proven::default(),
             signing_in: Arc::default(),
             help: HelpStore::default(),
         }
@@ -287,9 +327,6 @@ impl Supervisor {
             "task/list" => self.handle_task_list(),
             "task/attach_repo" => self.handle_task_attach(params),
             "task/detach_repo" => self.handle_task_detach(params),
-            "task/record_turn" => self.handle_task_record_turn(params),
-            "task/quota_exhausted" => self.handle_task_quota_exhausted(params),
-            "task/resume" => self.handle_task_resume(params),
             "repo/list" => self.handle_repo_list(),
             "worktree/new" => self.handle_worktree_new(params),
             "worktree/list" => self.handle_worktree_list(params),
@@ -300,7 +337,11 @@ impl Supervisor {
             "review/prepare" => self.handle_review_prepare(params),
             "review/join" => self.handle_review_join(params),
             "review/proofs" => self.handle_review_proofs(params),
+            "review/proofs_stop" => self.handle_proofs_stop(params),
             "review/mutants" => self.handle_review_mutants(params),
+            "review/prove" => self.handle_review_prove(params),
+            "review/search_plan" => self.handle_search_plan(params),
+            "review/search" => self.handle_search(params),
             "review/explain" => self.handle_review_explain(params),
             "review/words" => self.handle_review_words(params),
             "review/explain_cancel" => self.handle_review_explain_cancel(&params),
@@ -312,17 +353,31 @@ impl Supervisor {
             "agent/cancel" => self.handle_agent_cancel(params),
             "agent/stop" => self.handle_agent_stop(params),
             "agent/accepted" => self.handle_agent_accepted(params),
+            "agent/allow" => self.handle_agent_allow(params),
             "agent/list" => Ok(self.handle_agent_list(&params)),
             "agent/model" => self.handle_agent_model(params),
             "model/list" => Ok(self.handle_model_ask(&params)),
             "model/set" => self.handle_model_set(params),
             _ if method.starts_with(SIGN_IN_METHODS) => self.dispatch_sign_in(method, params, peer),
             "plan/answer" => self.handle_plan_answer(params),
+            "memory/waiting" => self.handle_memory_waiting(params),
+            "memory/notes" => self.handle_memory_notes(params),
+            "memory/change" => self.handle_memory_change(params),
+            "memory/forget" => self.handle_memory_forget(params),
+            "memory/answer" => self.handle_memory_answer(params),
             "limit/list" => self.handle_limit_list(params),
+            "notice/list" => self.handle_notice_list(),
+            "notice/set" => self.handle_notice_set(params),
             "limit/set" => self.handle_limit_set(params),
             _ if method.starts_with(CHAT_METHODS) => self.dispatch_chat(method, params),
+            _ if method.starts_with(PROJECT_CHAT_METHODS) => {
+                self.dispatch_project_chat(method, params)
+            }
             _ if method.starts_with(TURN_METHODS) => self.dispatch_turn(method, params, peer),
             _ if method.starts_with(TEAM_METHODS) => self.dispatch_team(method, params),
+            _ if method.starts_with(ACCESS_METHODS) => self.dispatch_access(method, params),
+            _ if method.starts_with(CODE_METHODS) => self.dispatch_code(method, params),
+            _ if method.starts_with(ROADMAP_METHODS) => self.dispatch_roadmap(method, params),
             "backend/list" => Ok(self.handle_backend_list()),
             _ => Err((METHOD_NOT_FOUND, format!("unknown method `{method}`"))),
         }
@@ -364,6 +419,7 @@ pub(crate) fn parse_params<T: for<'de> Deserialize<'de>>(params: Value) -> Resul
 pub(crate) fn map_quota_error(err: QuotaError) -> RpcError {
     match err {
         QuotaError::AgentsExhausted { .. }
+        | QuotaError::NoRoomForCommands { .. }
         | QuotaError::CommandsExhausted { .. }
         | QuotaError::Busy(_) => (NOT_NOW, err.to_string()),
         QuotaError::UnknownLease(_) => (INVALID_PARAMS, err.to_string()),
@@ -381,6 +437,8 @@ pub(crate) mod end;
 pub(crate) mod leases;
 #[path = "supervisor_limits.rs"]
 mod limits;
+#[path = "supervisor_notices.rs"]
+mod notices;
 #[path = "supervisor_tasks.rs"]
 mod tasks;
 

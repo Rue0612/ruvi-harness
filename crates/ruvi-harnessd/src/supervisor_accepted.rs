@@ -18,7 +18,7 @@ use crate::agent_surgical::SurgicalReads;
 use crate::agent_surgical_edit::{FileWriter as _, ZoneCWriter};
 use crate::agent_zone_c::{NOT_STARTED, ZoneCCommand};
 use crate::cartography::RUST_SOURCE_SUFFIX;
-use crate::git_reader::ObjectId;
+use crate::git_reader::{ObjectId, ObjectReader};
 use crate::join::JoinOutcome;
 use crate::review::MAX_REVIEW_FILES;
 use crate::supervisor::{
@@ -36,7 +36,8 @@ const NEWS_HEADER: &str = "The user accepted other work in this project. It is i
 and it is not part of your change:";
 /// Opens the files the agent did not get.
 const HELD_HEADER: &str = "The user also accepted changes that were not added to your files, \
-because they do not fit with what is there. Keep to your task; they are joined in the review:";
+because they do not fit with what is there. Keep to your task: \
+the review joins them, except where both changed the same lines:";
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -116,7 +117,7 @@ impl AgentFiles for ZoneFiles {
 
 /// Why one file did not get its change.
 #[derive(Debug, PartialEq, Eq)]
-enum Miss {
+pub(crate) enum Miss {
     /// It never will.
     Held,
     /// It may work later.
@@ -134,13 +135,17 @@ fn miss(why: String) -> Miss {
 }
 
 /// A file's text, or none without a file.
-type Text = Option<String>;
+pub(crate) type Text = Option<String>;
 /// Joins the change from the first text to the third into the second. The
 /// inner error is a file that can't be joined.
-type Join<'a> = dyn FnMut(&str, [Option<&str>; 3]) -> Result<Text, Miss> + 'a;
+pub(crate) type Join<'a> = dyn FnMut(&str, [Option<&str>; 3]) -> Result<Text, Miss> + 'a;
 
 /// `current` with the change of `file`.
-fn settle(join: &mut Join<'_>, file: &AcceptedFile, current: Option<&str>) -> Result<Text, Miss> {
+pub(crate) fn settle(
+    join: &mut Join<'_>,
+    file: &AcceptedFile,
+    current: Option<&str>,
+) -> Result<Text, Miss> {
     let (before, after) = (file.before.as_deref(), file.after.as_deref());
     if current == before || current == after {
         return Ok(file.after.clone());
@@ -223,7 +228,7 @@ impl Delivery {
             WorktreeStore::open(path, self.supervisor.collective.data_dir()).map_err(git)?;
         let index = format!("{}{INDEX_SUFFIX}", self.worktree.id);
         let index = self.supervisor.agents_dir(&store).join(index);
-        let reader = self.supervisor.object_reader(&store).map_err(text)?;
+        let reader = self.supervisor.shared_store_reader(&store);
         let mut joiner = self.supervisor.joiner(reader).map_err(text)?;
         let on = Branch {
             store: &store,
@@ -251,12 +256,12 @@ impl Deliver for Delivery {
 }
 
 /// Reads blobs and joins texts.
-trait JoinWork {
+pub(crate) trait JoinWork {
     fn blob(&mut self, blob: ObjectId) -> Result<String, Miss>;
     fn join(&mut self, path: &str, sides: [Option<&str>; 3]) -> Result<Text, Miss>;
 }
 
-impl JoinWork for Joiner {
+impl<R: ObjectReader> JoinWork for Joiner<R> {
     fn blob(&mut self, blob: ObjectId) -> Result<String, Miss> {
         match self.read(Some(blob)) {
             Ok(BlobSide::Bytes(bytes)) => String::from_utf8(bytes).map_err(|_| Miss::Held),

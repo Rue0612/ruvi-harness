@@ -17,7 +17,8 @@ use crate::chat::Target;
 use crate::outcome::Outcomes;
 use crate::review_accepted::Accepted;
 use crate::review_again::Tests;
-use crate::review_mutants::Mutations;
+use crate::review_checks::Checks;
+use crate::review_sent::{Sent, went_to_pull_request};
 use crate::review_share::Shared;
 
 /// An agent: its project and id.
@@ -46,8 +47,8 @@ pub struct Reviews {
     agents: Arc<Mutex<HashMap<Agent, Progress>>>,
     /// One save at a time, so an older one never lands last.
     saving: Arc<Mutex<()>>,
-    /// The open walkthroughs that can test their tests.
-    pub(crate) mutations: Mutations,
+    /// The open walkthroughs, and what their keys found.
+    pub(crate) checks: Checks,
     /// The buffers with accepted code that is not saved.
     pub(crate) accepted: Accepted,
     /// Where the chats show their reviews.
@@ -56,6 +57,8 @@ pub struct Reviews {
     pub(crate) tests: Tests,
     /// The accepted code the running agents got.
     shared: Shared,
+    /// The accepted code that is in pull requests and not in the user's files.
+    pub(crate) sent: Sent,
 }
 
 pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -63,7 +66,7 @@ pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-fn agent_of(target: &Target) -> Agent {
+pub(crate) fn agent_of(target: &Target) -> Agent {
     (target.project_root.clone(), target.id.clone())
 }
 
@@ -120,10 +123,14 @@ impl Reviews {
         let Some(agent) = agent else {
             return;
         };
-        let saved = self.save_in_background(agent.clone());
-        if let Some(opened) = self.tests.waiting(review) {
-            self.shared.accepted(host, opened, params);
+        let sent = went_to_pull_request(params);
+        match self.tests.waiting(review) {
+            // The other agents get it once it is in the user's files.
+            Some(opened) if sent => self.sent.resolved(&opened, params),
+            Some(opened) => self.shared.accepted(host, opened, params),
+            None => {}
         }
+        let saved = self.save_in_background(agent.clone(), sent);
         let touched = self.tests.ended(agent, review, params);
         if touched.is_empty() {
             return;
@@ -148,31 +155,42 @@ impl Reviews {
     }
 
     async fn save_now(&self, agent: Agent) {
-        if let Err(err) = self.save_in_background(agent).await {
+        if let Err(err) = self.save_in_background(agent, false).await {
             eprintln!("ruvi-harness: how far the review got is not saved: {err}");
         }
     }
 
-    fn save_in_background(&self, agent: Agent) -> tokio::task::JoinHandle<()> {
+    fn save_in_background(&self, agent: Agent, sent: bool) -> tokio::task::JoinHandle<()> {
         let reviews = self.clone();
-        tokio::task::spawn_blocking(move || reviews.save(&agent))
+        tokio::task::spawn_blocking(move || reviews.save(&agent, sent))
     }
 
-    /// Tells the daemon how far the user is done with `agent`'s work.
-    fn save(&self, agent: &Agent) {
+    /// Tells the daemon how far the user is done with `agent`'s work, and
+    /// with `sent` also what its pull request has.
+    fn save(&self, agent: &Agent, sent: bool) {
         let _saving = lock(&self.saving);
-        let Some((socket, params)) = lock(&self.agents).get(agent).map(|p| {
-            let params = json!({
-                "repoPath": p.target.project_root,
-                "id": p.target.id,
-                "head": p.done(),
-            });
-            (p.target.socket.clone(), params)
-        }) else {
+        let Some((target, head)) = lock(&self.agents)
+            .get(agent)
+            .map(|p| (p.target.clone(), p.done().to_owned()))
+        else {
             return;
         };
-        if let Err(err) = DaemonClient::new(&socket).call("chat/reviewed", &params) {
-            eprintln!("ruvi-harness: how far the review got is not saved: {err}");
+        let code = self.sent.of(&target).filter(|_| sent);
+        let mut params = json!({
+            "repoPath": target.project_root,
+            "id": target.id,
+            "head": head,
+        });
+        if let Some(code) = &code {
+            params["pullRequest"] = json!(code);
+        }
+        match DaemonClient::new(&target.socket).call("chat/reviewed", &params) {
+            Ok(_) => {
+                if let Some(code) = &code {
+                    self.sent.saved(&target, code);
+                }
+            }
+            Err(err) => eprintln!("ruvi-harness: how far the review got is not saved: {err}"),
         }
     }
 }

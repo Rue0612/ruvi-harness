@@ -36,7 +36,8 @@ impl Drawing<'_, '_> {
             others,
             ..Board::default()
         };
-        let busy = |area: &Area| goals.iter().any(|goal| uses(goal, &area.id));
+        let with_work = self.busy_teams(areas, goals);
+        let busy = |area: &Area| with_work.contains(area.id.as_str());
         board
             .busy
             .extend(areas.iter().filter(|a| busy(a)).map(|a| a.id.clone()));
@@ -118,8 +119,8 @@ impl Drawing<'_, '_> {
 pub(super) fn snapshot(
     root: &Path,
     areas: &[&Area],
-    goals: &[&Goal],
     here: &[&Goal],
+    busy: &BTreeSet<&str>,
     places: &BTreeMap<String, Slot>,
 ) -> Tidy {
     let mut tidy = Tidy {
@@ -132,7 +133,7 @@ pub(super) fn snapshot(
             continue;
         };
         tidy.board.teams.insert(area.id.clone(), at);
-        if goals.iter().any(|goal| uses(goal, &area.id)) {
+        if busy.contains(area.id.as_str()) {
             tidy.board.busy.insert(area.id.clone());
         }
     }

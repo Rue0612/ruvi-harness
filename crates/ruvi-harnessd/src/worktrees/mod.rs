@@ -46,14 +46,17 @@ pub mod locks;
 pub mod own;
 pub mod photo;
 mod porcelain;
+mod private;
 mod records;
 mod remake;
 mod removal;
+mod renew;
 pub mod retention;
 mod review_range;
 mod saved;
 pub mod scratch;
 pub mod tree_draft;
+pub mod tree_now;
 
 pub use self::accepted::AcceptedCommit;
 pub use self::agent_git::AgentGit;
@@ -67,6 +70,7 @@ pub use self::retention::DEFAULT_MAX_FINISHED_WORKTREES;
 pub use self::review_range::ReviewRange;
 pub use self::saved::SavedText;
 
+pub(crate) use self::listing::WorktreeSnapshot;
 use self::listing::agent_branches_in;
 use self::records::Checkout;
 
@@ -80,7 +84,7 @@ pub const MAX_AGENT_NAME_LEN: usize = 32;
 /// Bytes of the project path's SHA-256 kept in the project key (as hex).
 const PROJECT_KEY_HASH_BYTES: usize = 4;
 /// Longest a file name may be, in bytes (`NAME_MAX`).
-const MAX_FILE_NAME_BYTES: usize = 255;
+pub(crate) const MAX_FILE_NAME_BYTES: usize = 255;
 /// Most of a project's name kept in its key, so that with `-` and the hash,
 /// two characters for each byte, it can still name a directory.
 const MAX_PROJECT_KEY_NAME: usize = MAX_FILE_NAME_BYTES - 1 - 2 * PROJECT_KEY_HASH_BYTES;
@@ -203,7 +207,7 @@ impl WorktreeStore {
             .run(&["rev-parse", "--path-format=absolute", "--git-common-dir"])
             .map_err(|err| match err {
                 GitError::Failed { .. } => WorktreeError::NotARepo(project.to_path_buf()),
-                refused @ GitError::Refused(_) => refused.into(),
+                other => other.into(),
             })?;
         let project_dir = PathBuf::from(common);
         // The main worktree is the parent of the common `.git` directory; a
@@ -324,7 +328,14 @@ impl WorktreeStore {
     /// The files agent `id` has new or changed.
     pub(crate) fn changed_paths(&self, id: &str) -> Result<Vec<String>, WorktreeError> {
         let worktree = self.get(id)?;
-        changes::paths(&self.worktree_git(&worktree)?, &worktree.path)
+        let git = self.worktree_git(&worktree)?;
+        changes::paths(&git, &worktree.path, &self.private()?)
+    }
+
+    /// Whether `worktree` has files that a checkpoint would commit.
+    pub(crate) fn has_uncommitted(&self, worktree: &AgentWorktree) -> Result<bool, WorktreeError> {
+        let git = self.worktree_git(worktree)?;
+        changes::is_dirty(&git, &worktree.path, &self.private()?)
     }
 
     /// Git run against the files of `worktree`.

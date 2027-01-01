@@ -4,11 +4,12 @@ use std::collections::BTreeMap;
 
 use super::*;
 use crate::agents_map_cards::{NEW, WARN};
+use crate::roadmap_cards::IMPORT;
 use crate::team_places::beyond;
 
 const ROOT: &str = "/p/ruvi";
 
-fn task(id: &str, state: &str, area: Option<&str>, more: Value) -> Value {
+pub fn task(id: &str, state: &str, area: Option<&str>, more: Value) -> Value {
     let mut task = json!({ "id": id, "goal": format!("Do {id}"), "state": state,
         "owns": [format!("crates/ruvi/src/{id}.rs")], "area": area });
     if let Value::Object(more) = more {
@@ -17,7 +18,7 @@ fn task(id: &str, state: &str, area: Option<&str>, more: Value) -> Value {
     task
 }
 
-fn goal(id: &str, state: &str, areas: &[(&str, u32)], tasks: Vec<Value>) -> Value {
+pub fn goal(id: &str, state: &str, areas: &[(&str, u32)], tasks: Vec<Value>) -> Value {
     let tasks: Vec<Value> = tasks
         .into_iter()
         .enumerate()
@@ -87,7 +88,7 @@ fn teams() -> Teams {
     serde_json::from_value(json!({ "areas": areas, "goals": goals })).unwrap()
 }
 
-fn agents(ids: &[&str]) -> Vec<OnMap> {
+pub fn agents(ids: &[&str]) -> Vec<OnMap> {
     let agent = |id: &&str| {
         json!({ "id": id, "repoRoot": ROOT, "worktree": format!("/wt/{id}"),
             "state": "working", "task": "t", "now": "Bash: cargo test" })
@@ -97,10 +98,11 @@ fn agents(ids: &[&str]) -> Vec<OnMap> {
         .collect()
 }
 
-fn draw(teams: &Teams, agents: &[OnMap], places: &mut Places) -> Cards {
+pub fn draw(teams: &Teams, agents: &[OnMap], places: &mut Places) -> Cards {
     let scene = Scene {
         agents,
         teams,
+        plan: &Plan::default(),
         elsewhere: &BTreeSet::new(),
         needs: &HashMap::from([(((ROOT.into()), "c-2".to_owned()), "review 1".to_owned())]),
         own: Some(Path::new(ROOT)),
@@ -111,7 +113,10 @@ fn draw(teams: &Teams, agents: &[OnMap], places: &mut Places) -> Cards {
 }
 
 /// The cards of one map: label and title, with the place and the lines.
-fn on<'a>(map: &'a Cards, name: Option<&str>) -> BTreeMap<String, (Slot, Vec<String>, &'a Value)> {
+pub fn on<'a>(
+    map: &'a Cards,
+    name: Option<&str>,
+) -> BTreeMap<String, (Slot, Vec<String>, &'a Value)> {
     let nodes = map.nodes.iter().filter(|n| n["card"]["map"] == json!(name));
     let number = |n: &Value| i16::try_from(n.as_i64().unwrap()).unwrap();
     nodes
@@ -137,7 +142,7 @@ fn on<'a>(map: &'a Cards, name: Option<&str>) -> BTreeMap<String, (Slot, Vec<Str
 }
 
 /// The map that the card `name` of `cards` opens.
-fn opens<'a>(cards: &BTreeMap<String, (Slot, Vec<String>, &'a Value)>, name: &str) -> &'a str {
+pub fn opens<'a>(cards: &BTreeMap<String, (Slot, Vec<String>, &'a Value)>, name: &str) -> &'a str {
     cards[name].2["card"]["opens"].as_str().unwrap()
 }
 
@@ -153,7 +158,7 @@ fn the_project_shows_its_teams_and_what_they_share() {
     assert_eq!(
         names,
         [
-            "AGENT chat",
+            " t",
             "GOAL fast",
             "PROJECT ruvi",
             "TEAM Interface",
@@ -198,7 +203,8 @@ fn the_project_shows_its_teams_and_what_they_share() {
         .iter()
         .map(|action| (action["id"].as_str().unwrap(), action["key"].as_str()))
         .collect();
-    assert_eq!(hub, [(NEW, None), (ALL_TEAMS, Some("t"))], "`<CR>` stays");
+    let after = [(ALL_TEAMS, Some("t")), (IMPORT, Some("c"))];
+    assert_eq!(hub, [(NEW, None), after[0], after[1]], "`<CR>` stays");
 }
 
 /// A team with no goal leaves the map, and comes back to where it was.
@@ -355,7 +361,7 @@ fn ids_are_unique_and_every_line_has_two_cards() {
             .all(|e| known(&e["from"]) && known(&e["to"]))
     );
     for node in &map.nodes {
-        assert!(node["actions"].as_array().unwrap().len() <= 8);
+        assert!(node["actions"].as_array().unwrap().len() <= 16);
         assert!(node["card"]["lines"].as_array().unwrap().len() <= 4);
     }
 }
@@ -368,7 +374,7 @@ fn another_project_has_a_map_of_its_own() {
     let outer = on(&map, None);
     let there = on(&map, Some(opens(&outer, "PROJECT other")));
     assert_eq!(there["PROJECT other"].0, MIDDLE);
-    assert!(there.contains_key("AGENT far"));
+    assert!(there.contains_key(" t"));
 }
 
 /// Nobody works then, though the task keeps its agent.

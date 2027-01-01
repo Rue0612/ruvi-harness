@@ -10,6 +10,10 @@
     "event": "driver/event",
     "request_permission": "driver/request_permission"
   },
+  "prompt_errors": {
+    "not_signed_in": -32002,
+    "conversation_lost": -32003
+  },
   "initialize": {
     "request": {
       "protocolVersion": 1
@@ -45,16 +49,21 @@
             "output_read",
             "shell_cargo",
             "shell_git",
+            "allowed_command",
+            "request_access",
             "verify",
             "lsp_diagnostics",
             "chat_read",
             "read_slice",
             "read_symbol",
             "repo_map",
+            "find_uses",
             "list_files",
             "search_text",
             "propose_team",
-            "ruvi_help"
+            "ruvi_help",
+            "memory_search",
+            "memory_propose"
           ]
         }
       ]

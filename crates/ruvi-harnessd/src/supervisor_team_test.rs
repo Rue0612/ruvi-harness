@@ -4,20 +4,17 @@
 //! it or leave a binary for it.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::thread;
-use std::time::Duration;
 
 use collective::cartography::arch_diff::SymbolKey;
 use collective::cartography::symbol::SymbolKind;
 use collective::plan::{Item, Plan, Task};
-use collective::private_fs::create_private_dir;
 use collective::team::Failure;
+use ruvi_harness_sandbox::private_fs::ensure_private_dir;
 use ruvi_harness_sandbox::{CargoShimDecision, RunStop, classify_cargo};
 
-use crate::agent_zone_c::{CommandConsole, CommandLeases, ConsoleRun};
+use crate::agent_zone_c::{CommandConsole, ConsoleRun};
 use crate::agents::AgentSlot;
-use crate::git_reader::{GitReader, ObjectId, TreeListing};
+use crate::git_reader::{ObjectId, ObjectReader, TreeListing};
 use crate::proofs::locate;
 use crate::proofs::run::test_args;
 use crate::supervisor::{
@@ -35,34 +32,6 @@ const TARGET_DIR: &str = "target";
 const CODE_FILE: &str = "code.rs";
 /// Added to a worktree's id to name the empty file git copies into it.
 const EMPTY_SUFFIX: &str = ".empty";
-const NO_PLACE: &str = "the team stopped before there was a place to run the test";
-/// How long to wait before asking again for a place to run the test.
-const BUSY_WAIT: Duration = Duration::from_millis(500);
-
-/// Waits for a free command place instead of failing: the agents' own
-/// commands may have them all.
-#[derive(Debug)]
-struct PatientLeases {
-    supervisor: Supervisor,
-    stop: RunStop,
-}
-
-impl CommandLeases for PatientLeases {
-    fn acquire(&self, task_id: &str) -> Result<u64, String> {
-        loop {
-            match self.supervisor.free_command_lease(task_id) {
-                Ok(None) if !self.stop.is_stopped() => thread::sleep(BUSY_WAIT),
-                Ok(Some(lease_id)) => return Ok(lease_id),
-                Ok(None) => return Err(NO_PLACE.to_owned()),
-                Err((_, why)) => return Err(why),
-            }
-        }
-    }
-
-    fn release(&self, lease_id: u64) {
-        self.supervisor.release_lease(lease_id);
-    }
-}
 
 /// What an agent's work is worth.
 pub(crate) enum Verdict {
@@ -109,7 +78,7 @@ impl Supervisor {
         plan: &Plan,
     ) -> Result<(), RpcError> {
         let head = store.head().map_err(err_code(WORKTREE_ERROR))?;
-        let mut reader = self.object_reader(store)?;
+        let mut reader = self.shared_store_reader(store);
         let listing = files_of(&mut reader, &head).map_err(|err| (REVIEW_ERROR, err))?;
         // One that is saved and not committed is the user's too.
         let taken = |item: &Item| {
@@ -141,7 +110,7 @@ impl Supervisor {
         test: &Item,
     ) -> Result<(), RpcError> {
         let dir = self.agents_dir(store);
-        create_private_dir(&dir).map_err(err_code(WORKTREE_ERROR))?;
+        ensure_private_dir(&dir).map_err(err_code(WORKTREE_ERROR))?;
         let staging = dir.join(format!("{}{EMPTY_SUFFIX}", worktree.id));
         let left = store.write_scratch(&worktree.path, test.path(), "", &staging);
         let _ = std::fs::remove_file(&staging);
@@ -215,7 +184,7 @@ impl Supervisor {
         place: &TestPlace<'_>,
     ) -> Result<Option<Ran>, String> {
         let text = |err: crate::worktrees::WorktreeError| err.to_string();
-        let mut reader = self.object_reader(store).map_err(|(_, err)| err)?;
+        let mut reader = self.shared_store_reader(store);
         let listing = files_of(&mut reader, commit)?;
         let crates = crate_infos(&mut reader, &listing);
         let key = SymbolKey {
@@ -243,17 +212,9 @@ impl Supervisor {
             .write_scratch(&tree, path, code, &place.dir.join(CODE_FILE))
             .map_err(text)?;
         let dirs = (TREE_DIR, TARGET_DIR);
-        let mut console = self
-            .zone_cargo(place.id, place.dir, dirs, PROOF_RUN_TIMEOUT)
+        let console = self
+            .zone_cargo(place.id, place.dir, dirs, (PROOF_RUN_TIMEOUT, place.stop))
             .map_err(|(_, err)| err)?;
-        // Nobody else has it yet, so this always changes it.
-        if let Some(zone) = Arc::get_mut(&mut console.zone) {
-            zone.stop = place.stop.clone();
-            zone.leases = Arc::new(PatientLeases {
-                supervisor: self.clone(),
-                stop: place.stop.clone(),
-            });
-        }
         Ok(Some(Ran {
             run: console.run(&args)?,
             path: planned.test_path,
@@ -280,7 +241,10 @@ pub(crate) fn open(supervisor: &Supervisor, root: &Path) -> Result<WorktreeStore
     WorktreeStore::open(root, supervisor.collective.data_dir()).map_err(|err| err.to_string())
 }
 
-pub(crate) fn files_of(reader: &mut GitReader, commit: &str) -> Result<TreeListing, String> {
+pub(crate) fn files_of(
+    reader: &mut impl ObjectReader,
+    commit: &str,
+) -> Result<TreeListing, String> {
     let commit = ObjectId::parse(commit).map_err(|err| err.to_string())?;
     let tree = reader.tree_of(commit).map_err(|err| err.to_string())?;
     reader.list_tree(tree).map_err(|err| err.to_string())

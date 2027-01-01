@@ -41,6 +41,12 @@ pub trait PeerAsk: Send {
     /// or a closed connection.
     fn ask(&mut self, method: &str, params: &Value, timeout: Duration) -> Option<Value>;
 
+    /// Whether the daemon answers `method` by itself and keeps the question
+    /// for later, so that nobody waits for the user now.
+    fn keeps(&self, _method: &str) -> bool {
+        false
+    }
+
     /// Sends `method` with `params`, expecting no answer. A client that is
     /// gone or stuck is dropped, so this never blocks a turn for long.
     fn notify(&mut self, method: &str, params: &Value);

@@ -13,6 +13,7 @@ use super::{
     GATES, Gate, GateResult, PlannedTest, Proof, ProofPlan, TestRun, TestTarget, Unprovable,
     classify, parse_test_run,
 };
+use crate::agent_shell_cargo::stopped_without_crate;
 use crate::agent_zone_c::ConsoleRun;
 
 /// Which scratch worktree a command runs in.
@@ -99,6 +100,15 @@ pub fn run_proofs(
         };
         let red = run_policy(console, Side::Red, &args, &mut report.errors);
         let head = run_policy(console, Side::Head, &args, &mut report.errors);
+        if [&red, &head]
+            .into_iter()
+            .flatten()
+            .any(stopped_without_crate)
+        {
+            let why = Unprovable::MissingCrate;
+            unprovable.extend(tests.iter().map(|t| (t.key.clone(), why)));
+            continue;
+        }
         for test in tests {
             let red = outcome(red.as_ref(), &test.test_path);
             let head = outcome(head.as_ref(), &test.test_path);
@@ -121,7 +131,11 @@ pub fn run_proofs(
             let args: Vec<String> = gate.args.iter().map(|&a| a.to_owned()).collect();
             let run = run_policy(console, Side::Head, &args, &mut report.errors);
             let result = run.map_or(GateResult::Unfinished, |r| {
-                GateResult::from_exit(exit_of(&r))
+                if stopped_without_crate(&r) {
+                    GateResult::MissingCrate
+                } else {
+                    GateResult::from_exit(exit_of(&r))
+                }
             });
             let result = if result == GateResult::Failed {
                 blame(console, &args, &mut report.errors)

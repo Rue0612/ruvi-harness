@@ -7,6 +7,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use ruvi_harnessd::chats::{Chat, ChatKey, Chats, Talk, WhyUnread, WorksFor};
 use ruvi_harnessd::supervisor::{GlobalQuotas, Supervisor};
 use serde_json::{Value, json};
 
@@ -78,6 +79,7 @@ impl Fixture {
         fx
     }
 
+    /// Keeps a chat for the agent, as one that a chat started has.
     fn call(&self, method: &str, params: &Value) -> Value {
         let request = json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params });
         let answer = self.supervisor.handle_request(&request).expect("an answer");
@@ -110,6 +112,32 @@ impl Fixture {
         let nodes = answer["nodes"].as_array().expect("nodes");
         let gates = nodes.iter().find(|node| node["id"] == "gates");
         gates.expect("the gates node").clone()
+    }
+
+    /// The user finished the review that ends at `head`.
+    fn user_is_done(&self, head: &Value) {
+        let chats = Chats::new(self.data.path());
+        let repo = self.repo.path().canonicalize().expect("repo");
+        let hold = chats.hold(&ChatKey::new(&repo, &self.id).expect("key"));
+        let chat = Chat {
+            id: self.id.clone(),
+            backend: "test".to_owned(),
+            session_id: "s-1".to_owned(),
+            title: None,
+            last_used: 0,
+            remade: false,
+            reviewed: head.as_str().map(str::to_owned),
+            reviewed_test: false,
+            model: None,
+            unread: false,
+            why_unread: WhyUnread::default(),
+            memory: 0,
+            opened: None,
+            works_for: WorksFor::default(),
+            talk: Talk::default(),
+            plan_task: None,
+        };
+        chats.store(&hold.expect("hold"), &chat).expect("chat");
     }
 
     fn user_writes(&self, path: &str, text: &str) {
@@ -201,4 +229,69 @@ fn earlier_reviews_count_and_conflicts_stop_the_proof() {
     assert_eq!(gates["kind"], "risk", "{gates}");
     assert!(body(&gates).contains("src/lib.rs: "), "{gates}");
     assert!(fx.data.path().exists());
+}
+
+/// Harness #55 went to a pull request, so the project's folder lacks it. The
+/// next work of the same chat uses it, and is proven with it. Once the folder
+/// has it, after a merge and a pull, it doesn't count twice.
+#[test]
+fn code_in_the_chats_pull_request_counts() {
+    if !service::is_there("review_proofs_joined") {
+        return;
+    }
+    let fx = Fixture::new();
+    fx.user_is_done(&Value::Null);
+    write(&fx.worktree, "src/lib.rs", SANDBOX_55);
+    let first = fx.prepare(None);
+    assert_eq!(first["pullRequest"], Value::Null);
+    let sent = json!({
+        "branch": "ruvi/bubblewrap", "commit": "c".repeat(40), "ticket": "t-1",
+        "files": [{ "path": "src/lib.rs", "before": SANDBOX_BEFORE, "after": SANDBOX_55 }],
+    });
+    let params = json!({
+        "repoPath": fx.repo.path(), "id": fx.id, "head": first["head"], "pullRequest": sent,
+    });
+    fx.call("chat/reviewed", &params);
+    let bench = BENCH_58.replace(
+        "IndexerSandbox {\n",
+        "IndexerSandbox {\n        bubblewrap: String::new(),\n",
+    );
+    write(&fx.worktree, "benches/cartography.rs", &bench);
+    let second = fx.prepare(None);
+    assert_eq!(second["pullRequest"], sent);
+    let gates = fx.gates(&second, &json!([]));
+    assert_eq!(gates["kind"], "tip", "{gates}");
+
+    // The user's own edit elsewhere in that file stays theirs.
+    let mine = format!("{SANDBOX_BEFORE}\n/// Mine.\npub struct Mine;\n");
+    fx.user_writes("src/lib.rs", &mine);
+    assert_eq!(fx.prepare(None)["pullRequest"], sent);
+    let gates = fx.gates(&second, &json!([]));
+    assert_eq!(gates["kind"], "tip", "{gates}");
+
+    let merged = format!("{SANDBOX_55}\n/// Mine.\npub struct Mine;\n");
+    fx.user_writes("src/lib.rs", &merged);
+    let gates = fx.gates(&second, &json!([]));
+    assert_eq!(gates["kind"], "tip", "{gates}");
+    assert_eq!(fx.prepare(None)["pullRequest"]["files"], json!([]));
+    assert_eq!(fx.prepare(None)["pullRequest"], Value::Null);
+}
+
+/// The user rejected the first version, and the agent did the lines again:
+/// what the review shows is what is tested.
+#[test]
+fn a_rejected_change_done_again_is_tested() {
+    if !service::is_there("review_proofs_joined") {
+        return;
+    }
+    let fx = Fixture::new();
+    let version = |name: &str| SANDBOX_BEFORE.replace("pub trampoline", name);
+    write(&fx.worktree, "src/lib.rs", &version("pub launcher"));
+    let rejected = fx.prepare(None);
+    fx.user_is_done(&rejected["head"]);
+    write(&fx.worktree, "src/lib.rs", &version("pub starter"));
+    let prepared = fx.prepare(None);
+    assert_eq!(prepared["base"], rejected["head"]);
+    let gates = fx.gates(&prepared, &json!([]));
+    assert_ne!(gates["title"], "Not tested", "{gates}");
 }

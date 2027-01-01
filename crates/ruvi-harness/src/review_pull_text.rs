@@ -1,0 +1,158 @@
+//! What the pull request of a review says: the agent's own title and text,
+//! and then what the harness knows of each change and test (decision 0147).
+//! Ruvi leaves out the lines about changes the user rejected.
+
+use ruvi_harnessd::chats::sent::SentCode;
+use ruvi_harnessd::proofs::{GATES_NODE_ID, PROOFS_TAG};
+use serde_json::{Value, json};
+
+use crate::review::Work;
+use crate::review_proofs::PROOF_PROBLEMS_NODE_ID;
+use crate::review_sent::Sent;
+
+/// Over the changes, and over the tests. The tests ran before the user chose.
+const CHANGES: &str = "## Changes";
+const CHECKED: &str = "## Checked with all of the proposed changes";
+/// How issues of GitHub can also be written, before the number.
+const ISSUE_PREFIX: &str = "gh-";
+
+/// A review and its pull request.
+#[derive(Clone, Default)]
+pub(crate) struct Pull {
+    /// The code in the chat's pull request that this review starts from.
+    pub on: Option<SentCode>,
+    /// The title and the text the agent wrote.
+    pub title: Option<String>,
+    pub text: Option<String>,
+    /// The nodes of the last tests.
+    pub tests: Vec<Value>,
+    /// What Ruvi was told last.
+    pub told: Value,
+    /// Where the code of every chat's pull request is.
+    pub sent: Sent,
+}
+
+impl Pull {
+    /// `pullRequest` of `review/propose` and `review/update`, for the review
+    /// of `work` whose map has `nodes`.
+    pub(crate) fn wire(&self, work: &Work, nodes: &[Value]) -> Value {
+        if work.of_team {
+            // Its next task starts from the user's files.
+            return json!({ "offer": false });
+        }
+        let mut wire = json!({ "body": self.body(nodes) });
+        if let Some(title) = self.title.as_ref().or(work.title.as_ref()) {
+            wire["title"] = json!(title);
+        }
+        if let Some(on) = &self.on {
+            wire["continues"] =
+                json!({ "branch": on.branch, "commit": on.commit, "ticket": on.ticket });
+        }
+        wire
+    }
+
+    fn body(&self, nodes: &[Value]) -> Vec<Value> {
+        let mut parts = Vec::new();
+        if let Some(text) = &self.text {
+            parts.push(json!({ "text": without_references(text) }));
+        }
+        let is_test = |node: &Value| {
+            let mut tags = node["tags"].as_array().into_iter().flatten();
+            tags.any(|tag| tag == PROOFS_TAG)
+        };
+        let changes = nodes.iter().filter(|node| !is_test(node));
+        with_heading(&mut parts, CHANGES, changes.filter_map(change).collect());
+        with_heading(
+            &mut parts,
+            CHECKED,
+            self.tests.iter().filter_map(test).collect(),
+        );
+        parts
+    }
+}
+
+fn with_heading(parts: &mut Vec<Value>, heading: &str, lines: Vec<Value>) {
+    if !lines.is_empty() {
+        parts.push(json!({ "text": heading }));
+        parts.extend(lines);
+    }
+}
+
+/// The line about the change of `node`, unless it is about none.
+fn change(node: &Value) -> Option<Value> {
+    let (target, title) = (target(node)?, node["title"].as_str()?);
+    let path = target["file"].as_str()?;
+    let text = if title == path {
+        format!("- {}", code(path))
+    } else {
+        format!("- {} in {}", code(title), code(path))
+    };
+    Some(json!({ "text": text, "target": target }))
+}
+
+/// The line about the test or the checks of `node`. What stopped a test is
+/// only for the user.
+fn test(node: &Value) -> Option<Value> {
+    if node["id"] == PROOF_PROBLEMS_NODE_ID {
+        return None;
+    }
+    if node["id"] == GATES_NODE_ID {
+        let checks = node["body"].as_str()?;
+        return Some(json!({ "text": format!("- {}", without_references(checks)) }));
+    }
+    let mut line = json!({ "text": format!("- {}", code(node["title"].as_str()?)) });
+    if let Some(target) = target(node) {
+        line["target"] = target;
+    }
+    Some(line)
+}
+
+/// Where `node` is in the review, without what only a map needs.
+fn target(node: &Value) -> Option<Value> {
+    let target = node["target"].as_object()?;
+    if target.get("kind")? != "review" {
+        return None;
+    }
+    let kept = ["file", "line", "endLine", "side"];
+    let kept = kept
+        .iter()
+        .filter_map(|&name| Some((name.to_owned(), target.get(name)?.clone())));
+    Some(Value::Object(kept.collect()))
+}
+
+/// `text` as code: a name in it is no Markdown, and mentions nobody.
+fn code(text: &str) -> String {
+    let text = text.replace('`', "'");
+    format!(
+        "`{}`",
+        text.split_whitespace().collect::<Vec<_>>().join(" ")
+    )
+}
+
+/// `text` in one paragraph, with everything in it that could tell somebody,
+/// close an issue or be a link as code. The agent wrote it.
+fn without_references(text: &str) -> String {
+    let refers = |word: &str| {
+        let numbered =
+            |(at, _): (usize, &str)| word[at + 1..].starts_with(|c: char| c.is_ascii_digit());
+        word.contains(['@', '<', '[', '`'])
+            || word.contains("://")
+            || word.match_indices('#').any(numbered)
+            || word.to_ascii_lowercase().contains(ISSUE_PREFIX)
+    };
+    let word = |word: &str| {
+        if refers(word) {
+            code(word)
+        } else {
+            word.to_owned()
+        }
+    };
+    text.split_whitespace()
+        .map(word)
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+#[cfg(test)]
+#[path = "review_pull_text_tests.rs"]
+mod tests;

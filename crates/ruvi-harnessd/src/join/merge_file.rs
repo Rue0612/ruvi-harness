@@ -15,7 +15,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use collective::private_fs::{create_private_dir, private_options, process_tag};
+use collective::private_fs::{private_options, process_tag};
+use ruvi_harness_sandbox::private_fs::ensure_private_dir;
 use ruvi_harness_sandbox::{
     DEFAULT_CONSOLE_NOFILE, DEVICE_READ_PATHS, DEVICE_WRITE_PATHS, LOADER_DIRS, Launch,
     NO_GLOBAL_CONFIG, Network, Output, Pipes, ResourceLimits, SYSTEM_READ_DIRS, Sandbox,
@@ -122,6 +123,7 @@ impl MergeFileSandbox {
             execute,
             mounts: BTreeMap::new(),
             network: Network::None,
+            terminals: false,
             limits: ResourceLimits {
                 cpu_secs: Some(MERGE_CPU_SECS),
                 nofile: Some(DEFAULT_CONSOLE_NOFILE),
@@ -303,15 +305,7 @@ fn has_conflict_marker(stdout: &[u8]) -> bool {
 
 /// Allocates a fresh owner-only (`0700`) staging directory under `root`.
 fn create_staging_dir(root: &Path) -> io::Result<PathBuf> {
-    create_private_dir(root)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(
-            root,
-            fs::Permissions::from_mode(collective::private_fs::PRIVATE_DIR_MODE),
-        )?;
-    }
+    ensure_private_dir(root)?;
     for _ in 0..MAX_STAGING_ATTEMPTS {
         let seq = STAGING_SEQ.fetch_add(1, Ordering::Relaxed);
         let candidate = root.join(format!("{STAGING_PREFIX}{}-{seq}", process_tag()));

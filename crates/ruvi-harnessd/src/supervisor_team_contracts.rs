@@ -12,7 +12,7 @@ use collective::team::{Code, Failure, Team};
 
 use crate::cartography::stubs::contract_findings;
 use crate::chats::ChatKey;
-use crate::git_reader::{BlobRead, GitReader, TreeListing};
+use crate::git_reader::{BlobRead, ObjectReader, TreeListing};
 use crate::hidden_chars::show_hidden;
 use crate::supervisor::{
     CHAT_ERROR, INVALID_PARAMS, REVIEW_ERROR, RpcError, Supervisor, WORKTREE_ERROR, err_code,
@@ -166,7 +166,7 @@ impl Supervisor {
         commit: &str,
         contracts: &[&Contract],
     ) -> Result<Files, String> {
-        let mut reader = self.object_reader(store).map_err(|(_, err)| err)?;
+        let mut reader = self.shared_store_reader(store);
         let listing = files_of(&mut reader, commit)?;
         read_files(&mut reader, &listing, contracts)
     }
@@ -206,7 +206,7 @@ fn write_all(
     staging: &Path,
 ) -> Result<(), WorktreeError> {
     if let Some(parent) = staging.parent() {
-        collective::private_fs::create_private_dir(parent)?;
+        ruvi_harness_sandbox::private_fs::ensure_private_dir(parent)?;
     }
     files
         .iter()
@@ -214,7 +214,7 @@ fn write_all(
 }
 
 fn read_files(
-    reader: &mut GitReader,
+    reader: &mut impl ObjectReader,
     listing: &TreeListing,
     contracts: &[&Contract],
 ) -> Result<Files, String> {

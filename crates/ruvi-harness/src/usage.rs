@@ -81,6 +81,7 @@ mod tests {
                 "limits": {
                     "max_global_agents": 4,
                     "max_global_commands": 4,
+                    "max_global_small_commands": 16,
                     "max_disk_bytes": 10_737_418_240_u64,
                     "max_session_tokens": 2_000_000_u64,
                     "max_session_cost_micros": 25_000_000_u64

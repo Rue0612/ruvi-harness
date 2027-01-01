@@ -13,6 +13,12 @@ use serde::{Deserialize, Serialize};
 pub const CAPSULE_SCHEMA_VERSION: u32 = 1;
 /// Maximum length of a task identifier, in bytes.
 pub const MAX_TASK_ID_LEN: usize = 64;
+/// Most paths [`TaskCapsule::changed_files`] names. The rest are counted.
+pub const MAX_CHANGED_FILES: usize = 200;
+/// Most symbols kept in [`TaskCapsule::active_symbols`]. The oldest go first.
+pub const MAX_ACTIVE_SYMBOLS: usize = 100;
+/// Most commands kept in [`TaskCapsule::checks`]. The oldest go first.
+pub const MAX_CHECKS: usize = 20;
 
 /// Validation error for a [`TaskCapsule`] or task identifier.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -55,7 +61,8 @@ pub struct AttachedRepo {
     /// Git tree hash when the task attached this repository.
     #[serde(default)]
     pub base_tree: Option<String>,
-    /// Latest ephemeral Git tree hash recorded for this task in this repo.
+    /// Latest ephemeral Git tree hash recorded for this task in this repo. Git
+    /// may not have the tree itself.
     #[serde(default)]
     pub current_tree: Option<String>,
 }
@@ -67,6 +74,15 @@ pub struct ChecklistItem {
     pub title: String,
     /// Whether this item has been completed and verified.
     pub done: bool,
+}
+
+/// How a build or test command of the task ended the last time it ran.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Check {
+    /// The command, on one line.
+    pub command: String,
+    /// Whether it succeeded.
+    pub passed: bool,
 }
 
 /// Deterministic per-turn delta applied to a [`TaskCapsule`] at 0 LLM tokens.
@@ -84,6 +100,12 @@ pub struct TurnUpdate {
     /// AST symbol pointers touched during this turn.
     #[serde(default)]
     pub touched_symbols: Vec<String>,
+    /// Every path the task has changed so far, or `None` when not known.
+    #[serde(default)]
+    pub changed_files: Option<Vec<String>>,
+    /// The build and test commands of this turn, in the order they ended.
+    #[serde(default)]
+    pub checks: Vec<Check>,
     /// Verified build/test outcomes and pitfalls observed during this turn.
     #[serde(default)]
     pub verification_notes: Vec<String>,
@@ -113,6 +135,15 @@ pub struct TaskCapsule {
     /// Active AST symbol pointers touched or under investigation.
     #[serde(default)]
     pub active_symbols: Vec<String>,
+    /// Paths the task has changed, up to [`MAX_CHANGED_FILES`].
+    #[serde(default)]
+    pub changed_files: Vec<String>,
+    /// How many more paths it has changed.
+    #[serde(default)]
+    pub more_changed_files: usize,
+    /// How each build and test command ended last, the newest at the end.
+    #[serde(default)]
+    pub checks: Vec<Check>,
     /// Deterministic checklist of progress items.
     #[serde(default)]
     pub checklist: Vec<ChecklistItem>,
@@ -149,6 +180,9 @@ impl TaskCapsule {
             constraints: Vec::new(),
             attached_repos: Vec::new(),
             active_symbols: Vec::new(),
+            changed_files: Vec::new(),
+            more_changed_files: 0,
+            checks: Vec::new(),
             checklist: Vec::new(),
             provider_sessions: BTreeMap::new(),
             turn_count: 0,
@@ -192,7 +226,18 @@ impl TaskCapsule {
                 repo.current_tree = Some(tree_hash.clone());
             }
         }
+        if let Some(files) = &update.changed_files {
+            let named = files.len().min(MAX_CHANGED_FILES);
+            self.changed_files = files[..named].to_vec();
+            self.more_changed_files = files.len() - named;
+        }
+        for check in &update.checks {
+            self.checks.retain(|old| old.command != check.command);
+            self.checks.push(check.clone());
+        }
+        drop_oldest(&mut self.checks, MAX_CHECKS);
         push_unique(&mut self.active_symbols, &update.touched_symbols);
+        drop_oldest(&mut self.active_symbols, MAX_ACTIVE_SYMBOLS);
         push_unique(&mut self.verification_notes, &update.verification_notes);
         for title in &update.completed_items {
             for item in &mut self.checklist {
@@ -227,6 +272,10 @@ impl TaskCapsule {
             .as_deref()
             .and_then(|provider| self.provider_sessions.get(provider).map(String::as_str))
     }
+}
+
+fn drop_oldest<T>(items: &mut Vec<T>, most: usize) {
+    items.drain(..items.len().saturating_sub(most));
 }
 
 fn push_unique(dst: &mut Vec<String>, items: &[String]) {
@@ -310,6 +359,7 @@ mod tests {
             verification_notes: vec!["cargo check: ok".to_owned()],
             completed_items: vec!["Wire ACP backend".to_owned()],
             updated_at_epoch_secs: 1_700_000_001,
+            ..TurnUpdate::default()
         };
         capsule.apply_turn_update(&update);
         assert_eq!(capsule.turn_count, 1);
@@ -341,5 +391,56 @@ mod tests {
             capsule.provider_sessions.get("claude").map(String::as_str),
             Some("sess-claude-1")
         );
+    }
+
+    #[test]
+    fn a_turn_replaces_the_files_and_keeps_the_last_result_of_each_command() {
+        let check = |command: &str, passed| Check {
+            command: command.to_owned(),
+            passed,
+        };
+        let mut capsule = TaskCapsule::new("task-1", "Fix the counter").unwrap();
+        capsule.apply_turn_update(&TurnUpdate {
+            changed_files: Some(vec!["a.rs".to_owned(), "b.rs".to_owned()]),
+            checks: vec![check("cargo test", false), check("cargo check", true)],
+            ..TurnUpdate::default()
+        });
+        capsule.apply_turn_update(&TurnUpdate {
+            changed_files: Some(vec!["b.rs".to_owned()]),
+            checks: vec![check("cargo test", true)],
+            ..TurnUpdate::default()
+        });
+        assert_eq!(capsule.changed_files, ["b.rs"]);
+        assert_eq!(
+            capsule.checks,
+            [check("cargo check", true), check("cargo test", true)]
+        );
+        // One that could not look says nothing about the files.
+        capsule.apply_turn_update(&TurnUpdate::default());
+        assert_eq!(capsule.changed_files, ["b.rs"]);
+    }
+
+    #[test]
+    fn a_capsule_stays_small() {
+        let names = |count: usize| (0..count).map(|n| format!("n{n}")).collect::<Vec<_>>();
+        let mut capsule = TaskCapsule::new("task-1", "Rename all").unwrap();
+        capsule.apply_turn_update(&TurnUpdate {
+            changed_files: Some(names(MAX_CHANGED_FILES + 3)),
+            touched_symbols: names(MAX_ACTIVE_SYMBOLS + 1),
+            checks: names(MAX_CHECKS + 1)
+                .into_iter()
+                .map(|command| Check {
+                    command,
+                    passed: true,
+                })
+                .collect(),
+            ..TurnUpdate::default()
+        });
+        assert_eq!(capsule.changed_files.len(), MAX_CHANGED_FILES);
+        assert_eq!(capsule.more_changed_files, 3);
+        assert_eq!(capsule.active_symbols.len(), MAX_ACTIVE_SYMBOLS);
+        assert_eq!(capsule.active_symbols[0], "n1");
+        assert_eq!(capsule.checks.len(), MAX_CHECKS);
+        assert_eq!(capsule.checks[0].command, "n1");
     }
 }

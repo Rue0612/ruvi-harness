@@ -12,8 +12,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use collective::plan::{LineProblem, Plan, Task};
-use collective::team::Team;
 use collective::team::areas::take_place;
+use collective::team::{Team, TeamError};
 
 use super::list::Others;
 use super::{Goal, Goals, ID_PREFIX, Kept, number};
@@ -22,7 +22,7 @@ use crate::hidden_chars::show_hidden;
 /// Most plans of one agent that wait at the same time.
 const MAX_WAITING: usize = 5;
 /// The state of a draft and of its tasks.
-const DRAFT: &str = "draft";
+pub(crate) const DRAFT: &str = "draft";
 
 /// A plan that an agent proposes.
 #[derive(Debug)]
@@ -50,8 +50,12 @@ pub enum DraftError {
     NoOther,
     #[error("{MAX_WAITING} of your plans wait for the user already")]
     TooMany,
+    #[error("no task of that plan is stuck: only the text of a stuck one can change now")]
+    NothingStuck,
     #[error("you work on a task of a team: finish it, and leave new plans to the user")]
     HasTask,
+    #[error(transparent)]
+    Team(#[from] TeamError),
 }
 
 /// One text of a plan, with the places of its cards.
@@ -195,7 +199,8 @@ impl Draft {
 
 #[path = "team_drafts_pages.rs"]
 mod pages;
-use pages::{goal_hash, plan_json, task_hash, text_hash};
+pub(super) use pages::text_hash;
+use pages::{goal_hash, plan_json, task_hash};
 
 impl Kept {
     fn draft(&self, id: &str, hash: &str) -> Result<&Draft, DraftError> {
@@ -220,16 +225,11 @@ impl Kept {
         }
     }
 
-    /// Whether `agent` has a task of a goal of the project at `root`.
-    fn has_task(&self, root: &Path, agent: &str) -> bool {
-        let mut goals = self.goals.values().filter(|goal| goal.repo_root == root);
-        goals.any(|goal| {
-            let mut tasks = goal.team.plan().tasks.iter();
-            tasks.any(|task| {
-                let work = goal.team.work(&task.id);
-                work.is_some_and(|w| w.its_agent() == Some(agent))
-            })
-        })
+    /// Whether `agent` has a task of a goal of the project at `root` that is
+    /// not over.
+    pub(super) fn has_task(&self, root: &Path, agent: &str) -> bool {
+        self.goals_of(root)
+            .any(|goal| !goal.is_over() && goal.team.has_agent(agent))
     }
 }
 
@@ -288,9 +288,9 @@ impl Goals {
         Ok(draft.now.text.clone())
     }
 
-    /// The plan of `id`, for its pages. A draft also has its text, the hash
-    /// that an answer to it must name, and those of its pages, as `agent/list`
-    /// has them.
+    /// The plan of `id`, for its pages, with its text and the hash that an
+    /// answer to it must name. A draft also has those of its pages, as
+    /// `agent/list` has them.
     #[must_use]
     pub fn plan(&self, id: &str) -> Option<Value> {
         let kept = self.lock();
@@ -307,7 +307,30 @@ impl Goals {
             }
             return Some(plan);
         }
-        kept.goals.get(id).map(|goal| plan_json(goal.team.plan()))
+        let goal = kept.goals.get(id)?;
+        let mut plan = plan_json(goal.team.plan());
+        if let Some((text, hash)) = goal.text() {
+            plan["text"] = json!(text);
+            plan["hash"] = json!(hash);
+        }
+        Some(plan)
+    }
+
+    /// The plan of goal `id` with the text proposed for `task`, for its page
+    /// (decision `0139`), and the hash that a yes to it must name.
+    #[must_use]
+    pub fn plan_with_fix(&self, id: &str, task: &str) -> Option<Value> {
+        let kept = self.lock();
+        let goal = kept.goals.get(id)?;
+        let mut plan = plan_json(&goal.fixed(task)?);
+        let hash = json!(goal.fix_hash(task)?);
+        // Its page: the rest is as it was.
+        if let Some(tasks) = plan["tasks"].as_array_mut() {
+            let page = tasks.iter_mut().find(|page| page["id"] == task);
+            page?["hash"] = hash.clone();
+        }
+        plan["hash"] = hash;
+        Some(plan)
     }
 
     /// What `look` says of the goal that draft `id` becomes.
@@ -338,6 +361,7 @@ impl Goals {
         };
         let mut goal = draft.now.goal;
         goal.max_tokens = max_tokens;
+        goal.planner.by = Some(draft.by);
         // Written before the draft goes, so a crash between them loses nothing.
         self.save(id, &goal);
         self.delete_draft(id);

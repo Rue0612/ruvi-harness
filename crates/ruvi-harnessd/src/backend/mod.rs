@@ -1,11 +1,10 @@
 //! Unified [`AgentBackend`] abstraction, native ACP client ([`acp`]),
-//! out-of-tree `ruvi-harness-driver` stdio protocol ([`driver`]), hardened
-//! bounded stdio transport ([`stdio`]), and deterministic `TaskCapsule` +
-//! `QuotaExhausted` turn lifecycle ([`lifecycle`]) (Ruvi ADRs `0008`, `0012`,
-//! `0016`).
+//! out-of-tree `ruvi-harness-driver` stdio protocol ([`driver`]), and hardened
+//! bounded stdio transport ([`stdio`]) (Ruvi ADRs `0008`, `0012`, `0016`).
 
 use std::io;
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use ruvi_harness_sandbox::ExecutionMode;
@@ -18,7 +17,6 @@ mod acp_cost;
 pub mod driver;
 #[cfg(test)]
 mod error_text_tests;
-pub mod lifecycle;
 pub mod mcp_server;
 pub mod permission;
 pub mod stdio;
@@ -290,6 +288,10 @@ pub enum BackendError {
         /// Error message returned by the backend.
         message: String,
     },
+    /// The provider no longer has the session, and nothing of the prompt
+    /// reached it (decision `0138`).
+    #[error("the AI no longer has this conversation: {0}")]
+    ConversationLost(String),
     /// Underlying I/O error.
     #[error(transparent)]
     Io(#[from] io::Error),
@@ -337,15 +339,36 @@ pub struct CancelHandle {
     writer: stdio::RpcWriter,
     process: stdio::AgentProcess,
     method: &'static str,
-    params: serde_json::Value,
+    /// The session, which can become another one. Clones share it.
+    session: Arc<Mutex<String>>,
 }
 
 impl CancelHandle {
-    /// Asks the backend to stop the turn in flight.
+    /// Asks the backend to stop the turn in flight. In a turn that starts, it
+    /// goes right after the prompt.
     pub fn send(&self) -> Result<(), BackendError> {
-        self.writer
-            .clone()
-            .send_notification(self.method, &self.params)
+        let session = self.session.lock().unwrap_or_else(PoisonError::into_inner);
+        let params = serde_json::json!({ "sessionId": &*session });
+        drop(session);
+        self.writer.notify_turn(self.method, &params)
+    }
+
+    /// The session whose turns this cancels.
+    #[must_use]
+    pub fn session(&self) -> String {
+        let session = self.session.lock();
+        session.unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    /// From now on, this and its clones cancel the turns of `session`.
+    pub(crate) fn follow(&self, session: String) {
+        *self.session.lock().unwrap_or_else(PoisonError::into_inner) = session;
+    }
+
+    /// A turn starts, and lasts at most until this is dropped.
+    #[must_use]
+    pub fn turn_starts(&self) -> stdio::HeldBack {
+        self.writer.hold_back()
     }
 
     /// Closes the backend's stdin transport immediately (used by the egress

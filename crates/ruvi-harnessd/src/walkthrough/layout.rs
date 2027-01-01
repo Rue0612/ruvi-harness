@@ -8,13 +8,15 @@ use serde_json::{Value, json};
 use crate::mutation::is_function;
 use crate::proofs::PROOFS_TAG;
 
-use super::change_line::{card, change_card, counted, summary_card, verb};
+use super::change_line::{change_card, counted, summary_card, verb};
 use super::hidden::HAS_HIDDEN;
+use super::map_keys::actions;
+use super::node_id::dir_node_id;
 use super::runs::{self, HAS_RUNS};
 use super::{
     Cohort, FLOW_TITLE, Item, MAX_FLOW_EDGES, MAX_FLOW_NODES, MAX_NODE_BODY_CHARS,
-    MAX_NODE_TITLE_CHARS, MUTATE_ACTION_ID, MUTATE_KEY, MUTATE_NODE_ID, SUMMARY_NODE_ID,
-    SYMBOLS_FIELD, SameCode, Status, WalkthroughInput, add_line, clip, file_cohort, node_of,
+    MAX_NODE_TITLE_CHARS, SUMMARY_NODE_ID, SYMBOLS_FIELD, SameCode, Status, WalkthroughInput,
+    add_line, clip, file_cohort, file_node_id, node_of,
 };
 
 /// Whole-change facts for the summary node.
@@ -49,12 +51,11 @@ pub(crate) fn flow(
     facts: &Facts<'_>,
 ) -> Value {
     let total = items.len();
-    // Room for the summary node, and for the mutation one when there is a
-    // changed function to break.
     let mutable = items
         .iter()
         .any(|item| item.status != Status::Removed && item.key.as_ref().is_some_and(is_function));
-    let room = MAX_FLOW_NODES - 1 - usize::from(mutable);
+    // Room for the summary node.
+    let room = MAX_FLOW_NODES - 1;
     let (items, level) = if items.len() <= room {
         (items, Level::Symbols)
     } else {
@@ -93,9 +94,6 @@ pub(crate) fn flow(
         "target": { "kind": "none" },
     })];
     nodes.extend(order.iter().map(|&i| node_json(&items[i], held)));
-    if mutable {
-        nodes.push(mutate_node());
-    }
     let edges: Vec<Value> = edges
         .iter()
         .map(|e| {
@@ -119,6 +117,7 @@ pub(crate) fn flow(
         "edges": edges,
         "active": SUMMARY_NODE_ID,
         "mode": "map",
+        "actions": actions(mutable),
         "filters": [
             { "id": Status::Added.tag(), "label": "Added", "style": Status::Added.style() },
             { "id": Status::Changed.tag(), "label": "Changed", "style": Status::Changed.style() },
@@ -127,19 +126,6 @@ pub(crate) fn flow(
             { "id": PROOFS_TAG, "label": "Proofs", "style": "ok" },
         ],
         (SYMBOLS_FIELD): symbols,
-    })
-}
-
-/// The map item that runs mutation testing (`docs/reviewer-design.md` §3).
-fn mutate_node() -> Value {
-    json!({
-        "id": MUTATE_NODE_ID,
-        "title": "Test the tests",
-        "body": "Breaks each changed function on purpose and shows the ones no test notices. Each one costs a build. Press t on this card to run; from the map, m opens the card.",
-        "kind": "question",
-        "card": card("t to run", "info"),
-        "target": { "kind": "none" },
-        "actions": [{ "id": MUTATE_ACTION_ID, "label": "Run", "key": MUTATE_KEY }],
     })
 }
 
@@ -169,7 +155,8 @@ fn node_json(item: &Item, held: &BTreeMap<&str, &str>) -> Value {
         "explain"
     };
     let mut body = item.body.clone();
-    let target = match held.get(item.path.as_str()) {
+    let why_held = held.get(item.path.as_str());
+    let target = match why_held {
         Some(why) => {
             add_line(&mut body, &format!("Not in the review: {why}."));
             json!({ "kind": "none" })
@@ -191,7 +178,7 @@ fn node_json(item: &Item, held: &BTreeMap<&str, &str>) -> Value {
         "body": clip(&body, MAX_NODE_BODY_CHARS),
         "kind": kind,
         "target": target,
-        "card": change_card(item),
+        "card": change_card(item, why_held.is_none()),
         "group": item.cohort.label(),
         "tags": tags,
     })
@@ -239,7 +226,11 @@ fn merged(group: String, members: &[Item], dirs: bool) -> Item {
     let mut statuses = statuses.into_iter();
     let status = statuses.next().unwrap_or(Status::Changed);
     Item {
-        id: format!("{}:{group}", if dirs { "dir" } else { "file" }),
+        id: if dirs {
+            dir_node_id(&group)
+        } else {
+            file_node_id(&group)
+        },
         title: if dirs {
             format!("{group}/")
         } else {
@@ -385,11 +376,14 @@ fn summary(level: Level, dropped: usize, facts: &Facts<'_>) -> String {
         );
     }
     if facts.blast > 0 {
+        let sure = match facts.uncertain {
+            0 => String::new(),
+            unsure => format!(", {unsure} not for sure"),
+        };
         let outside = format!(
-            "{} outside the change {} on it, {} not for sure.",
+            "{} outside the change {} on it{sure}.",
             counted(facts.blast, "symbol"),
             verb(facts.blast, "depends", "depend"),
-            facts.uncertain
         );
         add_line(&mut text, &outside);
     }

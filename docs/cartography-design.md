@@ -4,7 +4,7 @@ Decided, 2026-12-17, and built. A local index of symbols, their links and their 
 
 ## 1. Parsing
 
-**`syn` `=3.0.10`, in a sandboxed helper, never in the daemon.** Repository source is hostile, and `syn` has no nesting limit and uses `unsafe`.
+**`syn` `=3.0.12`, in a sandboxed helper, never in the daemon.** Repository source is hostile, and `syn` has no nesting limit and uses `unsafe`.
 
 - Features: `full`, `parsing`, `printing`, `visit-mut`. `proc-macro2` adds `span-locations`, for line numbers. No new crate in `Cargo.lock`.
 - `syn` doesn't recover from errors. A file that doesn't parse is skipped and keeps its last good map.
@@ -74,7 +74,7 @@ The harness starts no language server. The plugin reads Ruvi's `editor/diagnosti
 1. Remove every `doc` attribute, at any depth. Comments are already gone.
 2. Turn the item into tokens with `quote::ToTokens`.
 3. Walk them: `Ident` `0x01, u32le(len), name`. `Punct` `0x02, char as u32le`, then `0x00` (`Alone`) or `0x01` (`Joint`). `Literal` `0x03, u32le(len), text`. `Group` `0x04, delimiter`, its tokens, `0x05`.
-4. Add the prefix `b"ruvi-symbol-hash\0ast1\0syn-3.0.10\0"` and hash with SHA-256.
+4. Add the prefix `b"ruvi-symbol-hash\0ast1\0syn-3.0.10\0"` and hash with SHA-256. The tag names the release that `ast1` was made with, and stays while a newer pinned release gives the same hashes.
 5. Write `sha256-ast1:<64 lowercase hex>`.
 
 Format, comments and docs don't change the hash. Any other token does. A rename or a move is a new symbol.
@@ -85,11 +85,28 @@ A CI test holds expected hashes. If a new `syn` changes one, the scheme becomes 
 
 - Links: `calls`, `references_type`, `implements`, `contains`. They are found **by name**, not by type.
 - A name is searched in the file, then in `use`, the crate and the whole tree. With several matches, all stay and are marked `ambiguous`. More than 16 (`MAX_CANDIDATES`) is `unresolved`. Both are counted, so you see what the map misses.
+- A call by one name that a method of the standard library has too, such as `items.len()`, is `ambiguous` even with a single match: nothing says whose method it is ([decision 0108](./decisions/0108-a-common-name-proves-no-link.md)). A path (`Store::len`), a `use` of the name or a function of the same file does say it. Checked against the compiler, 97% of the other links are right. It was 80% before.
+- A path is followed through the `use` of the modules it names, so `ui::render` finds `dialog::render` behind `pub use dialog::render`. Up to 32 `use` items for each name ([decision 0109](./decisions/0109-links-through-use-and-types.md)).
+- A path through a type uses the type too: `Disk::new()`, `Disk::default()` and `Disk::Full` all use `Disk`. A type and its `impl` blocks count as one target.
+- A path that isn't called counts as `references_type`: a constant, a variant or a function given as a value. A single lower-case name doesn't, because it is almost always a local variable.
 - A crate goes by the name in its `Cargo.toml`, or by its directory's when the manifest has no plain `name = "…"` line. The daemon only looks for that line, with limits on size and characters; it doesn't parse TOML.
 - A call or a type never points at a module, so `text.parse()` doesn't "use" a module named `parse`.
 - `#[path]`, `cfg` and macro bodies aren't followed, except arguments that are plain expressions (`assert_eq!`, `format!`).
 - Blast radius follows every link but `contains` backwards, 3 deep by default and 16 at most. Symbols reached only through an ambiguous link are uncertain.
+- Known gaps: the review map draws an ambiguous link like any other, a type with more than 16 `impl` blocks in its crate is lost, and a `use` inside a function isn't seen.
 - The architecture diff compares two graphs by `(path, qualname, kind)`.
+
+### Parts
+
+The code map shows a level between the program and its functions ([decision 0115](./decisions/0115-the-code-map-opens-on-what-changed.md)), in `cartography/parts.rs`:
+
+- A program is a directory with `src/`. Its parts are the files and directories at the top of `src/`, without `lib.rs` and `main.rs`, which only join them.
+- Files with the same first word are one part: `agent_mcp.rs` and `agent_stop.rs` are `agent`.
+- Tests are left out, by name (`tests`, `test_`, `_tests`), as they use everything.
+- A part uses another when any of its symbols has a sure link to one of the other's. An `ambiguous` link counts for nothing.
+- What changed is the architecture diff of two commits, by part. In words, it is the titles of the commits between them that touch the part's files.
+- The first folders are found as the teams are (`team/suggest`), from links and from files that change together, with no model. A program of a few parts has none. After that the folders are kept: a new part goes where most of the parts it is linked to are, and one that is gone leaves.
+- The places from above are kept too (`cartography/places.rs`), so a change to the code doesn't move what the user knows.
 
 ## 5. Index storage
 
@@ -107,14 +124,14 @@ In memory only, for each repository, keyed by `(scheme, syn version, blob id)`, 
 | One changed file, p99 | 10 ms | 3.7 ms | 8.9 ms |
 | Cold index, per 100 kLOC | 1 s | 658 ms | 499 ms |
 | Cache, per 100 kLOC | measured | 4.9 MiB | 4.0 MiB |
-| Links resolved, ambiguous, unresolved | | 29%, 8%, 63% | 38%, 15%, 48% |
+| Links resolved, ambiguous, unresolved, on 2026-12-29 | | 36%, 19%, 45% | 44%, 17%, 39% |
 
 - Most unresolved names are from `std` and dependencies.
 - A miss reopens the parser choice (§1).
 
 ## 7. New crates
 
-`syn` `=3.0.10` and `proc-macro2` in the helper, `sha2` in `collective`. All were in `Cargo.lock` already.
+`syn` `=3.0.12` and `proc-macro2` in the helper, `sha2` in `collective`. All were in `Cargo.lock` already.
 
 ## 8. Languages
 

@@ -19,7 +19,7 @@ pub(super) fn hash(body: &str) -> TaggedHash {
 }
 
 /// A file of `(qualname, kind, body)` symbols.
-pub(super) fn symbols(path: &str, list: &[(&str, SymbolKind, &str)]) -> FileSymbols {
+pub(crate) fn symbols(path: &str, list: &[(&str, SymbolKind, &str)]) -> FileSymbols {
     let records = list
         .iter()
         .map(|(qualname, kind, body)| SymbolRecord {
@@ -32,7 +32,7 @@ pub(super) fn symbols(path: &str, list: &[(&str, SymbolKind, &str)]) -> FileSymb
     FileSymbols::new(path.to_owned(), records).unwrap()
 }
 
-pub(super) fn reference(from: u32, kind: RefKind, path: &[&str]) -> SymbolRef {
+pub(crate) fn reference(from: u32, kind: RefKind, path: &[&str]) -> SymbolRef {
     SymbolRef {
         from,
         kind,
@@ -67,8 +67,8 @@ pub(super) fn node(graph: &SymbolGraph, path: &str, qualname: &str) -> NodeId {
     graph.find(path, qualname)[0]
 }
 
-pub(super) const LIB: &str = "crates/app/src/lib.rs";
-pub(super) const STORE: &str = "crates/app/src/store.rs";
+pub(crate) const LIB: &str = "crates/app/src/lib.rs";
+pub(crate) const STORE: &str = "crates/app/src/store.rs";
 const OTHER: &str = "crates/other/src/lib.rs";
 
 /// A two-crate tree: `app` (lib and store) and `other`.
@@ -90,7 +90,7 @@ pub(super) fn tree() -> Vec<(FileSymbols, FileRefs)> {
             reference(0, RefKind::Calls, &["println"]),
             reference(0, RefKind::ReferencesType, &["Store"]),
             reference(4, RefKind::Calls, &["run"]),
-            reference(4, RefKind::Calls, &["open"]),
+            reference(4, RefKind::Calls, &["begin"]),
         ],
         imports: vec![
             import("", "save", &["crate", "store", "save"]),
@@ -102,7 +102,7 @@ pub(super) fn tree() -> Vec<(FileSymbols, FileRefs)> {
         STORE,
         &[
             ("save", SymbolKind::Fn, "save"),
-            ("open", SymbolKind::Fn, "open"),
+            ("begin", SymbolKind::Fn, "begin"),
             ("Disk", SymbolKind::Struct, "store-disk"),
             ("Disk", SymbolKind::Impl, "impl-disk"),
             ("Disk::flush", SymbolKind::Method, "flush"),
@@ -132,7 +132,7 @@ pub(super) fn tree() -> Vec<(FileSymbols, FileRefs)> {
     vec![(lib, lib_refs), (store, store_refs), (other, other_refs)]
 }
 
-pub(super) fn build(files: &[(FileSymbols, FileRefs)]) -> SymbolGraph {
+pub(crate) fn build(files: &[(FileSymbols, FileRefs)]) -> SymbolGraph {
     let inputs: Vec<FileInput<'_>> = files.iter().map(|(s, r)| (s, r)).collect();
     SymbolGraph::build(&inputs)
 }
@@ -161,7 +161,7 @@ fn names_resolve_in_file_then_imports_then_crate() {
         targets(&graph, check, EdgeKind::Calls),
         vec![
             (format!("{LIB}:run"), false),
-            (format!("{STORE}:open"), false),
+            (format!("{STORE}:begin"), false),
         ]
     );
     let sync = node(&graph, STORE, "Disk::sync");
@@ -169,11 +169,41 @@ fn names_resolve_in_file_then_imports_then_crate() {
         targets(&graph, sync, EdgeKind::Calls),
         vec![(format!("{STORE}:Disk::flush"), false)]
     );
-    let open = node(&graph, STORE, "open");
+    let begin = node(&graph, STORE, "begin");
     assert_eq!(
-        targets(&graph, open, EdgeKind::Calls),
+        targets(&graph, begin, EdgeKind::Calls),
         vec![(format!("{LIB}:helper"), false)]
     );
+}
+
+/// [`tree`], where the store has two types named `Disk`, as `cfg` variants
+/// do, instead of one and its `impl`.
+fn tree_with_two_disks() -> Vec<(FileSymbols, FileRefs)> {
+    let mut files = tree();
+    let mut records = files[1].0.symbols().to_vec();
+    for record in &mut records {
+        if record.kind == SymbolKind::Impl {
+            record.kind = SymbolKind::Struct;
+        }
+    }
+    files[1].0 = FileSymbols::new(STORE.to_owned(), records).unwrap();
+    files
+}
+
+#[test]
+fn a_type_with_an_impl_block_is_one_target() {
+    // `Disk` names the type and its `impl` in the store. Both links stay,
+    // and neither is a guess: there is no other `Disk` it may be.
+    let graph = build(&tree());
+    let save = node(&graph, STORE, "save");
+    assert_eq!(
+        targets(&graph, save, EdgeKind::ReferencesType),
+        vec![
+            (format!("{STORE}:Disk"), false),
+            (format!("{STORE}:Disk"), false)
+        ]
+    );
+    assert_eq!(graph.coverage().ambiguous, 0);
 }
 
 #[test]
@@ -181,7 +211,7 @@ fn several_candidates_are_ambiguous_and_missing_ones_counted() {
     // Verifies a name with two same-file targets keeps both, marked
     // ambiguous; a crate-wide match prefers the source's crate; and a name
     // outside the tree is counted, not dropped.
-    let graph = build(&tree());
+    let graph = build(&tree_with_two_disks());
     let save = node(&graph, STORE, "save");
     assert_eq!(
         targets(&graph, save, EdgeKind::ReferencesType),
@@ -219,8 +249,8 @@ fn nesting_gives_contains_edges() {
 
 #[test]
 fn blast_radius_follows_users_within_depth() {
-    // Verifies reverse reachability: `helper`'s callers (`run`, `open`) at
-    // one hop, `run`'s caller (`tests::check`) and `open`'s caller at two,
+    // Verifies reverse reachability: `helper`'s callers (`run`, `begin`) at
+    // one hop, `run`'s caller (`tests::check`) and `begin`'s caller at two,
     // the change itself excluded, and the depth bound respected.
     let graph = build(&tree());
     let helper = node(&graph, LIB, "helper");
@@ -235,10 +265,10 @@ fn blast_radius_follows_users_within_depth() {
         vec![
             ("run".to_owned(), 1),
             ("tests::check".to_owned(), 2),
-            ("open".to_owned(), 1),
+            ("begin".to_owned(), 1),
         ]
     );
-    assert_eq!(radius.uncertain, 0);
+    assert!(radius.uncertain.is_empty());
     assert_eq!(radius.coverage, graph.coverage());
     let one = graph.blast_radius(&[helper], 1);
     assert_eq!(one.affected.len(), 2);
@@ -253,7 +283,7 @@ fn ambiguous_edges_make_users_uncertain() {
     // Verifies a user reached only through an ambiguous edge, and everything
     // reached through it, is counted as uncertain, and that contains edges
     // are not followed (no method of `Disk` is affected).
-    let graph = build(&tree());
+    let graph = build(&tree_with_two_disks());
     let disk_struct = graph
         .find(STORE, "Disk")
         .into_iter()
@@ -266,7 +296,7 @@ fn ambiguous_edges_make_users_uncertain() {
         .map(|node| graph.symbol(*node).unwrap().1.qualname.clone())
         .collect();
     assert_eq!(named, vec!["run", "tests::check", "save"]);
-    assert_eq!(radius.uncertain, 3);
+    assert_eq!(radius.uncertain.len(), 3);
 }
 
 #[test]
@@ -385,7 +415,7 @@ fn synthetic_multi_crate_ubiquitous_new_stress() {
                     lines: LineSpan { start: 2, end: 2 },
                 });
                 let method_idx = u32::try_from(syms.len() - 1).unwrap();
-                refs.push(reference(method_idx, RefKind::Calls, &["new"]));
+                refs.push(reference(method_idx, RefKind::Calls, &["Self", "new"]));
                 refs.push(reference(
                     method_idx,
                     RefKind::Calls,

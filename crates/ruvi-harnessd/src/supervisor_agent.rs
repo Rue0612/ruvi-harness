@@ -3,39 +3,22 @@
 //! turn and stop it (harness ADRs `0003` and `0006`).
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::Duration;
 
-use collective::mcp::McpHandler;
-use ruvi_harness_sandbox::{DEFAULT_CONSOLE_TIMEOUT, ExecutionMode, RunStop, Sandboxes};
+use ruvi_harness_sandbox::ExecutionMode;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::agent_accepted::AcceptedCode;
-use crate::agent_chat_read::MarkedMessage;
 use crate::agent_confirm::ConfirmContext;
-use crate::agent_file_create::FileCreates;
-use crate::agent_file_search::FileSearch;
 use crate::agent_images;
-use crate::agent_mcp_service::AgentCapsuleTools;
 use crate::agent_output::TurnRelay;
-use crate::agent_shell_cargo::{ShellCargo, TurnMode};
-use crate::agent_shell_cargo_zone::ZoneCCargo;
-use crate::agent_shell_git::{ShellGit, ZoneCGit};
 use crate::agent_stats::Recorded;
 use crate::agent_stop::cancel_turn;
-use crate::agent_surgical::{SurgicalReads, ZoneCReader};
-use crate::agent_surgical_edit::{SurgicalEdits, ZoneCWriter};
-use crate::agent_surgical_map::SurgicalMap;
-use crate::agent_turn_asks::TurnAsks;
-use crate::agent_verify::{HASH_PROGRAM, Verifier, VerifyTools, ZoneCProgram};
-use crate::agent_zone_c::{CommandConsole, CommandLeases, ZoneCCommand};
 use crate::agents::AgentSlot;
 use crate::backend::{AgentBackend, PromptRequest, TurnReport};
-use crate::cartography::{IndexerSandbox, find_indexer};
-use crate::git::Git;
 use crate::peer::PeerAsk;
 use crate::spend::Metered;
 use crate::supervisor::end::restarting;
@@ -44,23 +27,16 @@ use crate::supervisor::{
     AGENT_ERROR, CANCELLED, INVALID_PARAMS, QUOTA_EXHAUSTED, RpcError, RpcResult, Supervisor,
     WORKTREE_ERROR, err_code, parse_params,
 };
-use crate::supervisor_accepted::Delivery;
+pub(crate) use crate::supervisor_agent_prompt::AgentPromptParams;
 use crate::supervisor_images::copies_of;
-use crate::supervisor_surgical_map::WorktreeMap;
-use crate::worktrees::{AgentGit, AgentWorktree, WorktreeStore};
-
-/// Directory under an agent's own directory holding its console commands'
-/// private temporary directories.
-const CONSOLE_DIR: &str = "console";
-/// Directory under an agent's own directory used as its `CARGO_TARGET_DIR`.
-const CARGO_TARGET_SUBDIR: &str = "target";
-/// The daemon's search path, passed to Zone C.
-const PATH_ENV: &str = "PATH";
-/// The daemon's home, whose `.cargo` and `.rustup` Zone C may read.
-const HOME_ENV: &str = "HOME";
+use crate::supervisor_open_agent::tell_opened;
+use crate::supervisor_project_chat::is_project_chat;
+use crate::worktrees::WorktreeStore;
 
 /// Stop reason of a turn ended by `agent/cancel`, in both protocols.
 pub(crate) const STOP_CANCELLED: &str = "cancelled";
+
+const ONLY_THE_PROJECTS_CHAT: &str = "only the project's chat answers about a goal";
 
 /// Longest `agent/list` waits for a change. A client that left meanwhile
 /// holds its connection until then.
@@ -73,176 +49,19 @@ pub(crate) struct AgentIdParams {
     pub(crate) id: String,
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct AgentPromptParams {
-    pub(crate) repo_path: PathBuf,
-    pub(crate) id: String,
-    pub(crate) prompt: String,
-    #[serde(default, with = "crate::optional_mode")]
-    pub(crate) mode: Option<ExecutionMode>,
-    /// Ask the client with `agent/confirm` when a tool needs permission
-    /// (harness ADR `0004`); without it every such tool is denied.
-    #[serde(default)]
-    pub(crate) confirm: bool,
-    /// Keep the turn for `turn/watch` until the client says with
-    /// `turn/saved` that its blocks are saved (decision 0077).
-    #[serde(default)]
-    pub(crate) keep: bool,
-    /// Set to drop the prompt if it is still waiting for the turn before it.
-    #[serde(skip)]
-    pub(crate) cancelled: Option<Arc<AtomicBool>>,
-    /// The editor's `editor/diagnostics` entries, read by the client when it
-    /// sent this prompt; the worktree's part is what `lsp_diagnostics` shows
-    /// for the turn. Missing means none this turn.
-    #[serde(default)]
-    pub(crate) diagnostics: Option<Value>,
-    /// The chat messages this prompt replies to: all `chat_read` shows for
-    /// the turn.
-    #[serde(default)]
-    pub(crate) marked: Vec<MarkedMessage>,
-    /// Image files the user sends with the message.
-    #[serde(default)]
-    pub(crate) images: Vec<PathBuf>,
-}
-
-/// Where an agent's console tools work.
-pub(crate) struct ConsolePlace<'a> {
-    /// The project.
-    pub(crate) repo_root: &'a Path,
-    /// The agent of the config.
-    pub(crate) backend: &'a str,
-    /// The agent's worktree.
-    pub(crate) worktree: &'a AgentWorktree,
-    /// The git directory its sandbox shows.
-    pub(crate) git: &'a AgentGit,
-    /// The daemon's own git over the worktree, which saves its files.
-    pub(crate) own_git: Git,
-    /// The agent's own directory.
-    pub(crate) agent_dir: &'a Path,
-    /// The daemon's executable.
-    pub(crate) own_program: &'a Path,
-    /// Ends the commands when the agent is stopped.
-    pub(crate) commands: RunStop,
-}
-
-impl CommandLeases for Supervisor {
-    fn acquire(&self, task_id: &str) -> Result<u64, String> {
-        self.acquire_command_lease(task_id).map_err(|(_, msg)| msg)
-    }
-
-    fn release(&self, lease_id: u64) {
-        self.release_lease(lease_id);
-    }
-}
-
 impl Supervisor {
-    /// The console tools (`shell_cargo`, `shell_git`, `verify`, and the
-    /// surgical reads) of the agent
-    /// in `worktree`: Zone C runs under this supervisor's console quota, cargo
-    /// with the agent's own target dir; `verify` hashes and reads changed
-    /// files with read-only programs in the same Zone C. With them comes what
-    /// brings accepted code to the same files.
-    pub(crate) fn console_tools(
-        &self,
-        place: ConsolePlace<'_>,
-        turn_mode: &Arc<TurnMode>,
-        asks: &Arc<TurnAsks>,
-    ) -> (AgentCapsuleTools, AcceptedCode) {
-        let ConsolePlace {
-            repo_root,
-            backend,
-            worktree,
-            git,
-            own_git,
-            agent_dir,
-            own_program,
-            commands,
-        } = place;
-        let path_var = std::env::var_os(PATH_ENV);
-        let indexer = indexer_sandbox(own_program);
-        let zone = Arc::new(ZoneCCommand {
-            sandboxes: Sandboxes::new(own_program.to_path_buf()),
-            leases: Arc::new(self.clone()),
-            task_id: worktree.id.clone(),
-            worktree: worktree.path.clone(),
-            git: git.clone(),
-            console_dir: agent_dir.join(CONSOLE_DIR),
-            canary_env_file: Some(agent_dir.join(crate::agents_launch::CANARY_ENV_FILE)),
-            path_var,
-            seq: AtomicU64::new(0),
-            stop: commands,
-        });
-        let cargo = ZoneCCargo {
-            zone: Arc::clone(&zone),
-            target_dir: agent_dir.join(CARGO_TARGET_SUBDIR),
-            home: std::env::var_os(HOME_ENV).map(PathBuf::from),
-            timeout: DEFAULT_CONSOLE_TIMEOUT,
-            incremental: false,
-        };
-        let hasher: Box<dyn CommandConsole> = Box::new(ZoneCProgram {
-            zone: Arc::clone(&zone),
-            program: HASH_PROGRAM,
-        });
-        let reader = Box::new(ZoneCReader {
-            zone: Arc::clone(&zone),
-        });
-        let reads = Arc::new(SurgicalReads::in_zone(&zone, indexer.clone()));
-        let edits = SurgicalEdits::new(
-            Arc::clone(&reads),
-            Box::new(ZoneCWriter {
-                zone: Arc::clone(&zone),
-            }),
-            Arc::clone(turn_mode),
-        );
-        let search = FileSearch::in_zone(&zone);
-        let delivery = Delivery::new(self.clone(), worktree.clone(), git.clone(), &zone, &reads);
-        let creates = FileCreates::in_zone(&zone, &reads, own_git, turn_mode);
-        let git = ZoneCGit { zone };
-        let cargo = Arc::new(ShellCargo::new(
-            Box::new(cargo),
-            worktree.path.clone(),
-            Arc::clone(turn_mode),
-        ));
-        let git = Arc::new(ShellGit::new(
-            Box::new(git),
-            worktree.path.clone(),
-            Arc::clone(turn_mode),
-        ));
-        let map = WorktreeMap::new(
-            self.clone(),
-            worktree.path.clone(),
-            Arc::clone(&git),
-            Arc::clone(&reads),
-        );
-        let verify_tools = VerifyTools {
-            git: Arc::clone(&git),
-            cargo: Arc::clone(&cargo),
-            hasher,
-            reader,
-            indexer,
-        };
-        let verifier = Verifier::new(verify_tools, worktree.path.clone(), Arc::clone(turn_mode));
-        let teams = self.team_proposals((repo_root, backend, &worktree.id), turn_mode, asks);
-        let tools = AgentCapsuleTools::new(McpHandler::new(self.collective.clone()))
-            .with_teams(teams)
-            .with_shell_cargo(cargo)
-            .with_shell_git(git)
-            .with_verify(Arc::new(verifier))
-            .with_surgical_map(Arc::new(SurgicalMap::new(Box::new(map))))
-            .with_surgical_reads(reads)
-            .with_surgical_edits(Arc::new(edits))
-            .with_file_search(search)
-            .with_file_creates(creates);
-        (tools, AcceptedCode::new(Box::new(delivery)))
-    }
-
     pub(crate) fn handle_agent_prompt(
         &self,
         params: Value,
         peer: Option<&mut dyn PeerAsk>,
     ) -> RpcResult {
         let req: AgentPromptParams = parse_params(params)?;
+        if is_project_chat(&req.id) {
+            return self.answer_in_project_chat(req, peer);
+        }
+        if req.goal.is_some() {
+            return Err((INVALID_PARAMS, ONLY_THE_PROJECTS_CHAT.to_owned()));
+        }
         let slot = self.agent_slot(&req.repo_path, &req.id)?;
         if req.keep {
             self.prompt_kept(&slot, req, peer)
@@ -270,13 +89,10 @@ impl Supervisor {
             .backend
             .lock()
             .map_err(|_| (AGENT_ERROR, format!("agent `{}` crashed", req.id)))?;
+        // From here on, a cancel is for this turn.
+        let _starting = slot.cancel.turn_starts();
         // A prompt queued behind the last turn must not start the agent again.
-        if slot.is_stopped() {
-            return Err(stopped_agent(&req.id));
-        }
-        if slot.proxy_killed() {
-            return Err(killed_agent(&req.id));
-        }
+        refuse_ended(slot)?;
         if !self.life.takes_turns() {
             return Err(restarting());
         }
@@ -300,8 +116,14 @@ impl Supervisor {
         // Before anything of the turn changes, so a refused image only
         // refuses this message.
         let images = copies_of(slot, &req.images)?;
-        let news = slot.accepted.before_turn();
+        let accepted = slot.accepted.before_turn();
+        // In Plan mode the agent could not put its change back.
+        let newest = (mode == ExecutionMode::Build).then(|| self.bring_newest(slot));
         self.make_ready(slot, &mut **backend)?;
+        let subject = req.message.as_ref().and_then(|m| m.subject.clone());
+        let news = accepted.into_iter().chain(newest.flatten());
+        let news = news.chain(self.answers(slot));
+        let news = news.chain(subject);
         // Under the lock, so a queued prompt cannot replace them mid-turn.
         slot.editor_diagnostics.replace(req.diagnostics.as_ref());
         slot.marked.replace(req.marked);
@@ -312,9 +134,12 @@ impl Supervisor {
         // Numbered under the lock, so numbers follow the order turns run.
         let _working = slot.activity.turn(&req.prompt);
         self.chat_goes_on(slot);
+        let message = self.with_notes(slot, req.prompt);
         let turn = slot.next_turn();
         slot.stats.set_turn(turn);
-        let relay = TurnRelay::new(ctx, turn, peer, req.confirm);
+        let mut relay = TurnRelay::new(ctx, turn, peer, req.confirm);
+        let woke = req.message.as_ref().and_then(|msg| msg.woke.as_deref());
+        relay.woke(woke);
         let relay = Mutex::new(relay);
         let metered = Metered::new(&relay, |amount| {
             // A tripped global cap is reported once the turn ends.
@@ -322,11 +147,8 @@ impl Supervisor {
         });
         let mut recorded = Recorded::new(metered, &slot.info.id, turn);
         let prompt = PromptRequest {
-            session_id: slot.info.session_id.clone(),
-            prompt: match news {
-                Some(news) => format!("{news}\n{}", req.prompt),
-                None => req.prompt,
-            },
+            session_id: slot.session(),
+            prompt: news.chain([message]).collect::<Vec<_>>().join("\n"),
             mode,
             images,
             extra_usage: paid.agreed(),
@@ -335,18 +157,18 @@ impl Supervisor {
         // The agent's tools ask from their own threads while the turn runs.
         let result = thread::scope(|scope| {
             let (_open, incoming) = slot.asks.open();
-            let relay = &relay;
-            let choose = |question: &_| {
-                relay
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .choose(question)
-            };
-            scope.spawn(move || incoming.answer_with(choose));
+            let relay = || relay.lock().unwrap_or_else(PoisonError::into_inner);
+            let choose = move |question: &_| relay().choose(question);
+            let tell = move |line: &str| relay().tell(line);
+            scope.spawn(move || incoming.answer_with(choose, tell));
             backend.send_prompt_hooked(&prompt, &mut recorded)
         });
+        if let Some(message) = &req.message {
+            tell_opened(message, &relay);
+        }
         // Recorded whatever happened, so a failed turn still counts.
         slot.stats.record(recorded.records());
+        self.keep_capsule(slot, result.as_ref().ok());
         let usage = recorded.hooks().usage();
         let ended_normally = result.as_ref().is_ok_and(ended_normally);
         let agent_problem = slot.spend().record(&usage, ended_normally);
@@ -360,7 +182,7 @@ impl Supervisor {
             }
         })?;
         let quota_problem = self.turn_quota_problem(agent_problem);
-        let plan_is_out = self.note_plan(slot, &report, &paid);
+        let plan_is_out = self.note_plan(&slot.info.backend, &report, &paid);
         Ok(TurnOutcome {
             images: agent_images::made(&before, self.images_of(slot)),
             report,
@@ -382,6 +204,11 @@ impl Supervisor {
 
     pub(crate) fn handle_agent_cancel(&self, params: Value) -> RpcResult {
         let req: AgentIdParams = parse_params(params)?;
+        if is_project_chat(&req.id) {
+            let cancelled = self.project_chats.cancel(&self.chat_key(&req)?);
+            cancelled.map_err(err_code(AGENT_ERROR))?;
+            return Ok(json!({ "cancelled": req.id }));
+        }
         let slot = self.agent_slot(&req.repo_path, &req.id)?;
         cancel_turn(&slot.cancel).map_err(err_code(AGENT_ERROR))?;
         Ok(json!({ "cancelled": req.id }))
@@ -425,6 +252,10 @@ impl Supervisor {
             "goals": self.list_goals(),
             "areas": self.goals.list_areas(),
             "plans": self.list_plans(),
+            "access": self.list_access(),
+            "opened": self.project_chats.agents.list(&self.agents),
+            "planChanges": self.plan_changes.load(Ordering::Relaxed),
+            "woken": self.list_woken(),
             "seen": seen,
         })
     }
@@ -450,15 +281,15 @@ fn ended_normally(report: &TurnReport) -> bool {
     report.quota_exhausted.is_none() && report.stop_reason.as_deref() != Some(STOP_CANCELLED)
 }
 
-/// The confined parser helper for the syntax step, with the helper installed
-/// next to the daemon (`own_program`).
-fn indexer_sandbox(own_program: &Path) -> Option<IndexerSandbox> {
-    let sandboxes = Sandboxes::new(own_program.to_path_buf());
-    if !sandboxes.available() {
-        return None;
+/// Refuses an agent that can take no more turns.
+pub(crate) fn refuse_ended(slot: &AgentSlot) -> Result<(), RpcError> {
+    if slot.is_stopped() {
+        return Err(stopped_agent(&slot.info.id));
     }
-    let helper = find_indexer(own_program)?;
-    Some(IndexerSandbox { sandboxes, helper })
+    if slot.proxy_killed() {
+        return Err(killed_agent(&slot.info.id));
+    }
+    Ok(())
 }
 
 fn killed_agent(id: &str) -> RpcError {

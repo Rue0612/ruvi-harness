@@ -20,7 +20,8 @@ impl WorktreeStore {
             return Ok(false);
         }
         let git = self.worktree_git(worktree)?;
-        Ok(has_nested_files(&git, &worktree.path)? || changes(&git, &worktree.path)?.dirty)
+        Ok(has_nested_files(&git, &worktree.path)?
+            || changes(&git, &worktree.path, &self.private()?)?.dirty)
     }
 
     /// Returns `true` when `worktree.branch` has no work of its own, or the

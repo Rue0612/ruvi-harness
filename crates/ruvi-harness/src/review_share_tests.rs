@@ -80,6 +80,8 @@ fn review(dir: &Path) -> Arc<OpenedReview> {
             base: "b".repeat(40),
             head: "h".repeat(40),
             plan: Plan::default(),
+            title: None,
+            of_team: false,
         }),
         review: 5,
         files,
@@ -87,7 +89,8 @@ fn review(dir: &Path) -> Arc<OpenedReview> {
         nodes: Vec::new(),
         accepted: Accepted::default(),
         outcomes: crate::outcome::Outcomes::default(),
-        mutations: crate::review_mutants::Mutations::default(),
+        checks: crate::review_checks::Checks::default(),
+        pull: crate::review_pull_text::Pull::default(),
     })
 }
 

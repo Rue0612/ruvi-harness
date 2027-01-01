@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
+use ruvi_harnessd::chats::sent::SentCode;
 use ruvi_harnessd::join::MarkedSymbol;
 use ruvi_harnessd::review::text_sha256;
 use ruvi_harnessd::worktrees::BRANCH_PREFIX;
@@ -18,8 +19,16 @@ use ruvi_plugin_sdk::protocol::Position;
 /// title and the description.
 pub(crate) const PROPOSE_BUDGET_BYTES: usize = 7 * 1024 * 1024;
 
+/// Told on the map of a file that needs no change.
+const SAME: &str = "your file has this text already";
+/// Said of [`Review::solves`], before their paths.
+const SOLVES: &str = "The pull request of this chat didn't fit your newest code. This review shows \
+    all that it changes there now, and solves it in:";
+const SAME_THERE: &str = "the pull request of this chat has this text already";
+
 /// `review/prepare`'s answer.
 #[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub(crate) struct Prepared {
     pub base: String,
     pub head: String,
@@ -31,6 +40,15 @@ pub(crate) struct Prepared {
     /// Whether the agent explains its work on the map, for tokens.
     #[serde(default)]
     pub explain: bool,
+    /// What the user asked the chat for first.
+    #[serde(default)]
+    pub title: Option<String>,
+    /// Whether the agent does a task of a team.
+    #[serde(default)]
+    pub of_team: bool,
+    /// The code in the chat's pull request that the user's files lack.
+    #[serde(default)]
+    pub pull_request: Option<SentCode>,
 }
 
 /// `review/propose`'s answer.
@@ -136,29 +154,21 @@ pub(crate) enum Current {
     Unreadable,
 }
 
+impl Current {
+    /// `text` in no buffer, or no file.
+    pub(crate) fn of(text: Option<String>) -> Self {
+        text.map_or(Self::Missing, |text| Self::Text { text, buffer: None })
+    }
+}
+
 /// An open buffer that has a file.
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 pub(crate) struct OpenBuffer {
     pub buffer: u64,
     pub path: PathBuf,
     /// Its text is not on disk.
     #[serde(default)]
     pub modified: bool,
-}
-
-/// Whether `change` diverged from the user's `current` copy and should go
-/// through the daemon's confined 3-way `review/join`.
-pub(crate) fn needs_join(change: &Change, current: &Current) -> bool {
-    if change.delete || change.text.is_none() || matches!(current, Current::Unreadable) {
-        return false;
-    }
-    !matches!(
-        (change.base_sha256.as_deref(), current),
-        (None, Current::Missing)
-    ) && !matches!(
-        (change.base_sha256.as_deref(), current),
-        (Some(base), Current::Text { text, .. }) if text_sha256(text) == base
-    )
 }
 
 /// The user's copy of a proposed file, which the review was made on.
@@ -202,37 +212,69 @@ pub(crate) struct Review {
     pub held: Vec<(String, String)>,
     /// Paths with nothing left to propose or merge, and why.
     pub gone: Vec<(String, String)>,
+    /// Nothing is proposed now, but an open review may change that when it
+    /// ends.
+    pub waits: bool,
+    /// The files that start from the chat's pull request and not from the
+    /// user's copy.
+    pub from_pull: BTreeSet<String>,
+    /// Those that start from the user's newest code again, because the chat's
+    /// pull request didn't fit it.
+    pub solves: Vec<String>,
     /// Why the daemon could not join the files that need it.
     pub join_failed: Option<String>,
     bytes: usize,
 }
 
 impl Review {
-    /// Adds the written file `change`: proposed when the user's `current` text is still the
-    /// base text and the review has room, held otherwise.
-    pub fn add(&mut self, root: &Path, change: Change, current: Current) {
-        let Change {
-            path,
-            base_sha256,
-            text,
-            delete: _,
-        } = change;
-        let Some(text) = text else {
-            self.hold(path, "left out");
-            return;
+    /// Classifies a written file `change` against `current` with a single
+    /// SHA-256 hash: adds clean changes directly to the review, holds
+    /// unreadable/missing-text files, and returns diverged files for
+    /// `review/join`.
+    pub(crate) fn classify_change(
+        &mut self,
+        root: &Path,
+        change: Change,
+        current: Current,
+    ) -> Option<(Change, Current)> {
+        if change.text.is_none() {
+            self.hold(change.path, "left out");
+            return None;
+        }
+        if matches!(current, Current::Unreadable) {
+            self.befores.push(Before::new(&change.path, &current));
+            self.hold(change.path, "changed on both sides");
+            return None;
+        }
+        let unchanged = match (change.base_sha256.as_deref(), &current) {
+            (None, Current::Missing) => true,
+            (Some(base), Current::Text { text, .. }) => text_sha256(text) == base,
+            _ => false,
         };
-        self.befores.push(Before::new(&path, &current));
-        let (old, buffer) = match (base_sha256, current) {
-            (None, Current::Missing) => (String::new(), None),
-            (Some(base), Current::Text { text, buffer }) if text_sha256(&text) == base => {
-                (text, buffer)
-            }
-            _ => {
-                self.hold(path, "changed on both sides");
-                return;
-            }
+        if !unchanged {
+            return Some((change, current));
+        }
+        let new_text = change.text?;
+        self.befores.push(Before::new(&change.path, &current));
+        let (old, buffer) = match current {
+            Current::Missing => (String::new(), None),
+            Current::Text { text, buffer } => (text, buffer),
+            Current::Unreadable => return None,
         };
-        self.push_proposal(root, path, &old, buffer, &text, Vec::new());
+        self.push_proposal(root, change.path, &old, buffer, &new_text, Vec::new());
+        None
+    }
+
+    /// Whether the user's `current` copy of `path` is `text`, so there is
+    /// nothing to propose. A file they don't have is not: it may be empty.
+    pub fn has_already(&mut self, path: &str, current: &Current, text: &str) -> bool {
+        let same = matches!(current, Current::Text { text: old, .. } if old == text);
+        if same {
+            let there = self.from_pull.contains(path);
+            let why = if there { SAME_THERE } else { SAME };
+            self.gone.push((path.to_owned(), why.to_owned()));
+        }
+        same
     }
 
     /// Adds the daemon's `review/join` result for one diverged file.
@@ -249,6 +291,9 @@ impl Review {
                     self.hold(path, "changed on both sides");
                     return;
                 };
+                if self.has_already(&path, &current, &text) {
+                    return;
+                }
                 self.befores.push(Before::new(&path, &current));
                 let (old, buffer) = match current {
                     Current::Text { text: old, buffer } => (old, buffer),
@@ -277,7 +322,15 @@ impl Review {
         new: &str,
         both_sides: Vec<MarkedSymbol>,
     ) {
-        let proposal = proposal(root, &path, old, buffer, new);
+        let proposal = if self.from_pull.contains(&path) {
+            let created = self
+                .befores
+                .last()
+                .is_some_and(|before| before.text.is_none());
+            on_pull(root, &path, (!created).then_some(old), new)
+        } else {
+            proposal(root, &path, old, buffer, new)
+        };
         if self.push(path.clone(), proposal) && !both_sides.is_empty() {
             self.both_sides.insert(path, both_sides);
         }
@@ -286,7 +339,7 @@ impl Review {
     /// Proposes `proposal` for `path`, or holds it when the review is full.
     /// Returns whether it is proposed.
     pub(crate) fn push(&mut self, path: String, proposal: Value) -> bool {
-        let size = proposal.to_string().len();
+        let size = json_byte_len(&proposal);
         if self.bytes + size > PROPOSE_BUDGET_BYTES {
             self.hold(path, "the review is full");
             return false;
@@ -305,6 +358,7 @@ impl Review {
                 "too_large" => "too large to review",
                 "review_full" => "the review is full",
                 "replaced" => "now a link or a submodule",
+                "permissions" => "only its permissions changed",
                 _ => "left out",
             };
             self.hold(path, why);
@@ -319,10 +373,14 @@ impl Review {
     /// every change is cleanly proposed.
     pub fn summary(&self, branch: &str, skipped: &Skipped) -> Option<String> {
         let mut sections = Vec::new();
+        if !self.solves.is_empty() {
+            let files = self.solves.join(", ");
+            sections.push(format!("{SOLVES} {files}"));
+        }
         if !self.held.is_empty() || skipped.total() > 0 {
-            let id = branch.strip_prefix(BRANCH_PREFIX).unwrap_or(branch);
             let mut text = format!(
-                "Not in the review. Copy them by hand from the worktree (`:harness open {id}`):"
+                "Not in the review. Copy them by hand from {}:",
+                worktree(branch)
             );
             for (path, why) in &self.held {
                 let _ = write!(text, "\n- {path}: {why}");
@@ -365,6 +423,51 @@ fn proposal(root: &Path, path: &str, old: &str, buffer: Option<(u64, u64)>, new:
         Some((buffer, version)) => json!({ "buffer": buffer, "version": version, "edits": edits }),
         None => json!({ "path": root.join(path), "edits": edits }),
     }
+}
+
+/// The same for a file that starts from `old`, as the chat's pull request has
+/// it, or from no file, whatever the user has there.
+fn on_pull(root: &Path, path: &str, old: Option<&str>, new: &str) -> Value {
+    let mut change = proposal(root, path, old.unwrap_or_default(), None, new);
+    change["base"] = base(old);
+    change
+}
+
+/// `base` of a file in `review/propose`.
+pub(crate) fn base(text: Option<&str>) -> Value {
+    text.map_or_else(|| json!({}), |text| json!({ "text": text }))
+}
+
+/// How a text for the user names the worktree of `branch`: what stays there
+/// is in the harness's own Git repository, so no `git merge` reaches it.
+pub(crate) fn worktree(branch: &str) -> String {
+    let id = branch.strip_prefix(BRANCH_PREFIX).unwrap_or(branch);
+    format!("the worktree (`:harness open {id}`)")
+}
+
+/// Counts serialized bytes written by `serde_json::to_writer` without
+/// allocating an intermediate JSON `String`.
+#[derive(Default)]
+struct ByteCounter(usize);
+
+impl std::io::Write for ByteCounter {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0 += buf.len();
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Exact compact JSON byte length of `value` without allocating a `String`.
+pub(crate) fn json_byte_len(value: &Value) -> usize {
+    let mut counter = ByteCounter::default();
+    if serde_json::to_writer(&mut counter, value).is_err() {
+        return usize::MAX;
+    }
+    counter.0
 }
 
 /// The position just past the last character of `text`; `col` counts chars.

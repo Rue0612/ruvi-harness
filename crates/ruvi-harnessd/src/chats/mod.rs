@@ -2,36 +2,44 @@
 //! decision `0024`).
 //!
 //! `<data dir>/chats/<project key>/<agent id>/` holds one chat: what it is
-//! ([`Chat`]), what its tab showed ([`messages`]) and the agent's own memory,
-//! which is mounted in the agent's home while it runs. Only the user can read
-//! it, and no sandbox but that agent's sees any of it.
+//! ([`Chat`]), what its tab showed ([`messages`]), where its work stands
+//! ([`Chats::capsule`]) and the agent's own memory, which is mounted in the
+//! agent's home while it runs. Only the user can read it, and no sandbox but
+//! that agent's sees any of it.
 //!
 //! One [`Hold`] exists for each chat: the running agent has it, or whoever
 //! continues or deletes the chat. So nothing is deleted under an agent, and
 //! no two agents share a memory.
 
-pub use record::{Chat, WorksFor};
+pub(crate) use expiry::is_kept;
+pub(crate) use handover::line as handover_line;
+pub use record::{Chat, Talk, WhyUnread, WorksFor};
 
 use std::collections::{BTreeSet, HashMap};
 #[cfg(test)]
 use std::fmt;
 use std::fs;
-use std::io::{self, Write as _};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use collective::private_fs::{private_options, process_tag};
+use collective::private_fs::process_tag;
 use ruvi_harness_sandbox::private_fs::ensure_private_dir;
 
+use crate::code_organize::ORGANIZER;
+use crate::private_store::write_whole;
 use crate::worktrees::closed::delete;
 use crate::worktrees::{is_agent_id, project_key};
 
+mod capsule;
+mod expiry;
 mod fs_ops;
 mod handover;
 pub mod messages;
 mod record;
+pub mod sent;
 pub mod turns;
 
 use fs_ops::names;
@@ -42,8 +50,6 @@ pub const CHATS_DIR: &str = "chats";
 pub const DEFAULT_SAVED_CHATS_DAYS: u32 = 30;
 /// What the chat is, inside its directory.
 const CHAT_FILE: &str = "chat.json";
-/// A new [`CHAT_FILE`], before it takes the place of the old one.
-const NEW_CHAT_FILE: &str = "chat.json.new";
 /// The agent's memory, inside the chat's directory.
 const MEMORY_DIR: &str = "memory";
 /// Prefix for a chat directory staged for deletion outside all locks.
@@ -194,6 +200,8 @@ pub struct Chats {
     logs: messages::LogTracker,
     /// The turns whose blocks no Ruvi saved yet.
     turns: turns::KeptTurns,
+    /// The state of the work in each chat.
+    capsules: capsule::Capsules,
     /// Staged delete directories currently being removed by this process.
     active_deletes: Arc<Mutex<BTreeSet<PathBuf>>>,
     /// Optional test hook invoked just before the deletion runs outside locks.
@@ -212,6 +220,7 @@ impl Chats {
             locks: Arc::default(),
             logs: messages::LogTracker::default(),
             turns: turns::KeptTurns::default(),
+            capsules: capsule::Capsules::default(),
             active_deletes: Arc::default(),
             #[cfg(test)]
             before_remove: RemoveHookSlot::default(),
@@ -323,16 +332,7 @@ impl Chats {
         ensure_private_dir(&self.root)?;
         ensure_private_dir(&self.root.join(&key.project))?;
         let dir = self.dir(key);
-        ensure_private_dir(&dir)?;
-        let new = dir.join(NEW_CHAT_FILE);
-        let mut file = private_options()
-            .create(true)
-            .write(true)
-            .truncate(true)
-            .open(&new)?;
-        file.write_all(&serde_json::to_vec(chat)?)?;
-        file.sync_all()?;
-        fs::rename(new, dir.join(CHAT_FILE))?;
+        write_whole(&dir, CHAT_FILE, &serde_json::to_vec(chat)?)?;
         Ok(())
     }
 
@@ -350,7 +350,7 @@ impl Chats {
             .into_iter()
             .filter(|id| !id.starts_with(DELETING_PREFIX))
             .filter_map(|id| self.load(&key(id)).ok())
-            .filter(|chat| chat.title.is_some())
+            .filter(|chat| chat.title.is_some() && chat.id != ORGANIZER)
             .collect();
         chats.sort_by(|a, b| (b.last_used, &a.id).cmp(&(a.last_used, &b.id)));
         Ok(chats)
@@ -373,6 +373,7 @@ impl Chats {
             }
             self.logs.remove(&hold.key);
             self.turns.remove(&hold.key);
+            self.capsules.remove(&hold.key);
         }
         #[cfg(test)]
         self.run_before_remove(&staged);

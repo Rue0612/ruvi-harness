@@ -1,6 +1,7 @@
 //! Tests of the question about a whole walkthrough and of its answer.
 
 use super::*;
+use crate::walkthrough::file_node_id;
 
 fn nodes() -> Vec<Node> {
     let node = |id: &str, title: &str, path: Option<&str>| Node {
@@ -13,6 +14,25 @@ fn nodes() -> Vec<Node> {
         node("sym:a", "save · L1–3", Some("src/a.rs")),
         node("file:b", "b.md", Some("b.md")),
     ]
+}
+
+/// The agent must not learn of the test that judged its work, so a node of it
+/// is known without its path and with its title cut.
+#[test]
+fn a_node_names_its_file_in_each_part() {
+    let long = format!("tests/{}.rs", "deep/".repeat(20));
+    for file in ["tests/judge.rs", &long] {
+        let node = |id: String, title: &str, path: Option<&str>| Node {
+            id,
+            title: title.to_owned(),
+            path: path.map(str::to_owned),
+        };
+        let other = || file_node_id("src/a.rs");
+        assert!(node(file_node_id(file), "tests/…", None).names(file));
+        assert!(node(other(), file, None).names(file));
+        assert!(node(other(), "a", Some(file)).names(file));
+        assert!(!node(other(), "a", Some("src/a.rs")).names(file));
+    }
 }
 
 fn words(answer: &str) -> Vec<(String, String)> {
@@ -79,4 +99,32 @@ fn a_long_text_is_cut() {
     let long = "x".repeat(MAX_WORDS_CHARS * 2);
     let words = words(&format!("1: {long}"));
     assert_eq!(words[0].1.chars().count(), MAX_WORDS_CHARS);
+}
+
+/// The pull request's title and text are asked for like a node, in the
+/// project's language: what is in a repository is not for one person.
+#[test]
+fn the_pull_requests_title_and_text_are_items_too() {
+    let mut nodes = nodes();
+    nodes.truncate(1);
+    for id in [PULL_TITLE_ID, PULL_TEXT_ID] {
+        nodes.push(Node {
+            id: id.to_owned(),
+            title: id.to_owned(),
+            path: None,
+        });
+    }
+    let text = question(&nodes);
+    let items: Vec<&str> = text.lines().skip(2).collect();
+    assert_eq!(items[0], "1: the whole change");
+    assert!(items[1].starts_with("2: the title"), "{text}");
+    assert!(items[2].starts_with("3: the text"), "{text}");
+    for item in &items[1..] {
+        assert!(item.contains("in the language of the project's"), "{text}");
+    }
+    let long = "x".repeat(MAX_WORDS_CHARS * 4);
+    let answer = format!("1: Salva.\n2: {long}\n3: {long}");
+    let words = words_of(&answer, &nodes, &CanaryRegistry::default());
+    assert_eq!(words[PULL_TITLE_ID].chars().count(), MAX_TITLE_CHARS);
+    assert_eq!(words[PULL_TEXT_ID].chars().count(), MAX_TEXT_CHARS);
 }

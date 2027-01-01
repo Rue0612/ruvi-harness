@@ -15,19 +15,16 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use collective::private_fs::private_options;
+use collective::private_fs::{private_options, write_atomic_private_with};
 use serde::{Deserialize, Serialize};
 
 use super::{ChatError, ChatKey, Chats, lock};
+use crate::private_store::write_whole;
 
 /// The file, inside the chat's directory.
 const MESSAGES_FILE: &str = "messages.jsonl";
-/// Temporary file used during atomic compaction of [`MESSAGES_FILE`].
-const NEW_MESSAGES_FILE: &str = "messages.jsonl.new";
 /// Clean compaction metadata sidecar recording `(ino, len, lines)`.
 const COMPACT_META_FILE: &str = "messages.compact";
-/// Temporary file used during atomic replacement of [`COMPACT_META_FILE`].
-const NEW_COMPACT_META_FILE: &str = "messages.compact.new";
 /// Most blocks read back, the newest: as many as Ruvi keeps in a chat.
 const MAX_BLOCKS: usize = 2000;
 /// Extra lines allowed above [`MAX_BLOCKS`] (or above active lines) before
@@ -52,6 +49,10 @@ pub struct Block {
     /// The words of a tool call that may name a file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub names: Option<String>,
+    /// When the daemon got it first, in seconds of Unix time. Only the
+    /// project's chat keeps it, where each message expires alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<u64>,
 }
 
 /// Some blocks of a chat, in order.
@@ -260,10 +261,8 @@ impl Chats {
     /// [`Self::compact_locked`], whose failure stops nothing. It is tried
     /// again only after the log grew as much again.
     fn try_compact_locked(&self, key: &ChatKey) {
-        if let Err(err) = self.compact_locked(key) {
+        if let Err(err) = self.compact_locked(key, |_| true) {
             eprintln!("ruvi-harnessd: chat `{}` is not compacted: {err}", key.id());
-            // What a full disk left half written.
-            let _ = fs::remove_file(self.dir(key).join(NEW_MESSAGES_FILE));
             if let Some(state) = lock(&self.logs.states).get_mut(key) {
                 (state.total_lines, state.uncompacted_lines) = (0, 0);
             }
@@ -271,27 +270,25 @@ impl Chats {
     }
 
     /// Atomically compacts `messages.jsonl` in exact first-appearance order,
-    /// keeping only the newest [`MAX_BLOCKS`] blocks. Caller holds this chat's lock.
-    fn compact_locked(&self, key: &ChatKey) -> Result<(), ChatError> {
+    /// keeping only the newest [`MAX_BLOCKS`] blocks, and of those only the
+    /// `kept` ones. Caller holds this chat's lock.
+    pub(super) fn compact_locked(
+        &self,
+        key: &ChatKey,
+        kept: impl Fn(&Block) -> bool,
+    ) -> Result<(), ChatError> {
         let dir = self.dir(key);
         let path = dir.join(MESSAGES_FILE);
-        let active = blocks(&path, &self.logs.read_bytes)?;
-        let new = dir.join(NEW_MESSAGES_FILE);
-        let mut out = BufWriter::new(
-            private_options()
-                .create(true)
-                .write(true)
-                .truncate(true)
-                .open(&new)?,
-        );
-        for block in active.values() {
-            serde_json::to_writer(&mut out, block)?;
-            out.write_all(b"\n")?;
-        }
-        let file = out.into_inner().map_err(io::IntoInnerError::into_error)?;
-        file.sync_all()?;
-        drop(file);
-        fs::rename(&new, &path)?;
+        let mut active = blocks(&path, &self.logs.read_bytes)?;
+        active.retain(|_, block| kept(block));
+        write_atomic_private_with(&path, |file| {
+            let mut out = BufWriter::new(file);
+            for block in active.values() {
+                serde_json::to_writer(&mut out, block)?;
+                out.write_all(b"\n")?;
+            }
+            out.flush()
+        })?;
 
         let meta = fs::metadata(&path)?;
         let disk = CompactMeta {
@@ -359,16 +356,7 @@ fn read_compact_meta(dir: &Path) -> Option<CompactMeta> {
 }
 
 fn write_compact_meta(dir: &Path, meta: CompactMeta) -> Result<(), ChatError> {
-    let new = dir.join(NEW_COMPACT_META_FILE);
-    let mut file = private_options()
-        .create(true)
-        .write(true)
-        .truncate(true)
-        .open(&new)?;
-    file.write_all(&serde_json::to_vec(&meta)?)?;
-    file.sync_all()?;
-    drop(file);
-    fs::rename(new, dir.join(COMPACT_META_FILE))?;
+    write_whole(dir, COMPACT_META_FILE, &serde_json::to_vec(&meta)?)?;
     Ok(())
 }
 
@@ -474,7 +462,8 @@ fn blocks(path: &Path, read_bytes: &AtomicU64) -> io::Result<BTreeMap<usize, Blo
         if number == next {
             blocks.insert(number, block);
         } else if let Some(shown) = blocks.get_mut(&number) {
-            *shown = block;
+            let at = shown.at.or(block.at);
+            *shown = Block { at, ..block };
         }
         if blocks.len() > MAX_BLOCKS {
             blocks.pop_first();

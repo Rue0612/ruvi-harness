@@ -3,20 +3,23 @@
 //! Every call disables repository hooks and `core.fsmonitor`, never enters
 //! submodules, reads no global config, never prompts, and returns git's trimmed stdout or a [`GitError`]
 //! with its stderr. A repository whose own config names a program gets no
-//! call at all (see [`crate::git_config`]). Calls that touch an agent's worktree name its git
+//! call at all (see [`crate::git_config`]). A call that does not end in time is
+//! stopped (see `git_run.rs`). Calls that touch an agent's worktree name its git
 //! directory and work tree explicitly (see [`Git::in_worktree`]): the `.git`
 //! file inside a worktree is written by the agent, so it is never trusted to
 //! say where the repository is.
 
 use std::ffi::OsString;
-use std::io::{self, Write as _};
+use std::io;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::process::{Command, Output};
 
 pub use ruvi_harness_sandbox::NO_GLOBAL_CONFIG;
 
 use crate::computer;
 use crate::git_config::{LIST_ARGS, ProgramSetting, program_setting};
+use crate::git_run;
+pub use crate::git_run::Late;
 
 /// `core.hooksPath` while the harness runs git: repository hooks never run.
 const NO_HOOKS: &str = "core.hooksPath=/dev/null";
@@ -68,9 +71,25 @@ pub enum GitError {
         /// What git printed on stderr, or why it could not run.
         message: String,
     },
+    /// Git did not end in time, so it was stopped, and answered nothing.
+    #[error("git {command} was stopped: {why}")]
+    Late {
+        /// The git command.
+        command: String,
+        /// What it did wrong.
+        why: Late,
+    },
     /// Git was not started, because the repository's config names a program.
     #[error(transparent)]
     Refused(#[from] ProgramSetting),
+}
+
+impl GitError {
+    /// Whether git was stopped before it could answer. A call that asks
+    /// something with its exit status has no answer then, not even a no.
+    pub(crate) const fn is_late(&self) -> bool {
+        matches!(self, Self::Late { .. })
+    }
 }
 
 /// Where a git command runs.
@@ -165,6 +184,26 @@ impl Git {
         }
     }
 
+    /// Which of `paths` [`Self::ignores`] says yes to.
+    ///
+    /// # Errors
+    /// When git cannot tell.
+    pub(crate) fn ignored_of(&self, paths: &[String]) -> Result<Vec<String>, GitError> {
+        self.check_config()?;
+        let paths: Vec<_> = paths.iter().map(|path| format!("{HERE}{path}")).collect();
+        let input = paths.join("\0");
+        let args = ["check-ignore", "-z", "--stdin"];
+        let output = self.output(&args, &[], Some(&input))?;
+        if !matches!(output.status.code(), Some(EXIT_IGNORED | EXIT_NOT_IGNORED)) {
+            return Err(failure(&args, &output));
+        }
+        let listed = String::from_utf8_lossy(&output.stdout);
+        let ignored = listed
+            .split('\0')
+            .filter_map(|path| path.strip_prefix(HERE));
+        Ok(ignored.map(str::to_owned).collect())
+    }
+
     /// Runs `git <args>` to its end, whatever its exit status.
     fn output(
         &self,
@@ -172,6 +211,8 @@ impl Git {
         env: &[(&str, &str)],
         input: Option<&str>,
     ) -> Result<Output, GitError> {
+        #[cfg(test)]
+        trace::record(args);
         let mut command = computer::program(GIT_PROGRAM).map_err(|e| could_not_run(args, &e))?;
         command.args(["-c", NO_RECURSE]);
         command.args(self.location_args());
@@ -201,14 +242,11 @@ impl Git {
             .env("GIT_TERMINAL_PROMPT", "0")
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_CONFIG_GLOBAL", NO_GLOBAL_CONFIG);
-        if let Self::Worktree {
-            index: Some(index), ..
-        } = self
-        {
-            command.env(INDEX_ENV, index);
+        if let Self::Worktree { index, .. } = self {
+            command.envs(index.iter().map(|index| (INDEX_ENV, index)));
         }
         command.envs(env.iter().copied());
-        output_with(&mut command, input).map_err(|e| could_not_run(args, &e))
+        run_in_time(&mut command, args, input)
     }
 
     /// Runs `git <args>` with extra environment variables; returns its
@@ -278,6 +316,21 @@ impl Git {
     }
 }
 
+/// Runs `command`, a git with `args`, to its end, with `input` as its
+/// standard input when given. One that does not end in time is stopped.
+pub(crate) fn run_in_time(
+    command: &mut Command,
+    args: &[&str],
+    input: Option<&str>,
+) -> Result<Output, GitError> {
+    git_run::run(command, input, limits())
+        .map_err(|e| could_not_run(args, &e))?
+        .map_err(|why| GitError::Late {
+            command: args.first().copied().unwrap_or_default().to_owned(),
+            why,
+        })
+}
+
 fn could_not_run(args: &[&str], why: &io::Error) -> GitError {
     GitError::Failed {
         command: args.first().copied().unwrap_or_default().to_owned(),
@@ -293,19 +346,47 @@ fn failure(args: &[&str], output: &Output) -> GitError {
     }
 }
 
-/// Runs `command` to its end, with `input` as its standard input when given.
-fn output_with(command: &mut Command, input: Option<&str>) -> io::Result<Output> {
-    let Some(input) = input else {
-        return command.output();
-    };
-    let mut child = command
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()?;
-    if let Some(mut stdin) = child.stdin.take() {
-        // A command that stopped early says why on stderr.
-        let _ = stdin.write_all(input.as_bytes());
-    }
-    child.wait_with_output()
+/// How long each call may take.
+#[cfg(not(test))]
+fn limits() -> git_run::Limits {
+    git_run::LIMITS
 }
+
+#[cfg(test)]
+pub(crate) mod trace {
+    use std::cell::RefCell;
+
+    thread_local! {
+        static LOG: RefCell<Option<Vec<Vec<String>>>> = const { RefCell::new(None) };
+    }
+
+    pub(super) fn record(args: &[&str]) {
+        LOG.with(|log| {
+            if let Some(entries) = log.borrow_mut().as_mut() {
+                entries.push(args.iter().map(|&arg| arg.to_owned()).collect());
+            }
+        });
+    }
+
+    /// Runs `run` while recording the git arguments of every `Git::output`
+    /// invocation on the current thread.
+    pub(crate) fn capture<T>(run: impl FnOnce() -> T) -> (T, Vec<Vec<String>>) {
+        struct Reset;
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                LOG.with(|log| *log.borrow_mut() = None);
+            }
+        }
+        LOG.with(|log| *log.borrow_mut() = Some(Vec::new()));
+        let _reset = Reset;
+        let result = run();
+        let calls = LOG.with(|log| log.borrow_mut().take().unwrap_or_default());
+        (result, calls)
+    }
+}
+
+#[cfg(test)]
+use tests::limits;
+#[cfg(test)]
+#[path = "git_tests.rs"]
+pub(crate) mod tests;

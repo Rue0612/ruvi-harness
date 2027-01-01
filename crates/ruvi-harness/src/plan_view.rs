@@ -16,6 +16,7 @@ use serde_json::Value;
 use crate::chat::Chats;
 use crate::mode::view_key;
 use crate::plan_pages::Plan;
+use crate::singleton_float;
 use crate::team_list::Teams;
 
 const NEXT: &str = "next";
@@ -62,11 +63,8 @@ impl Open {
             width: Some(WHOLE),
             height: Some(WHOLE),
             list: false,
-            field: None,
-            selectable: None,
-            copy: None,
-            cursor: None,
             keys,
+            ..View::default()
         }
     }
 }
@@ -80,6 +78,11 @@ impl PlanView {
     /// Marks in `teams` what the user read.
     pub fn mark(&self, teams: &mut Teams) {
         teams.mark(&self.lock().read);
+    }
+
+    /// Whether the user read the page with `hash`.
+    pub fn is_read(&self, hash: &str) -> bool {
+        self.lock().read.contains(hash)
     }
 
     /// Opens `plan`, of the goal `name`, on the page of `task`.
@@ -103,10 +106,14 @@ impl PlanView {
         match host.request::<_, ViewRef>(methods::UI_OPEN, &list).await {
             Ok(ViewRef { view: ViewId(view) }) => {
                 open.view = view;
-                let mut state = self.lock();
-                state.read.extend(open.plan.hash_of(page).cloned());
-                state.open = Some(open);
-                drop(state);
+                let before = {
+                    let mut state = self.lock();
+                    state.read.extend(open.plan.hash_of(page).cloned());
+                    state.open.replace(open)
+                };
+                if let Some(before) = before {
+                    singleton_float::close(host, ViewId(before.view)).await;
+                }
                 chats.news().tell();
             }
             Err(err) => crate::plugin::show(host, true, Level::Error, err.message).await,

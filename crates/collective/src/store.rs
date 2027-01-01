@@ -5,7 +5,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::capsule::{CapsuleError, TaskCapsule, validate_task_id};
-use crate::private_fs::{create_private_dir, private_options, process_tag};
+use crate::private_fs::write_atomic_private;
 
 /// Subdirectory under `data_dir` storing serialized [`TaskCapsule`] files.
 pub const CAPSULES_DIR: &str = "capsules";
@@ -64,21 +64,10 @@ impl CollectiveStore {
 
     /// Atomically persists `capsule` to disk under `data_dir`.
     pub fn save_capsule(&self, capsule: &TaskCapsule) -> Result<PathBuf, StoreError> {
-        use std::sync::atomic::{AtomicU64, Ordering};
-        static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
-
         capsule.validate()?;
-        let dir = self.capsules_dir();
-        create_private_dir(&dir)?;
         let path = self.capsule_path(&capsule.task_id)?;
-        let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
-        let tmp = dir.join(format!(".{}.{}.{seq}.tmp", capsule.task_id, process_tag()));
         let bytes = serde_json::to_vec_pretty(capsule)?;
-        write_private_file(&tmp, &bytes)?;
-        if let Err(err) = fs::rename(&tmp, &path) {
-            let _ = fs::remove_file(&tmp);
-            return Err(StoreError::Io(err));
-        }
+        write_atomic_private(&path, &bytes)?;
         Ok(path)
     }
 
@@ -120,17 +109,6 @@ impl CollectiveStore {
         ids.sort();
         Ok(ids)
     }
-}
-
-fn write_private_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    use std::io::Write;
-    let mut file = private_options().write(true).create_new(true).open(path)?;
-    if let Err(err) = file.write_all(bytes).and_then(|()| file.sync_all()) {
-        drop(file);
-        let _ = fs::remove_file(path);
-        return Err(err);
-    }
-    Ok(())
 }
 
 #[cfg(test)]

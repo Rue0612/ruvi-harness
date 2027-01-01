@@ -1,5 +1,5 @@
 //! `ruvi-harness-sandbox`: zero-trust OS sandbox and security policy crate
-//! (Ruvi ADRs 0006, 0008, 0009, and 0015).
+//! (Ruvi ADRs 0006, 0008, 0009, and 0089).
 //!
 //! Pure security crate with zero UI, daemon, or LLM logic:
 //! - [`SandboxPolicy`] / [`ResourceLimits`]: allow-list construction and
@@ -8,12 +8,14 @@
 //!   overlays, canary `.env` mounting, and hard timeout process-tree kill.
 //! - [`bounded_line`]: platform-independent bounded newline-delimited frame
 //!   reader shared across IPC and stdio boundaries.
+//! - [`slot_limit`]: platform-independent lock-free atomic slot limiter shared
+//!   across proxy and daemon connection caps.
 //! - [`mcp_bridge`]: `mcp-bridge`, the bounded stdio ↔ MCP-socket bridge an
 //!   agent in Zone A starts as its MCP server.
 //! - [`canary`]: canary token generation, `.env` honeypot substitution, and
 //!   outbound secret scanning.
-//! - [`console`]: Tier 0/1/2 console policy broker and Plan vs. Build
-//!   command enforcement.
+//! - [`console`]: fail-closed Tier 1 console policy broker and Plan vs. Build
+//!   command enforcement (decision 0089).
 //! - [`cargo_shim`]: pure classification policy of the `cargo` command shim
 //!   (build/test/lint allow-list, offline, fail-closed denies).
 //! - [`git_shim`]: pure classification policy of the Zone A `git` command shim
@@ -64,14 +66,14 @@ mod env_overlay;
 mod envrc;
 mod envrc_word;
 pub mod git_shim;
+mod long_run;
 #[cfg(unix)]
 pub mod mcp_bridge;
 pub mod path_guard;
+mod picture;
 mod place;
-#[cfg(unix)]
 pub mod plain_file;
 mod policy;
-#[cfg(unix)]
 pub mod private_fs;
 mod request;
 mod run_capped;
@@ -80,6 +82,7 @@ mod running;
 mod shim_mounts;
 mod short_secret;
 mod sign_in_port;
+pub mod slot_limit;
 mod specs;
 #[cfg(unix)]
 pub mod unix_socket;
@@ -93,13 +96,10 @@ pub mod zones;
 pub use self::callback::send_answer;
 pub use self::canary::{
     CANARY_PREFIX, CanaryRegistry, MAX_ENV_FILE_BYTES, ScanVerdict, SecretScanner,
-    build_canary_env, is_sensitive_env_key, write_canary_env_file,
+    build_canary_env, is_sensitive_env_key, watch_env, write_canary_env_file,
 };
 pub use self::cargo_shim::{CargoOutputKind, CargoShimDecision, classify_cargo};
-pub use self::console::{
-    ConsoleDecision, ConsolePolicyBroker, ConsoleRequest, EscalationRequest, ExecutionMode,
-    OPAQUE_SHELL_PROGRAMS, TIER0_NATIVE_TOOLS,
-};
+pub use self::console::{ConsoleDecision, ConsolePolicyBroker, ConsoleRequest, ExecutionMode};
 pub use self::egress_proxy::{
     DEFAULT_HTTP_PORT, DEFAULT_HTTPS_PORT, DEFAULT_PROXY_SOCKET_NAME, EgressPolicy,
     KillSwitchCallback, MAX_PROXY_CONNECTIONS, MAX_PROXY_HEADER_BYTES, MAX_UPSTREAM_RESPONSE_BYTES,
@@ -111,7 +111,9 @@ pub use self::env_guards::is_secret_env_name;
 pub use self::env_overlay::HIDDEN_VALUE;
 pub use self::envrc::watch_envrc;
 pub use self::git_shim::{GIT_SHIM_SAFETY_ARGS, GitShimDecision, classify_git};
+pub use self::long_run::LongRun;
 pub use self::path_guard::{MAX_SYMLINK_DEPTH, PathEscapeError, confine_path};
+pub use self::picture::{PICTURE_FLAG, PictureSpec, look_dirs};
 pub use self::place::{Sandbox, Sandboxes};
 pub use self::policy::{
     DEFAULT_CONSOLE_CPU_SECS, DEFAULT_CONSOLE_FSIZE_BYTES, DEFAULT_CONSOLE_NOFILE, ResourceLimits,
@@ -121,10 +123,11 @@ pub use self::request::{Mount, Network, SandboxRequest};
 pub use self::run_stop::RunStop;
 pub use self::running::{Launch, Output, Pipes, Running};
 pub use self::sign_in_port::SignInPort;
+pub use self::worktree_guards::is_guarded_in_worktree;
 pub use self::zone_specs::{
     COMMAND_TMP, DEFAULT_CONSOLE_TIMEOUT, MAX_ZONE_C_OUTPUT_BYTES, PROTECTED_WORKTREE_DIRS,
     PROTECTED_WORKTREE_FILES, RunOutcome, SandboxError, StubGuard, ZoneASpec, ZoneCSpec, ZoneGit,
-    is_mount_placeholder,
+    ZoneTool, is_mount_placeholder,
 };
 pub use self::zones::{EgressHost, EgressHostError, Zone};
 pub use run_capped::find_executable;

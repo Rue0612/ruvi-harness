@@ -8,6 +8,8 @@ fn words(note: Option<&str>) -> Words {
     Words {
         by_node: BTreeMap::from([("sym:a".to_owned(), "Saves on exit.".to_owned())]),
         note: note.map(str::to_owned),
+        pull_title: None,
+        pull_text: None,
     }
 }
 
@@ -72,7 +74,6 @@ fn only_the_work_is_asked_about() {
     let nodes = [
         json!({ "id": SUMMARY_NODE_ID, "title": "Walkthrough", "target": { "kind": "none" } }),
         json!({ "id": "sym:a", "title": "a", "target": { "kind": "review", "file": "a.rs" } }),
-        json!({ "id": MUTATE_NODE_ID, "title": "Test the tests" }),
         json!({ "id": "gates", "title": "Checks", "tags": [PROOFS_TAG] }),
     ];
     assert_eq!(

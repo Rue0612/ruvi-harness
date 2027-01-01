@@ -10,14 +10,22 @@ A page doesn't repeat what [`docs/decisions/`](../decisions/README.md) and the [
 | --- | --- |
 | Start screen | [start.md](start.md) |
 | Chat with an agent, and the saved chats | [chat.md](chat.md) |
-| Map of the agents | [agents-map.md](agents-map.md) |
+| The project: teams, board and timeline | [project.md](project.md) |
+| Everything that waits | [everything-that-waits.md](everything-that-waits.md) |
+| Code map | [code-map.md](code-map.md) |
 | AI models | [models.md](models.md) |
 | Spending limits | [limits.md](limits.md) |
+| Notifications | [notifications.md](notifications.md) |
+| A stuck task | [stuck-task.md](stuck-task.md) |
+| An agent of a team | [team-agent.md](team-agent.md) |
 | Worktrees | [worktrees.md](worktrees.md) |
 | Questions | [questions.md](questions.md) |
 | Pending list | [pending.md](pending.md) |
+| An agent asks for a command | [access.md](access.md) |
+| Commands that agents may run | [commands.md](commands.md) |
+| Notes of the project | [notes.md](notes.md) |
 
-Sign-in, the map of teams and the pages of a plan have no page yet.
+Sign-in and the pages of a team's plan have no page yet.
 
 ## Differences between screens
 
@@ -25,7 +33,7 @@ The same thing does not always look or behave the same. A new look starts from t
 
 | Thing | How it differs |
 | --- | --- |
-| Key hints | `<CR> open  q close` in windows, `Enter open · … · Esc close` in the pending list, `j/k move · Enter choose · Esc cancel` in dialogs |
+| Key hints | `Enter open   q close` in windows, `Enter open · … · Esc close` in the pending list, `j/k move · Enter choose · Esc cancel` in dialogs |
 | Moving | Written `j k`, `jk`, `j/k`, `hjkl`, or not at all |
 | Closing | `q close`, `Esc close`, `Esc cancel`, `q back` |
 | Selected line | `❯` in windows, dialogs and cards; a bar on the left in the start screen's menu |

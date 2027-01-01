@@ -9,6 +9,7 @@ use std::time::Duration;
 use super::agent_git::INDEX_FILE;
 use super::leftovers::LOCK_SUFFIX;
 use super::photo::copy_with_time;
+use super::private::Private;
 use super::{AgentWorktree, Identity, WorktreeError, WorktreeStore, changes, closed};
 use crate::file_lock::FileLock;
 use crate::git::Git;
@@ -56,7 +57,7 @@ impl WorktreeStore {
         let old = git.run(&["rev-parse", "HEAD"])?;
         // It can be one made by hand.
         self.keep(&worktree.branch, &old)?;
-        if !changes::changes(&git, &worktree.path)?.dirty {
+        if !changes::changes(&git, &worktree.path, &self.private()?)?.dirty {
             return Ok(None);
         }
         let next = NextIndex::of(&record, &worktree.path, &old)?;
@@ -82,18 +83,7 @@ impl WorktreeStore {
         identity: &Identity,
     ) -> Result<Option<String>, WorktreeError> {
         let git = &next.git;
-        closed::reading_all(&worktree.path, || {
-            // Read each time: once `add` took a repository inside the worktree,
-            // the next one would look into it.
-            let changes = changes::changes(git, &worktree.path)?;
-            let mut add = vec!["add", "--all", "--", "."];
-            add.extend(changes.excludes.iter().map(String::as_str));
-            next.check()?;
-            Ok(git.run_with_warnings(&add)?)
-        })?;
-        // Not `git commit`: with nothing to commit, it looks into repositories
-        // inside the worktree.
-        let tree = next.tree()?;
+        let tree = next.tree_of_all(worktree, &self.private()?)?;
         if tree == git.run(&["rev-parse", &format!("{old}^{{tree}}")])? {
             return Ok(None);
         }
@@ -147,6 +137,28 @@ impl NextIndex {
             copied => copied?,
         }
         Ok(copy)
+    }
+
+    /// Puts all files of `worktree` in the copy but the `private` ones, and
+    /// writes its tree.
+    pub(super) fn tree_of_all(
+        &self,
+        worktree: &AgentWorktree,
+        private: &Private,
+    ) -> Result<String, WorktreeError> {
+        closed::reading_all(&worktree.path, || {
+            // Read each time: once `add` took a repository inside the worktree,
+            // the next one would look into it.
+            let changes = changes::changes(&self.git, &worktree.path, private)?;
+            let mut add = vec!["add", "--all", "--", "."];
+            add.extend(changes.excludes.iter().map(String::as_str));
+            self.check()?;
+            Ok(self.git.run_with_warnings(&add)?)
+        })?;
+        private.check_added(&self.git)?;
+        // Not `git commit`: with nothing to commit, it looks into repositories
+        // inside the worktree.
+        self.tree()
     }
 
     /// Writes the tree of the copy.

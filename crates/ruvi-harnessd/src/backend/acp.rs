@@ -8,14 +8,15 @@
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use agent_client_protocol_schema::ProtocolVersion;
 use agent_client_protocol_schema::v1::{
-    AGENT_METHOD_NAMES, CLIENT_METHOD_NAMES, CancelNotification, ClientCapabilities, ContentBlock,
-    Implementation, InitializeRequest, InitializeResponse, McpServer, McpServerStdio,
-    NewSessionRequest, NewSessionResponse, PermissionOptionKind, PromptRequest as AcpPromptRequest,
-    PromptResponse, RequestPermissionOutcome, RequestPermissionRequest, RequestPermissionResponse,
+    AGENT_METHOD_NAMES, CLIENT_METHOD_NAMES, ClientCapabilities, ContentBlock, Implementation,
+    InitializeRequest, InitializeResponse, McpServer, McpServerStdio, NewSessionRequest,
+    NewSessionResponse, PermissionOptionKind, PromptRequest as AcpPromptRequest, PromptResponse,
+    RequestPermissionOutcome, RequestPermissionRequest, RequestPermissionResponse,
     SelectedPermissionOutcome, SessionId, SessionNotification, SessionUpdate,
 };
 use ruvi_harness_sandbox::{ExecutionMode, Launch};
@@ -29,6 +30,7 @@ use super::{
     AgentBackend, AgentEvent, BackendCapabilities, BackendError, BackendKind, CancelHandle,
     PromptRequest, QuotaExhaustedEvent, SessionHandle, SessionOpenRequest, TurnHooks, TurnReport,
 };
+use crate::turn_waits::TurnWaits;
 
 /// Native ACP JSON-RPC error code conventionally used for custom rate-limit responses.
 const RPC_RATE_LIMITED: i64 = -32029;
@@ -70,6 +72,13 @@ impl AcpBackend {
     #[must_use]
     pub const fn with_turn_timeout(mut self, timeout: Duration) -> Self {
         self.transport.turn_timeout = timeout;
+        self
+    }
+
+    /// The time that commands of the agent wait for their turn is not counted.
+    #[must_use]
+    pub(crate) fn with_turn_waits(mut self, waits: Arc<TurnWaits>) -> Self {
+        self.transport.turn_waits = waits;
         self
     }
 }
@@ -153,12 +162,12 @@ impl AgentBackend for AcpBackend {
         );
         let params = serde_json::to_value(acp_req)?;
         let mut events = Vec::new();
-        let turn_timeout = self.transport.turn_timeout();
+        let (timeout, waits) = self.transport.turn_limit();
         let mut cost = self.costs.remove(&req.session_id).unwrap_or_default();
-        let outcome = self.transport.ensure_transport()?.call_with_timeout(
+        let outcome = self.transport.ensure_transport()?.call_turn(
             AGENT_METHOD_NAMES.session_prompt,
             &params,
-            turn_timeout,
+            (timeout, &waits),
             |writer, msg| handle_prompt_incoming(writer, msg, &mut events, &mut cost, hooks),
         );
         self.costs.insert(req.session_id.clone(), cost);
@@ -206,10 +215,9 @@ impl AgentBackend for AcpBackend {
     }
 
     fn cancel_handle(&mut self, session_id: &str) -> Result<CancelHandle, BackendError> {
-        let note = CancelNotification::new(SessionId::new(session_id));
         let transport = self.transport.ensure_transport()?;
         Ok(CancelHandle {
-            params: serde_json::to_value(note)?,
+            session: Arc::new(Mutex::new(session_id.to_owned())),
             writer: transport.writer(),
             process: transport.process(),
             method: AGENT_METHOD_NAMES.session_cancel,

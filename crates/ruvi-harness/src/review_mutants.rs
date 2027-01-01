@@ -1,189 +1,87 @@
 //! Mutation testing from the review map (`docs/reviewer-design.md` §3): its
-//! "Test the tests" node runs `review/mutants` and adds what each broken
-//! function showed to that function's node.
-//!
-//! It runs in the background: each function costs a build.
+//! key "Test the tests" runs `review/mutants`, and each broken function says
+//! on its box what that showed. Each costs a build.
 
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-
-use crate::daemon::DaemonClient;
-use ruvi_harnessd::walkthrough::{MAX_NODE_BODY_CHARS, MUTATE_ACTION_ID, MUTATE_NODE_ID, clip};
-use ruvi_plugin_sdk::tokio::host::Host;
+use ruvi_harnessd::walkthrough::{MUTATE_HINT, SUMMARY_NODE_ID};
 use serde_json::{Value, json};
 
-use crate::chat::Target;
-use crate::review_words::with_line;
-use ruvi_plugin_sdk::protocol::methods;
+use crate::daemon::DaemonClient;
+use crate::review_checks::{Nodes, OpenMap, Reviewed, add_tag, add_to_line, box_of};
+use crate::review_words::with_fact;
 
 /// Daemon method that runs the mutants.
 const REVIEW_MUTANTS: &str = "review/mutants";
-/// The mutation node's body while the daemon works.
-const RUNNING_BODY: &str = "Running: each function costs a build. The results show up here.";
+/// What the bar says of the key while the daemon works.
+const RUNNING_HINT: &str = "testing the tests…";
+/// The same after a run that broke no function, whose reason is on the
+/// map's first box.
+const NOTHING_HINT: &str = "test the tests (nothing ran: see the first box)";
+/// What the box of a function says after a run, and its style.
+const UNNOTICED: (&str, &str) = (" · no test notices", "risk");
+const PROTECTED: (&str, &str) = (" · tests protect it", "ok");
 /// Filter tag of risk nodes.
 const RISK_TAG: &str = "risk";
 
-/// What one review's mutation run needs.
-#[derive(Clone)]
-struct Mutable {
-    target: Target,
-    base: String,
-    head: String,
-    /// The walkthrough's nodes as opened, by id.
-    nodes: HashMap<String, Value>,
-    running: bool,
+/// Breaks the changed functions of `work` and shows on `map` what the tests
+/// noticed.
+pub(crate) async fn run(map: &OpenMap, work: &Reviewed) {
+    map.show(|_| ()).await;
+    let (socket, mut params) = (work.target.socket.clone(), work.params());
+    params["run"] = json!(map.run);
+    let call = move || DaemonClient::new(socket).call(REVIEW_MUTANTS, &params);
+    let answer = match tokio::task::spawn_blocking(call).await {
+        Ok(Ok(answer)) => answer,
+        Ok(Err(err)) => did_not_run(&err),
+        Err(err) => did_not_run(&err),
+    };
+    map.show(|open| open.mutants = Some(answer)).await;
 }
 
-/// The open walkthroughs that can run mutation testing, by flow id.
-#[derive(Clone, Default)]
-pub(crate) struct Mutations(Arc<Mutex<HashMap<String, Mutable>>>);
+fn did_not_run(why: &dyn std::fmt::Display) -> Value {
+    json!({ "errors": [format!("mutation testing did not run: {why}")] })
+}
 
-impl Mutations {
-    fn lock(&self) -> MutexGuard<'_, HashMap<String, Mutable>> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    /// Remembers the walkthrough `flow`, opened with `nodes`, when it has
-    /// the mutation node.
-    pub fn opened(&self, flow: &Value, target: &Target, base: &str, head: &str, nodes: &Value) {
-        let nodes: HashMap<String, Value> = nodes
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|node| Some((node["id"].as_str()?.to_owned(), node.clone())))
-            .collect();
-        if nodes.contains_key(MUTATE_NODE_ID) {
-            let mutable = Mutable {
-                target: target.clone(),
-                base: base.to_owned(),
-                head: head.to_owned(),
-                nodes,
-                running: false,
-            };
-            self.lock().insert(flow.to_string(), mutable);
-        }
-    }
-
-    /// The walkthrough `flow` shows `nodes` now.
-    pub fn changed(&self, flow: &Value, nodes: &[Value]) {
-        if let Some(open) = self.lock().get_mut(&flow.to_string()) {
-            let by_id = |node: &Value| Some((node["id"].as_str()?.to_owned(), node.clone()));
-            open.nodes.extend(nodes.iter().filter_map(by_id));
-        }
-    }
-
-    /// `ui/flow/closed`.
-    pub fn closed(&self, params: &Value) {
-        self.lock().remove(&params["flow"].to_string());
-    }
-
-    /// `ui/flow/action`: starts a run, unless one of this walkthrough is
-    /// already going.
-    pub fn action(&self, host: &Host, params: &Value) {
-        if params["action"] != MUTATE_ACTION_ID {
-            return;
-        }
-        let flow = params["flow"].clone();
-        let mutable = {
-            let mut open = self.lock();
-            let Some(mutable) = open.get_mut(&flow.to_string()) else {
-                return;
-            };
-            if std::mem::replace(&mut mutable.running, true) {
-                return;
-            }
-            mutable.clone()
-        };
-        let (mutations, host) = (self.clone(), host.clone());
-        tokio::spawn(async move {
-            mutations.run(&host, flow, mutable).await;
-        });
-    }
-
-    async fn run(&self, host: &Host, flow: Value, mutable: Mutable) {
-        update(host, &flow, vec![item(&mutable, RUNNING_BODY, false)]).await;
-        let socket = mutable.target.socket.clone();
-        let params = json!({
-            "repoPath": mutable.target.project_root,
-            "id": mutable.target.id,
-            "base": mutable.base,
-            "head": mutable.head,
-        });
-        let answer = tokio::task::spawn_blocking(move || {
-            DaemonClient::new(socket).call(REVIEW_MUTANTS, &params)
-        })
-        .await
-        .map_err(|err| err.to_string())
-        .and_then(|answer| answer.map_err(|err| format!("mutation testing did not run: {err}")));
-        let nodes = match answer {
-            Ok(answer) => result_nodes(&mutable, &answer),
-            Err(why) => vec![item(&mutable, &why, true)],
-        };
-        if let Some(open) = self.lock().get_mut(&flow.to_string()) {
-            open.running = false;
-        }
-        update(host, &flow, nodes).await;
+/// What the bar says of the key, after `answer` or while it `runs`.
+pub(crate) fn hint(runs: bool, answer: Option<&Value>) -> &'static str {
+    let none = |answer: &Value| answer["results"].as_array().is_none_or(Vec::is_empty);
+    match answer {
+        _ if runs => RUNNING_HINT,
+        Some(answer) if none(answer) => NOTHING_HINT,
+        _ => MUTATE_HINT,
     }
 }
 
-/// The mutation node saying `body`.
-fn item(mutable: &Mutable, body: &str, risk: bool) -> Value {
-    let mut node = mutable
-        .nodes
-        .get(MUTATE_NODE_ID)
-        .cloned()
-        .unwrap_or_default();
-    node["body"] = json!(clip(body, MAX_NODE_BODY_CHARS));
-    node["kind"] = json!(if risk { "risk" } else { "tip" });
-    node
-}
-
-/// Each tested function's node with its result added, then the mutation node
-/// with the summary and any errors.
-fn result_nodes(mutable: &Mutable, answer: &Value) -> Vec<Value> {
-    let mut nodes = Vec::new();
-    let mut risky = false;
+/// Puts `answer` on the boxes it is about: each function's, and the first
+/// one, which has the summary and any errors.
+pub(crate) fn add_to(answer: &Value, nodes: &Nodes, found: &mut Nodes) {
     for result in answer["results"].as_array().into_iter().flatten() {
-        let risk = result["risk"] == true;
-        risky |= risk;
-        let Some(mut node) = result["node"]
-            .as_str()
-            .and_then(|id| mutable.nodes.get(id))
-            .cloned()
-        else {
-            continue;
-        };
-        let body = with_line(
-            node["body"].as_str().unwrap_or_default(),
-            result["sentence"].as_str().unwrap_or_default(),
-        );
-        node["body"] = json!(clip(&body, MAX_NODE_BODY_CHARS));
-        if risk {
-            node["kind"] = json!("risk");
-            if let Some(tags) = node["tags"].as_array_mut()
-                && !tags.iter().any(|t| t == RISK_TAG)
-            {
-                tags.push(json!(RISK_TAG));
-            }
+        let id = result["node"].as_str().unwrap_or_default();
+        if let Some(node) = box_of(id, nodes, found) {
+            add_result(node, result);
         }
-        nodes.push(node);
     }
-    let lines: Vec<&str> = std::iter::once(&answer["summary"])
-        .chain(answer["errors"].as_array().into_iter().flatten())
-        .filter_map(Value::as_str)
-        .collect();
-    nodes.push(item(mutable, &lines.join(" "), risky));
-    nodes
+    let errors = answer["errors"].as_array().into_iter().flatten();
+    let lines = std::iter::once(&answer["summary"]).chain(errors);
+    let lines: Vec<&str> = lines.filter_map(Value::as_str).collect();
+    if let Some(first) = box_of(SUMMARY_NODE_ID, nodes, found) {
+        add_fact(first, &lines.join(" "));
+    }
 }
 
-async fn update(host: &Host, flow: &Value, nodes: Vec<Value>) {
-    let update = json!({ "flow": flow, "upsertNodes": nodes });
-    // The walkthrough may be closed by now; nothing else to tell.
-    let _ = host
-        .request::<_, Value>(methods::UI_FLOW_UPDATE, &update)
-        .await;
+/// Puts the checked `fact` in the text of `node`.
+pub(crate) fn add_fact(node: &mut Value, fact: &str) {
+    let body = with_fact(node["body"].as_str().unwrap_or_default(), fact);
+    node["body"] = json!(body);
 }
 
-#[cfg(test)]
-#[path = "review_mutants_tests.rs"]
-mod tests;
+/// Puts the `result` of breaking a function on its `node`.
+fn add_result(node: &mut Value, result: &Value) {
+    add_fact(node, result["sentence"].as_str().unwrap_or_default());
+    if result["risk"] == true {
+        add_to_line(node, UNNOTICED.0, UNNOTICED.1);
+        node["kind"] = json!("risk");
+        add_tag(node, RISK_TAG);
+    } else if result["caught"] == true {
+        add_to_line(node, PROTECTED.0, PROTECTED.1);
+    }
+}

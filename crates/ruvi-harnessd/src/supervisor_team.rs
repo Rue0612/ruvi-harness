@@ -4,7 +4,8 @@
 //! can't approve a plan, accept work or ask for another agent.
 //!
 //! `supervisor_team_run` opens the agents and `supervisor_team_test` runs
-//! the tests that judge them.
+//! the tests that judge them. `supervisor_team_decide` has what the user does
+//! with a stuck task, and `supervisor_team_steer` with one agent.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -42,6 +43,9 @@ struct TeamStartParams {
     /// The area the user puts it in. The files of the tasks add others.
     #[serde(default)]
     area: Option<String>,
+    /// The id of the task of the project's plan that it does.
+    #[serde(default)]
+    task: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -85,9 +89,9 @@ struct ReadParams {
 }
 
 #[derive(Deserialize)]
-struct TaskParams {
-    goal: String,
-    task: String,
+pub(crate) struct TaskParams {
+    pub goal: String,
+    pub task: String,
 }
 
 #[derive(Deserialize)]
@@ -111,7 +115,15 @@ impl Supervisor {
             "team/stop" => self.handle_team_stop(params),
             "team/read" => self.handle_team_read(params),
             "team/accept" => self.handle_team_accept(params),
+            "team/pause_agent" => self.handle_team_pause_agent(params),
+            "team/go_on_agent" => self.handle_team_go_on_agent(params),
+            "team/stop_agent" => self.handle_team_stop_agent(params),
+            "team/replace_agent" => self.handle_team_replace_agent(params),
+            "team/write" => self.handle_team_write(params),
             "team/retry" => self.handle_team_retry(params),
+            "team/change_task" => self.handle_team_change_task(params),
+            "team/leave_out" => self.handle_team_leave_out(params),
+            "team/use_fix" => self.handle_team_use_fix(params),
             "team/allow" => self.handle_team_allow(params),
             "team/answer" => self.handle_team_answer(params),
             "team/areas" => self.handle_team_areas(params),
@@ -139,6 +151,7 @@ impl Supervisor {
             .map_err(err_code(WORKTREE_ERROR))?;
         self.check_new_tests(&store, team.plan())?;
         self.check_stubs(&store, team.plan())?;
+        self.check_plan_task(store.repo_root(), req.task.as_deref())?;
         let goal = self.goals.add(NewGoal {
             repo_root: store.repo_root().to_path_buf(),
             backend: req.backend,
@@ -147,6 +160,9 @@ impl Supervisor {
             area: req.area,
         });
         let goal = goal.map_err(|err| refuse(err.to_string()))?;
+        if req.task.is_some() {
+            self.goals.change(&goal, |goal| goal.plan_task = req.task);
+        }
         self.run_goal(&goal);
         Ok(json!({ "goal": goal }))
     }
@@ -277,13 +293,6 @@ impl Supervisor {
         Ok(json!({}))
     }
 
-    fn handle_team_retry(&self, params: Value) -> RpcResult {
-        let req: TaskParams = parse_params(params)?;
-        self.change_goal(&req.goal, |goal| goal.team.retry(&req.task))?
-            .map_err(refused)?;
-        Ok(json!({}))
-    }
-
     /// The user asks for changes in a task under review: its agent opens
     /// again with its memory, and its test judges it again.
     fn handle_team_answer(&self, params: Value) -> RpcResult {
@@ -320,7 +329,7 @@ impl Supervisor {
     }
 }
 
-fn no_goal(id: &str) -> RpcError {
+pub(crate) fn no_goal(id: &str) -> RpcError {
     let id = show_hidden(id);
     (INVALID_PARAMS, format!("no goal `{id}` that still runs"))
 }

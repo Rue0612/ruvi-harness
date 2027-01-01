@@ -12,6 +12,7 @@ use super::explain::assert_unavailable;
 use super::git::git;
 use super::team_asks::is_answer;
 use super::team_clash::FIX_PROMPT;
+use super::team_decide::{a_stuck_task_gets_the_users_text, another_agent_takes_over};
 use super::{BACKEND, Fixture, call};
 
 /// How the first message of a team's agent starts.
@@ -26,15 +27,15 @@ const REVIEW_PROMPT: &str = "review: add a comment";
 /// that never is.
 pub const FIRST: &str = "first";
 const AFTER: &str = "after";
-const NEVER: &str = "never";
+pub const NEVER: &str = "never";
 /// Where the fake agent keeps which task it has.
 const TASK_FILE: &str = "task-name";
 /// A token only the tests' code has.
-const SECRET: &str = "secret_of_the_test";
+pub const SECRET: &str = "secret_of_the_test";
 pub const MANIFEST: &str = "[package]\nname = \"probe\"\nversion = \"0.1.0\"\nedition = \"2021\"\n";
 /// Longest any step of the team may take: some builds.
 const LONGEST: Duration = Duration::from_secs(180);
-const LOOK_EVERY: Duration = Duration::from_millis(50);
+pub const LOOK_EVERY: Duration = Duration::from_millis(50);
 
 /// Whether a team's agent got `prompt`.
 pub fn is_team_prompt(prompt: &str) -> bool {
@@ -139,7 +140,7 @@ pub fn task_now(goal: &Value, id: &str) -> Value {
 
 /// Waits until `task` is in `state`. Meanwhile, never more than one agent
 /// may run.
-fn wait_for(sup: &Supervisor, task: &str, state: &str) -> Value {
+pub fn wait_for(sup: &Supervisor, task: &str, state: &str) -> Value {
     let start = Instant::now();
     loop {
         let list = call(sup, "agent/list", &Value::Null).unwrap();
@@ -253,9 +254,10 @@ pub fn a_team_does_its_plan() {
         json!([])
     );
 
+    a_stuck_task_gets_the_users_text(&sup, NEVER);
     // One more agent for the stuck task, and the goal is stopped under it.
     on(&sup, "team/retry", &json!({ "task": NEVER })).unwrap();
-    wait_for(&sup, NEVER, "working");
+    another_agent_takes_over(&sup, NEVER);
     on(&sup, "team/stop", &json!({})).unwrap();
     let goal = goal_now(&sup);
     assert_eq!(

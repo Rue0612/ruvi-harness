@@ -6,7 +6,7 @@
 //! repository is `objects/info/alternates`. Every git process runs confined
 //! (`confine`): only the shim and the real objects directory are readable,
 //! nothing is writable, no network, a clean environment, a wall-clock deadline
-//! (`watchdog`), and `--no-replace-objects`. Only five commands run:
+//! (`watchdog`), and `--no-replace-objects`. Only six commands run:
 //!
 //! - `git version`, once, against the version floor (`version`);
 //! - one persistent `cat-file --batch-command` per repository (`batch`) for
@@ -14,7 +14,8 @@
 //!   bytes;
 //! - `ls-tree -r -z` and `diff-tree -r -z --raw` (`listing`), whose output is
 //!   size-capped and checked entry by entry;
-//! - `rev-list`, for the last commits, whose ids go back to `diff-tree`.
+//! - `rev-list`, for the last commits, whose ids go back to `diff-tree`;
+//! - `log`, for the titles of commits and the files they changed.
 //!
 //! Only full [`ObjectId`]s reach git. Symlinks and submodules are skipped.
 
@@ -38,11 +39,12 @@ use self::batch::{BatchProcess, Query};
 pub use self::confine::{GIT_PROGRAM_NAME, READER_CPU_SECS, ReaderSandbox, find_git};
 pub use self::error::GitReadError;
 pub use self::listing::{
-    MAX_PATH_BYTES, MalformedOutput, Skipped, TreeChange, TreeDiff, TreeFile, TreeListing,
+    MAX_PATH_BYTES, MalformedOutput, Skipped, TitledCommit, TreeChange, TreeDiff, TreeFile,
+    TreeListing,
 };
 pub use self::object_id::{InvalidObjectId, OBJECT_ID_HEX_LEN, ObjectId};
 pub use self::shim::ShimError;
-pub(crate) use self::shim::{ALTERNATES_FILE, alternates_line, write_atomically};
+pub(crate) use self::shim::{ALTERNATES_FILE, alternates_line};
 pub use self::version::{GitRelease, PATCHED_RELEASES, is_patched, parse_git_version};
 // Shared with the indexer runner (`crate::cartography`), which confines and
 // watches its helper process the same way.
@@ -70,6 +72,18 @@ const DIFF_TREE_ARGS: [&str; 8] = [
     "--no-abbrev",
     "--no-ext-diff",
     "--no-textconv",
+];
+/// Switches of `log`: the files of each commit, and no program of the
+/// repository.
+const LOG_ARGS: [&str; 8] = [
+    "log",
+    "-z",
+    "--no-merges",
+    "--name-only",
+    "--no-renames",
+    "--no-ext-diff",
+    "--no-textconv",
+    "--no-show-signature",
 ];
 /// Largest `git version` output accepted.
 const MAX_VERSION_BYTES: usize = 256;
@@ -171,14 +185,13 @@ impl GitReader {
 
     /// The tree of `commit`.
     pub fn tree_of(&mut self, commit: ObjectId) -> Result<ObjectId, GitReadError> {
-        let header = self.with_batch(|batch| batch.info(Query::TreeOf(commit)))?;
-        match header {
+        self.with_batch(|batch| match batch.info(Query::TreeOf(commit))? {
             Some(header) if header.kind == KIND_TREE => Ok(header.id),
             _ => Err(GitReadError::NotFound {
                 id: commit,
                 expected: "commit",
             }),
-        }
+        })
     }
 
     /// The bytes of `blob`, unless it is larger than [`MAX_BLOB_BYTES`].
@@ -224,9 +237,29 @@ impl GitReader {
     /// changed, newest first. Merges and the first commit are left out: they
     /// change everything at once.
     pub fn history(&mut self, commit: ObjectId) -> Result<Vec<TreeDiff>, GitReadError> {
+        self.changes_of(&[commit.as_str()])
+    }
+
+    /// What each commit after `start`, up to `tip`, changed, newest first.
+    /// Behind a merge only the first parent counts.
+    pub fn history_since(
+        &mut self,
+        start: ObjectId,
+        tip: ObjectId,
+    ) -> Result<Vec<TreeDiff>, GitReadError> {
+        let not_start = format!("^{start}");
+        self.changes_of(&["--first-parent", tip.as_str(), &not_start])
+    }
+
+    /// What each commit that `rev-list` answers for `which` changed. Merges
+    /// are left out.
+    fn changes_of(&mut self, which: &[&str]) -> Result<Vec<TreeDiff>, GitReadError> {
         let count = format!("--max-count={MAX_HISTORY_COMMITS}");
-        let args = ["rev-list", "--no-merges", &count, commit.as_str()];
+        let args = [&["rev-list", "--no-merges", &count], which].concat();
         let commits = self.run("rev-list", &args)?;
+        if commits.is_empty() {
+            return Ok(Vec::new());
+        }
         // Only ids of git's own go back to it.
         for id in commits
             .split(|&byte| byte == b'\n')
@@ -245,6 +278,21 @@ impl GitReader {
         Ok(listing::parse_history(&output)?)
     }
 
+    /// The commits after `old` up to `new`, newest first, at most
+    /// [`MAX_HISTORY_COMMITS`]. Merges are left out: they repeat what others
+    /// did.
+    pub fn titles(
+        &mut self,
+        old: ObjectId,
+        new: ObjectId,
+    ) -> Result<Vec<TitledCommit>, GitReadError> {
+        let count = format!("--max-count={MAX_HISTORY_COMMITS}");
+        let format = format!("--format=%x{:02x}%s", listing::TITLE_MARKER);
+        let range = format!("{old}..{new}");
+        let args = [&LOG_ARGS[..], &[&count, &format, &range]].concat();
+        Ok(listing::parse_titles(&self.run("log", &args)?)?)
+    }
+
     fn run(&self, name: &'static str, args: &[&str]) -> Result<Vec<u8>, GitReadError> {
         oneshot::run(
             self.sandbox.command(args),
@@ -254,11 +302,29 @@ impl GitReader {
         )
     }
 
-    /// Runs `read` on the batch process, starting it when needed; drops it
-    /// after any error so the next read starts a fresh one.
+    /// Runs `read` on the batch process, starting it when needed.
+    ///
+    /// The process keeps the directories it started with. When the project
+    /// was cloned again in the same place, it finds nothing there, so an
+    /// object that an older process lacks is looked up once more in a new one.
     fn with_batch<T>(
         &mut self,
-        read: impl FnOnce(&mut BatchProcess) -> Result<T, GitReadError>,
+        read: impl Fn(&mut BatchProcess) -> Result<T, GitReadError>,
+    ) -> Result<T, GitReadError> {
+        let is_older = self.batch.is_some();
+        let result = self.try_batch(&read);
+        if is_older && matches!(result, Err(GitReadError::NotFound { .. })) {
+            self.batch = None;
+            return self.try_batch(&read);
+        }
+        result
+    }
+
+    /// Runs `read` once; drops the process after any error but a missing
+    /// object, so the next read starts a fresh one.
+    fn try_batch<T>(
+        &mut self,
+        read: impl Fn(&mut BatchProcess) -> Result<T, GitReadError>,
     ) -> Result<T, GitReadError> {
         let mut batch = match self.batch.take() {
             Some(batch) => batch,
@@ -273,6 +339,56 @@ impl GitReader {
             self.batch = Some(batch);
         }
         result
+    }
+}
+
+/// Read-only access to a repository's git objects, implemented by both an
+/// unpooled [`GitReader`] and a pooled [`SharedReader`].
+pub(crate) trait ObjectReader {
+    fn tree_of(&mut self, commit: ObjectId) -> Result<ObjectId, GitReadError>;
+    fn read_blob(&mut self, blob: ObjectId) -> Result<BlobRead, GitReadError>;
+    fn list_tree(&mut self, tree: ObjectId) -> Result<TreeListing, GitReadError>;
+    fn changed_files(&mut self, old: ObjectId, new: ObjectId) -> Result<TreeDiff, GitReadError>;
+    fn history(&mut self, commit: ObjectId) -> Result<Vec<TreeDiff>, GitReadError>;
+    fn history_since(
+        &mut self,
+        start: ObjectId,
+        tip: ObjectId,
+    ) -> Result<Vec<TreeDiff>, GitReadError>;
+    fn titles(&mut self, old: ObjectId, new: ObjectId) -> Result<Vec<TitledCommit>, GitReadError>;
+}
+
+impl ObjectReader for GitReader {
+    fn tree_of(&mut self, commit: ObjectId) -> Result<ObjectId, GitReadError> {
+        Self::tree_of(self, commit)
+    }
+
+    fn read_blob(&mut self, blob: ObjectId) -> Result<BlobRead, GitReadError> {
+        Self::read_blob(self, blob)
+    }
+
+    fn list_tree(&mut self, tree: ObjectId) -> Result<TreeListing, GitReadError> {
+        Self::list_tree(self, tree)
+    }
+
+    fn changed_files(&mut self, old: ObjectId, new: ObjectId) -> Result<TreeDiff, GitReadError> {
+        Self::changed_files(self, old, new)
+    }
+
+    fn history(&mut self, commit: ObjectId) -> Result<Vec<TreeDiff>, GitReadError> {
+        Self::history(self, commit)
+    }
+
+    fn history_since(
+        &mut self,
+        start: ObjectId,
+        tip: ObjectId,
+    ) -> Result<Vec<TreeDiff>, GitReadError> {
+        Self::history_since(self, start, tip)
+    }
+
+    fn titles(&mut self, old: ObjectId, new: ObjectId) -> Result<Vec<TitledCommit>, GitReadError> {
+        Self::titles(self, old, new)
     }
 }
 

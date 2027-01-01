@@ -14,7 +14,7 @@ use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
 use ruvi_harnessd::chats::messages::Block;
-use ruvi_harnessd::chats::{CHATS_DIR, Chat, ChatKey, Chats, WorksFor, now};
+use ruvi_harnessd::chats::{CHATS_DIR, Chat, ChatKey, Chats, Talk, WhyUnread, WorksFor, now};
 
 const REPO: &str = "/work/bench-chat";
 const CHAT_ID: &str = "claude-1";
@@ -135,8 +135,12 @@ fn create_chat(chats: &Chats) -> ChatKey {
         reviewed_test: false,
         model: None,
         unread: false,
+        why_unread: WhyUnread::default(),
         memory: 0,
         works_for: WorksFor::default(),
+        plan_task: None,
+        talk: Talk::default(),
+        opened: None,
     };
     let hold = chats.hold(&key).expect("hold");
     chats.store(&hold, &chat).expect("store");
@@ -152,6 +156,7 @@ fn build_workload() -> (Vec<Block>, Vec<Block>) {
             kind: "agent".to_owned(),
             text: format!("b{n:04}-{base_text}"),
             names: None,
+            at: None,
         })
         .collect();
     let updates: Vec<Block> = (0..UPDATE_CHURN as u64)
@@ -163,6 +168,7 @@ fn build_workload() -> (Vec<Block>, Vec<Block>) {
                 kind: "agent".to_owned(),
                 text: format!("u{i:04}-{base_text}"),
                 names: None,
+                at: None,
             }
         })
         .collect();

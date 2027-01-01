@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use crate::git_reader::ObjectId;
+use crate::git_reader::{ObjectId, ObjectReader};
 use crate::join::JoinOutcome;
 use crate::supervisor::{REVIEW_ERROR, RpcError, Supervisor, WORKTREE_ERROR, err_code};
 use crate::supervisor_join::Joiner;
@@ -49,7 +49,13 @@ impl Supervisor {
             start = if store.same_files(&start, &accepted.parent).map_err(git)? {
                 accepted.id
             } else {
-                self.add_accepted(store, &mut joiner, &start, &accepted)?
+                self.add_accepted(
+                    store,
+                    &mut joiner,
+                    || self.shared_store_reader(store),
+                    &start,
+                    &accepted,
+                )?
             };
         }
         ObjectId::parse(&start).map_err(err_code(REVIEW_ERROR))
@@ -57,10 +63,11 @@ impl Supervisor {
 
     /// Commits `start` with what `accepted` brought. A file that can't be
     /// joined stays as it is in `start`, and the review shows more of it.
-    fn add_accepted(
+    fn add_accepted<R: ObjectReader>(
         &self,
         store: &WorktreeStore,
-        joiner: &mut Option<Joiner>,
+        joiner: &mut Option<Joiner<R>>,
+        mut open_reader: impl FnMut() -> R,
         start: &str,
         accepted: &AcceptedCommit,
     ) -> Result<String, RpcError> {
@@ -76,11 +83,11 @@ impl Supervisor {
             }
             let joiner = match joiner {
                 Some(joiner) => joiner,
-                None => joiner.insert(self.joiner(self.object_reader(store)?)?),
+                None => joiner.insert(self.joiner(open_reader())?),
             };
             let [base, current, other] = file.sides().map(|side| side.as_ref().map(|s| s.blob));
             let current = joiner.read(current)?;
-            match joiner.join(&file.path, base, current, other)? {
+            match joiner.join(&file.path, base, &current, other)? {
                 JoinOutcome::Joined { text, .. } => draft.put(&file.path, file.mode(), &text),
                 JoinOutcome::Deleted => draft.remove(&file.path),
                 JoinOutcome::Held(_) => draft.keep_current(&file),

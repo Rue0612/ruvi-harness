@@ -6,20 +6,28 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
-use ruvi_harness_sandbox::{RunStop, Sandboxes};
+use ruvi_harness_sandbox::{ExecutionMode, RunStop, Sandboxes};
+use ruvi_harnessd::agent_shell_cargo::TurnMode;
 use ruvi_harnessd::agent_shell_cargo_zone::ZoneCCargo;
 use ruvi_harnessd::agent_shell_git::ZoneCGit;
-use ruvi_harnessd::agent_zone_c::{CommandConsole, CommandLeases, ZoneCCommand};
+use ruvi_harnessd::agent_zone_c::{Caller, CommandConsole, CommandLeases, ZoneCCommand};
+use ruvi_harnessd::allowed::requests::{AccessRequests, Who};
+use ruvi_harnessd::allowed::store::AllowedCommands;
+use ruvi_harnessd::allowed::tool::{AllowedCommandTool, AllowedIn, ZoneCAllowed};
 use ruvi_harnessd::config::HarnessConfig;
 use ruvi_harnessd::config_backends::BackendConfig;
+use ruvi_harnessd::config_tools::{InstalledTool, ToolRight};
 use ruvi_harnessd::git_reader::{GitReader, GitReaderSpec, ObjectId};
 use ruvi_harnessd::join::{ConfinedMergeFile, IndexerSymbolParser, LineMerger, SymbolParser};
+use ruvi_harnessd::line::Waiter;
+use ruvi_harnessd::quotas::LeaseKind;
 use ruvi_harnessd::shared::SharedDir;
 use ruvi_harnessd::sign_in::SignIn;
 use ruvi_harnessd::sign_in_start::SigningIn;
 use ruvi_harnessd::supervisor::Supervisor;
+use ruvi_harnessd::tool_plugins::{ToolPlugins, ZoneCTools};
 use ruvi_harnessd::worktrees::AgentGit;
 use serde_json::{Value, json};
 
@@ -58,6 +66,84 @@ pub fn command(place: &Place) {
     cargo.run(&["check".to_owned()]).unwrap();
 }
 
+/// A command that the user allowed, with a file it names. It has the home of
+/// Cargo, and otherwise only what a plain command has.
+pub fn allowed_command(place: &Place) {
+    let zone = Arc::new(console(place, "allowed"));
+    script(&zone.worktree.join("gen.sh"), "");
+    let store = AllowedCommands::new(&place.dir("allowed/data"));
+    let root = PathBuf::from("/project");
+    let project = AllowedIn {
+        store: store.clone(),
+        requests: AccessRequests::default(),
+        who: Who {
+            root: root.clone(),
+            agent: "claude-1".to_owned(),
+        },
+        worktree: zone.worktree.clone(),
+        asks: Arc::new(Nobody),
+    };
+    store
+        .allow(&root, "./gen.sh --all", &zone.worktree, SystemTime::now())
+        .unwrap();
+    let runner = ZoneCAllowed {
+        zone,
+        home: std::env::var_os("HOME").map(PathBuf::from),
+    };
+    let mode = Arc::new(TurnMode::default());
+    mode.set(ExecutionMode::Build);
+    AllowedCommandTool::new(project, Box::new(runner), mode)
+        .execute(&json!({ "command": "./gen.sh --all" }))
+        .unwrap();
+}
+
+/// A tool that the user added, with all that one can be allowed.
+pub fn added_tool(place: &Place) {
+    open_tool(place, "tool", &[ToolRight::Terminal, ToolRight::RunProject]);
+}
+
+pub fn added_tool_without_rights(place: &Place) {
+    open_tool(place, "bare-tool", &[]);
+}
+
+/// The tool only starts: it says nothing, so its call gets no answer.
+fn open_tool(place: &Place, name: &str, rights: &[ToolRight]) {
+    let program = place.dir(&format!("{name}/program")).join("tool");
+    script(&program, "");
+    let cargo = ZoneCCargo {
+        zone: Arc::new(console(place, name)),
+        target_dir: place.dir(name).join("target"),
+        home: std::env::var_os("HOME").map(PathBuf::from),
+        timeout: LIMIT,
+        incremental: true,
+    };
+    let tool = InstalledTool {
+        name: "tool".to_owned(),
+        definition: Value::Null,
+        program,
+        rights: rights.to_vec(),
+        idle: LIMIT,
+    };
+    let mode = Arc::new(TurnMode::default());
+    mode.set(ExecutionMode::Build);
+    let tools = ToolPlugins::new(vec![tool], Box::new(ZoneCTools(cargo)), mode);
+    let answer = tools.call("tool", &Value::Null).unwrap();
+    assert!(answer.unwrap_err().contains("gave no answer"));
+}
+
+/// What a tool draws in: the look of the user's terminal, and no project.
+pub fn picture(place: &Place) {
+    let program = place.dir("picture/program").join("tool");
+    script(&program, "");
+    let home = place.dir("picture/home");
+    for dir in [".config/alacritty", ".local/share/fonts", ".ssh"] {
+        fs::create_dir_all(home.join(dir)).unwrap();
+    }
+    let zone = console(place, "picture");
+    let drawn = zone.draw(&program, Some(&home), "x", &RunStop::default());
+    drawn.unwrap();
+}
+
 /// Every other command: Git, searches and edits of files get nothing kept and
 /// no home.
 pub fn plain_command(place: &Place) {
@@ -88,6 +174,7 @@ fn console(place: &Place, name: &str) -> ZoneCCommand {
         path_var,
         seq: AtomicU64::new(0),
         stop: RunStop::default(),
+        caller: Caller::Review,
     }
 }
 
@@ -227,7 +314,16 @@ fn install_driver(place: &Place) -> PathBuf {
 struct NoLimit;
 
 impl CommandLeases for NoLimit {
-    fn acquire(&self, _task_id: &str) -> Result<u64, String> {
+    fn wait(
+        &self,
+        kind: LeaseKind,
+        (task_id, _): (&str, bool),
+        _who: &dyn Waiter,
+    ) -> Result<u64, String> {
+        self.acquire(kind, task_id)
+    }
+
+    fn acquire(&self, _kind: LeaseKind, _task_id: &str) -> Result<u64, String> {
         Ok(1)
     }
 
@@ -312,4 +408,11 @@ fn call(supervisor: &Supervisor, method: &str, params: &Value) -> Result<Value, 
         Some(error) => Err(error["message"].to_string()),
         None => Ok(answer["result"].clone()),
     }
+}
+
+/// Nothing changes here, so nobody is asked.
+struct Nobody;
+
+impl ruvi_harnessd::allowed::request_tool::AskAccess for Nobody {
+    fn ask(&self, _: collective::team::Call) {}
 }

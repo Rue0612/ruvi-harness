@@ -12,7 +12,6 @@ use crate::mode::span;
 
 /// Columns of the names of an account's facts, and of an agent's.
 const NAME_COLUMNS: usize = 15;
-/// Most columns of a line of an address, which the window doesn't wrap.
 /// Most columns of a path, and the parts of a longer one that stay.
 const PATH_COLUMNS: usize = 50;
 const PATH_START: usize = 4;
@@ -95,6 +94,8 @@ pub enum Page {
     Code(usize, Browser),
     /// The code was sent.
     Checking(usize),
+    /// Waiting for the provider's program to sign out that one.
+    SigningOut(usize),
 }
 
 /// What `<CR>` on a line does.
@@ -109,6 +110,8 @@ pub enum Row {
     Copy,
     /// Signs in with a code in place of the browser's answer.
     PasteCode(usize),
+    /// Returns to the list of agents.
+    Back,
     /// Closes the window, which also cancels.
     Close,
     SignOut(usize),
@@ -188,12 +191,14 @@ pub fn screen(
     address: Option<&str>,
 ) -> Screen {
     let one = |at: usize| agents.get(at);
+    let many = agents.len() > 1;
     let shown = match page {
         Page::Agents => None,
-        Page::Agent(at) => one(*at).map(|one| agent(one, *at, problem, cols)),
+        Page::Agent(at) => one(*at).map(|one| agent(one, *at, many, problem, cols)),
         Page::Waiting(at, browser) => one(*at).map(|one| waiting(one, *at, browser, cols, address)),
         Page::Code(at, browser) => one(*at).map(|one| code(one, browser, problem, cols, address)),
         Page::Checking(at) => one(*at).map(|one| checking(one, cols)),
+        Page::SigningOut(at) => one(*at).map(|one| signing_out(one, cols)),
     };
     shown.unwrap_or_else(|| list(agents, cols))
 }
@@ -212,11 +217,11 @@ fn list(agents: &[SignIn], cols: Option<u16>) -> Screen {
     screen
 }
 
-fn agent(one: &SignIn, at: usize, problem: Option<&str>, cols: Option<u16>) -> Screen {
+fn agent(one: &SignIn, at: usize, many: bool, problem: Option<&str>, cols: Option<u16>) -> Screen {
     let name = clean(&one.name);
     let problem = problem.or(one.problem.as_deref());
     if let Some(account) = &one.account {
-        return signed_in(one, account, at, problem, cols);
+        return signed_in(one, account, at, many, problem, cols);
     }
     let mut screen = Screen::new(format!("Set up {name} for the agents"), cols);
     if let Some(problem) = problem {
@@ -224,6 +229,9 @@ fn agent(one: &SignIn, at: usize, problem: Option<&str>, cols: Option<u16>) -> S
     }
     if let Some(sites) = &one.missing {
         missing(&mut screen, one, sites);
+        if many {
+            screen.choice("Back", Row::Back);
+        }
         screen.choice("Close", Row::Close);
         return screen;
     }
@@ -233,6 +241,9 @@ fn agent(one: &SignIn, at: usize, problem: Option<&str>, cols: Option<u16>) -> S
     screen.blank();
     never_sees(&mut screen, one);
     screen.choice(format!("Sign in with your {name} plan"), Row::Start(at));
+    if many {
+        screen.choice("Back", Row::Back);
+    }
     screen.choice("Not now", Row::Close);
     screen
 }
@@ -378,10 +389,20 @@ fn checking(one: &SignIn, cols: Option<u16>) -> Screen {
     screen
 }
 
+fn signing_out(one: &SignIn, cols: Option<u16>) -> Screen {
+    let (name, program) = (clean(&one.name), clean(&one.program));
+    let mut screen = Screen::new(format!("Sign out of {name}"), cols);
+    screen.text(format!("Signing out of {name}…"), Style::Warn);
+    screen.blank();
+    screen.text(format!("Waiting for {program} to finish."), Style::Muted);
+    screen
+}
+
 fn signed_in(
     one: &SignIn,
     account: &Account,
     at: usize,
+    many: bool,
     problem: Option<&str>,
     cols: Option<u16>,
 ) -> Screen {
@@ -395,7 +416,7 @@ fn signed_in(
         screen.fact("Plan", &format!("{name} {}", capitalized(&clean(plan))));
     }
     if let Some(ends) = &account.ends_at {
-        screen.fact("Sign-in ends", &clean(ends));
+        screen.fact("Sign-in ends", day_of(&clean(ends)));
     }
     screen.fact("Used by", "the agents of Ruvi only");
     screen.fact("Kept by", &program);
@@ -406,6 +427,10 @@ fn signed_in(
     screen.blank();
     screen.choice("Sign in with another account", Row::Start(at));
     screen.choice("Sign out", Row::SignOut(at));
+    if many {
+        screen.choice("Back", Row::Back);
+    }
+    screen.choice("Close", Row::Close);
     screen
 }
 
@@ -429,6 +454,12 @@ fn short(path: &Path, columns: usize) -> String {
     }
     let (start, end) = (&parts[..PATH_START], &parts[parts.len() - PATH_END..]);
     format!("{}/…/{}", start.join("/"), end.join("/"))
+}
+
+/// The day of `moment`, a date that may have a time after it, as in
+/// `2027-06-01T00:00:00Z`.
+fn day_of(moment: &str) -> &str {
+    moment.split_once('T').map_or(moment, |(day, _)| day)
 }
 
 #[cfg(test)]

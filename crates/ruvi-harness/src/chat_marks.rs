@@ -59,6 +59,7 @@ impl Mark {
             ChatBlockKind::Permission => "a question about a tool you asked to run",
             ChatBlockKind::Notice => "a note from the harness",
             ChatBlockKind::Warning => "a warning from the harness",
+            ChatBlockKind::Task | ChatBlockKind::Subtask => "an agent you opened",
         };
         name.to_owned()
     }

@@ -6,13 +6,18 @@ use std::fs;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::os::unix::fs::PermissionsExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::thread;
+use std::time::{Duration, Instant};
 
+use ruvi_harnessd::config::HarnessConfig;
+use ruvi_harnessd::config_agents::AgentConfig;
 use ruvi_harnessd::config_backends::BackendConfig;
 use ruvi_harnessd::shared::SharedDir;
 use ruvi_harnessd::sign_in::{Account, SignIn};
 use ruvi_harnessd::sign_in_start::{SigningIn, StartError};
+use ruvi_harnessd::supervisor::Supervisor;
+use ruvi_harnessd::trusted_config::HARNESS_PLUGIN_NAME;
 use serde_json::json;
 
 mod service;
@@ -203,4 +208,177 @@ fn a_site_the_user_did_not_list_is_named() {
     };
     assert!(problem.contains(LOGIN_HOST), "{problem}");
     assert!(problem.contains("`sites = "), "{problem}");
+}
+
+fn write_executable(path: &Path, body: &str) {
+    fs::write(path, body).unwrap();
+    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+#[test]
+fn blocked_probe_on_agent_a_does_not_delay_agent_b() {
+    if !service::is_there("sign_in_zone") {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let (bin, data) = (tmp.path().join("bin"), tmp.path().join("data"));
+    fs::create_dir(&bin).unwrap();
+    let driver_a = bin.join("driver-a");
+    let driver_b = bin.join("driver-b");
+    write_executable(
+        &driver_a,
+        r#"#!/bin/sh
+touch "$TOOL_DIR/entered"
+i=0
+while [ ! -f "$TOOL_DIR/release" ] && [ "$i" -lt 100 ]; do
+  sleep 0.05
+  i=$((i + 1))
+done
+echo '{"account":{"name":"alpha","plan":null,"endsAt":null}}'
+"#,
+    );
+    write_executable(
+        &driver_b,
+        "#!/bin/sh\necho '{\"account\":{\"name\":\"beta\",\"plan\":null,\"endsAt\":null}}'\n",
+    );
+
+    let shared = SharedDir::new(&tmp.path().join("shared"));
+    let cfg_a = config(&driver_a, tmp.path(), &[LOGIN_HOST]);
+    let cfg_b = config(&driver_b, tmp.path(), &[LOGIN_HOST]);
+    let sign_in_a = SignIn::new(&shared, &data, "alpha", &cfg_a, Path::new(DAEMON)).unwrap();
+    let sign_in_b = SignIn::new(&shared, &data, "beta", &cfg_b, Path::new(DAEMON)).unwrap();
+
+    thread::scope(|scope| {
+        let handle = scope.spawn(|| sign_in_a.account());
+        let entered = sign_in_a.kept().join("entered");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !entered.exists() {
+            assert!(Instant::now() < deadline, "agent A probe did not start");
+            thread::sleep(Duration::from_millis(20));
+        }
+
+        let b_account = sign_in_b.account().unwrap().unwrap();
+        assert_eq!(b_account.name.as_deref(), Some("beta"));
+
+        fs::write(sign_in_a.kept().join("release"), "go").unwrap();
+        let a_account = handle.join().unwrap().unwrap().unwrap();
+        assert_eq!(a_account.name.as_deref(), Some("alpha"));
+    });
+}
+
+#[test]
+fn concurrent_probes_for_same_agent_serialize() {
+    if !service::is_there("sign_in_zone") {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let (bin, data) = (tmp.path().join("bin"), tmp.path().join("data"));
+    fs::create_dir(&bin).unwrap();
+    let driver = bin.join("driver");
+    write_executable(
+        &driver,
+        r#"#!/bin/sh
+mkdir "$TOOL_DIR/in-flight" || exit 11
+sleep 0.15
+rmdir "$TOOL_DIR/in-flight"
+echo '{"account":{"name":"serial","plan":null,"endsAt":null}}'
+"#,
+    );
+
+    let shared = SharedDir::new(&tmp.path().join("shared"));
+    let cfg = config(&driver, tmp.path(), &[LOGIN_HOST]);
+    let sign_in = SignIn::new(&shared, &data, "serial", &cfg, Path::new(DAEMON)).unwrap();
+
+    thread::scope(|scope| {
+        let first = scope.spawn(|| sign_in.account());
+        let second = scope.spawn(|| sign_in.account());
+        assert_eq!(
+            first.join().unwrap().unwrap().unwrap().name.as_deref(),
+            Some("serial")
+        );
+        assert_eq!(
+            second.join().unwrap().unwrap().unwrap().name.as_deref(),
+            Some("serial")
+        );
+    });
+}
+
+#[test]
+fn sign_in_list_probes_agents_in_parallel_and_preserves_order() {
+    if !service::is_there("sign_in_zone") {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let sidecars = tmp.path().join("sidecars");
+    let mut harness_config = HarnessConfig::default();
+
+    for id in ["gamma", "alpha", "beta"] {
+        let dir = sidecars.join(HARNESS_PLUGIN_NAME).join(id);
+        fs::create_dir_all(dir.join("source")).unwrap();
+        fs::create_dir_all(dir.join("bin")).unwrap();
+        let url = format!("https://example.invalid/{id}");
+        fs::write(
+            dir.join("installed.toml"),
+            format!("url = \"{url}\"\nexecutable = \"driver\"\n"),
+        )
+        .unwrap();
+        fs::write(
+            dir.join("source/ruvi-sidecar.toml"),
+            format!(
+                "[driver.sign_in]\n\
+                 name = \"{id}\"\n\
+                 program = \"{id} CLI\"\n\
+                 dir_env = \"TOOL_DIR\"\n\
+                 file = \"login\"\n\
+                 target = \".tool/login\"\n\
+                 hosts = [\"{LOGIN_HOST}\"]\n"
+            ),
+        )
+        .unwrap();
+        write_executable(
+            &dir.join("bin/driver"),
+            &format!(
+                "#!/bin/sh\nsleep 0.4\necho '{{\"account\":{{\"name\":\"{id}\",\"plan\":null,\"endsAt\":null}}}}'\n"
+            ),
+        );
+        let agent: AgentConfig = serde_json::from_value(json!({
+            "kind": "driver",
+            "url": url,
+            "version": "0.1",
+            "sites": [LOGIN_HOST],
+        }))
+        .unwrap();
+        harness_config.agents.insert(id.to_owned(), agent);
+    }
+
+    let supervisor = Supervisor::with_config(tmp.path().join("data"), harness_config)
+        .with_sidecars_dir(sidecars)
+        .with_own_program(PathBuf::from(DAEMON));
+
+    let start = Instant::now();
+    let reply = supervisor
+        .handle_request(&json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "sign_in/list",
+            "params": {},
+        }))
+        .unwrap();
+    let elapsed = start.elapsed();
+
+    assert!(
+        elapsed < Duration::from_millis(1000),
+        "expected parallel sign_in/list (<1000ms for three 400ms probes), got {elapsed:?}"
+    );
+    let sign_ins = reply["result"]["signIns"].as_array().unwrap();
+    let ids: Vec<&str> = sign_ins
+        .iter()
+        .map(|entry| entry["agent"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, ["alpha", "beta", "gamma"]);
+    let names: Vec<&str> = sign_ins
+        .iter()
+        .map(|entry| entry["account"]["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["alpha", "beta", "gamma"]);
 }

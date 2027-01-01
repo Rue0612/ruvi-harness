@@ -21,7 +21,16 @@ pub(crate) fn view_key(key: impl Into<String>, action: &str, desc: &str) -> View
         key: key.into(),
         action: action.to_owned(),
         desc: desc.to_owned(),
+        reads: false,
     }
+}
+
+/// The lines of a window the cursor may stop on: those whose row does
+/// something (`View::selectable`).
+#[must_use]
+pub(crate) fn choices<T>(rows: &[T], only_text: impl Fn(&T) -> bool) -> Vec<usize> {
+    let does = rows.iter().enumerate().filter(|(_, row)| !only_text(row));
+    does.map(|(line, _)| line).collect()
 }
 
 /// What the box sends for the key that switches the mode.

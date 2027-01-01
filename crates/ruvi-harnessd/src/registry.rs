@@ -19,9 +19,13 @@ use sha2::{Digest, Sha256};
 
 use crate::git::{Git, GitError};
 use crate::git_config::ProgramSetting;
+use crate::worktrees::MAX_FILE_NAME_BYTES;
 
 /// Number of leading SHA-256 digest bytes encoded in canonical `repo_id`s.
 const REPO_ID_HASH_BYTES: usize = 8;
+/// Most characters of a repository's name in its `repo_id`, which also names
+/// a directory: `-` and the hash in hex fit after it.
+const MAX_REPO_ID_NAME: usize = MAX_FILE_NAME_BYTES - 1 - 2 * REPO_ID_HASH_BYTES;
 /// Required directory name of a non-bare repository's shared git directory.
 const DOT_GIT: &str = ".git";
 
@@ -48,6 +52,7 @@ impl RepoIdentity {
             .map_err(|err| match err {
                 GitError::Failed { .. } => RegistryError::NotAGitRepo(path.to_path_buf()),
                 GitError::Refused(setting) => RegistryError::Refused(setting),
+                late @ GitError::Late { .. } => RegistryError::Late(late),
             })?;
         let common_path = PathBuf::from(common);
         let common_dir = fs::canonicalize(&common_path).unwrap_or(common_path);
@@ -73,6 +78,7 @@ fn canonical_repo_id(repo_root: &Path, common_dir: &Path) -> String {
         .unwrap_or_default()
         .chars()
         .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+        .take(MAX_REPO_ID_NAME)
         .collect();
     let digest = Sha256::digest(common_dir.as_os_str().as_encoded_bytes());
     let hash = digest[..REPO_ID_HASH_BYTES]
@@ -168,6 +174,9 @@ pub enum RegistryError {
     /// The repository's config names a program, so no git command runs there.
     #[error(transparent)]
     Refused(ProgramSetting),
+    /// Git did not end in time, so nobody knows whose the path is.
+    #[error(transparent)]
+    Late(GitError),
 }
 
 /// In-memory M:N `Task <-> Repository` & `RepoCollective` coordinator.
