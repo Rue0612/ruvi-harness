@@ -8,6 +8,7 @@ use ruvi_plugin_sdk::protocol::{
 use ruvi_plugin_sdk::tokio::host::Host;
 use serde_json::{Value, json};
 
+use super::asks::agent_of;
 use super::held::After;
 use super::{Chats, Target};
 use crate::chat_feed::Feed;
@@ -68,6 +69,7 @@ impl Chats {
         let _ = tokio::task::spawn_blocking(move || shown.wait_shown()).await;
         let tab = TabRef(feed.tab());
         let card = card(asks, ChatBlockRef { tab, block });
+        let _listed = self.questions.in_chat(agent_of(target), TITLE);
         let answer = host.request::<_, UiConfirmResult>(methods::UI_CONFIRM, &card);
         let says_yes = answer
             .await
