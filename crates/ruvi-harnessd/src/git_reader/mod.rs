@@ -46,9 +46,9 @@ pub use self::object_id::{InvalidObjectId, OBJECT_ID_HEX_LEN, ObjectId};
 pub use self::shim::ShimError;
 pub(crate) use self::shim::{ALTERNATES_FILE, alternates_line};
 pub use self::version::{GitRelease, PATCHED_RELEASES, is_patched, parse_git_version};
-// Shared with the indexer runner (`crate::cartography`), which confines and
-// watches its helper process the same way.
-pub(crate) use self::confine::{env_of, is_executable_file};
+// Shared with sibling confined runners (`crate::cartography` and `crate::join`),
+// which confine and watch their helper processes the same way.
+pub(crate) use self::confine::{ConfinedGitRequest, confined_git_request, is_executable_file};
 #[cfg(test)]
 pub(crate) use self::pool::ReaderPool;
 pub(crate) use self::pool::{SharedGitReaders, SharedReader};

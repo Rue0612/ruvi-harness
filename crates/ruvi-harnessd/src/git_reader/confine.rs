@@ -31,8 +31,8 @@ const SAFETY_ARGS: &[&str] = &[
     "-c",
     "core.attributesFile=/dev/null",
 ];
-/// The only environment of a reader process (after `env_clear`).
-const READER_ENV: &[(&str, &str)] = &[
+/// The only baseline environment of a confined git process (after `env_clear`).
+const CONFINED_GIT_ENV: &[(&str, &str)] = &[
     ("GIT_CONFIG_NOSYSTEM", "1"),
     ("GIT_CONFIG_GLOBAL", NO_GLOBAL_CONFIG),
     ("GIT_ATTR_NOSYSTEM", "1"),
@@ -42,6 +42,62 @@ const READER_ENV: &[(&str, &str)] = &[
 ];
 /// Prefix of the option that names the git directory.
 const GIT_DIR_OPTION: &str = "--git-dir=";
+
+/// Caller-specific parameters for [`confined_git_request`].
+pub(crate) struct ConfinedGitRequest<'a> {
+    /// Absolute path of `git`.
+    pub(crate) git: &'a Path,
+    /// Working directory inside the sandbox.
+    pub(crate) working_dir: &'a Path,
+    /// Arguments placed before the shared Git safety switches (for example `--git-dir=<shim>`).
+    pub(crate) leading_args: &'a [OsString],
+    /// Arguments placed after the shared Git safety switches.
+    pub(crate) trailing_args: &'a [&'a str],
+    /// Caller-specific read paths appended after system and device read paths.
+    pub(crate) extra_read: Vec<PathBuf>,
+    /// Caller-specific environment pairs appended after the baseline environment.
+    pub(crate) extra_env: &'a [(&'a str, &'a str)],
+    /// CPU-second limit for the confined Git process.
+    pub(crate) cpu_secs: u64,
+}
+
+/// Builds a baseline confined `git` [`SandboxRequest`] with shared safety
+/// switches, environment, filesystem rules, no network, and resource limits.
+#[must_use]
+pub(crate) fn confined_git_request(spec: ConfinedGitRequest<'_>) -> SandboxRequest {
+    let paths = |list: &[&str]| list.iter().map(PathBuf::from).collect::<Vec<_>>();
+    let mut read = paths(SYSTEM_READ_DIRS);
+    read.extend(paths(DEVICE_READ_PATHS));
+    read.extend(spec.extra_read);
+    let mut execute = paths(LOADER_DIRS);
+    execute.push(spec.git.to_path_buf());
+    let mut args = spec.leading_args.to_vec();
+    args.extend(
+        SAFETY_ARGS
+            .iter()
+            .chain(spec.trailing_args)
+            .map(OsString::from),
+    );
+    let mut env = env_of(CONFINED_GIT_ENV);
+    env.extend(env_of(spec.extra_env));
+    SandboxRequest {
+        program: spec.git.as_os_str().to_os_string(),
+        args,
+        env,
+        working_dir: spec.working_dir.to_path_buf(),
+        read,
+        write: paths(DEVICE_WRITE_PATHS),
+        execute,
+        mounts: BTreeMap::new(),
+        network: Network::None,
+        terminals: false,
+        limits: ResourceLimits {
+            cpu_secs: Some(spec.cpu_secs),
+            nofile: Some(DEFAULT_CONSOLE_NOFILE),
+            ..ResourceLimits::default()
+        },
+    }
+}
 
 /// Where and how reader processes run.
 #[derive(Clone, Debug)]
@@ -65,39 +121,25 @@ impl ReaderSandbox {
 
     /// What that process may see and do.
     fn request(&self, args: &[&str]) -> SandboxRequest {
-        let paths = |list: &[&str]| list.iter().map(PathBuf::from).collect::<Vec<_>>();
-        let mut read = paths(SYSTEM_READ_DIRS);
-        read.extend(paths(DEVICE_READ_PATHS));
-        read.push(self.shim.clone());
-        read.extend(self.objects.iter().cloned());
-        let mut execute = paths(LOADER_DIRS);
-        execute.push(self.git.clone());
         let mut git_dir = OsString::from(GIT_DIR_OPTION);
         git_dir.push(&self.shim);
-        let mut git_args = vec![git_dir];
-        git_args.extend(SAFETY_ARGS.iter().chain(args).map(OsString::from));
-        SandboxRequest {
-            program: self.git.clone().into_os_string(),
-            args: git_args,
-            env: env_of(READER_ENV),
-            working_dir: self.shim.clone(),
-            read,
-            write: paths(DEVICE_WRITE_PATHS),
-            execute,
-            mounts: BTreeMap::new(),
-            network: Network::None,
-            terminals: false,
-            limits: ResourceLimits {
-                cpu_secs: Some(READER_CPU_SECS),
-                nofile: Some(DEFAULT_CONSOLE_NOFILE),
-                ..ResourceLimits::default()
-            },
-        }
+        let mut extra_read = Vec::with_capacity(1 + self.objects.len());
+        extra_read.push(self.shim.clone());
+        extra_read.extend(self.objects.iter().cloned());
+        confined_git_request(ConfinedGitRequest {
+            git: &self.git,
+            working_dir: &self.shim,
+            leading_args: &[git_dir],
+            trailing_args: args,
+            extra_read,
+            extra_env: &[],
+            cpu_secs: READER_CPU_SECS,
+        })
     }
 }
 
 /// `vars` as the environment of a sandbox.
-pub(crate) fn env_of(vars: &[(&str, &str)]) -> Vec<(OsString, OsString)> {
+fn env_of(vars: &[(&str, &str)]) -> Vec<(OsString, OsString)> {
     let owned = |(name, value): &(&str, &str)| (name.into(), value.into());
     vars.iter().map(owned).collect()
 }
