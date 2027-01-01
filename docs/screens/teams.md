@@ -32,7 +32,7 @@ After the yes, the Ruvi of the other project has the team in its pending list, a
 
 ![The shared team in the pending list of the other Ruvi](https://raw.githubusercontent.com/Rue0612/ruvi-media/1c5cb94637f8ee43f67160864cab9f023417be43/ruvi-harness/team-of-two-projects/pending.png)
 
-Opened, it asks on this screen. A new team has the name that the other one has, or `<name> of <project>` when there is one of that name here. `Use one of these` is there only when the project has a team. The choice changes the draft, and counts after `y`.
+Opened, it asks on this screen. A new team has the name that the other one has, or `<name> of <project>` when there is one of that name here. `Use one of these` is there only when the project has a team. The choice changes the draft, and counts after `y`. So far it only joins the two teams, and the question says so. The picture is from before that text: its first two lines are older.
 
 ![The question on the screen of the other Ruvi](https://raw.githubusercontent.com/Rue0612/ruvi-media/1c5cb94637f8ee43f67160864cab9f023417be43/ruvi-harness/team-of-two-projects/asked.png)
 

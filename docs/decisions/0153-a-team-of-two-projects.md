@@ -46,6 +46,6 @@ Accepted by Rue, 2027-01-01: the look on 2026-12-31, and how it works on this da
 
 **Steps:**
 1. A team keeps its other project. Done.
-2. The screen of the teams sets it, and the other Ruvi asks to join. Done, see below.
-3. The plan has the part for the other project, and the other Ruvi asks to start its half.
-4. The team on the map.
+2. The screen of the teams sets it, and the other Ruvi asks to join. Done, see above. Until the next step this only joins the two teams, and its question says so: each goal stays in one project.
+3. The plan has the part for the other project, and the other Ruvi asks to start its half. Not built.
+4. The team on the map. Not built.
