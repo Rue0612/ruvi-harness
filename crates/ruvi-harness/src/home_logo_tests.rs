@@ -98,3 +98,63 @@ fn the_mark_builds_itself_with_the_name() {
     }
     assert_eq!(marks.last(), Some(&Mark::new(true, Big::Whole)));
 }
+
+/// WCAG 2.2 SC 2.2.2 (Techniques G11 / G152): default animation lasts at most
+/// 5 seconds.
+#[test]
+fn default_animation_fits_within_five_seconds() {
+    let default_frames = frames(&HomeConfig::default());
+    let total: Duration = default_frames.iter().map(|f| f.lasts).sum();
+    assert!(total <= Duration::from_secs(5), "total duration: {total:?}");
+
+    let full = frames_with_env(&HomeConfig::default(), None, None);
+    let full_total: Duration = full.iter().map(|f| f.lasts).sum();
+    assert_eq!(full_total, Duration::from_millis(4_620));
+}
+
+/// `REDUCED_MOTION` (non-zero) and `NO_COLOR` (non-empty) skip the animation
+/// and return only the final static lit frame.
+#[test]
+fn reduced_motion_and_no_color_return_only_the_final_frame() {
+    let config = HomeConfig::default();
+    let expected = frames_with_env(
+        &HomeConfig {
+            animation: false,
+            ..config
+        },
+        None,
+        None,
+    );
+    assert_eq!(expected.len(), 1);
+    assert_eq!(expected[0].lasts, Duration::ZERO);
+
+    for (reduced_motion, no_color) in [
+        (Some("1"), None),
+        (Some("true"), None),
+        (Some("yes"), None),
+        (None, Some("1")),
+        (None, Some("true")),
+        (Some("1"), Some("1")),
+    ] {
+        let got = frames_with_env(&config, reduced_motion, no_color);
+        assert_eq!(
+            got, expected,
+            "REDUCED_MOTION={reduced_motion:?}, NO_COLOR={no_color:?}"
+        );
+    }
+
+    for (reduced_motion, no_color) in [
+        (None, None),
+        (Some(""), None),
+        (Some("0"), None),
+        (Some(" 0 "), None),
+        (None, Some("")),
+        (Some("0"), Some("")),
+    ] {
+        let got = frames_with_env(&config, reduced_motion, no_color);
+        assert!(
+            got.len() > 1,
+            "REDUCED_MOTION={reduced_motion:?}, NO_COLOR={no_color:?}"
+        );
+    }
+}

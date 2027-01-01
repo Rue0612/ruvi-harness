@@ -16,7 +16,7 @@ use ruvi_plugin_sdk::protocol::{
 };
 use ruvi_plugin_sdk::tokio::host::{Host, HostError};
 use serde_json::Value;
-use tokio::sync::mpsc;
+use tokio::sync::{Notify, mpsc};
 
 use crate::chat::{Chats, Start};
 pub use crate::home_facts::Place;
@@ -59,11 +59,13 @@ const OLD_RUVI: &str = "this Ruvi has no home tab (Ruvi decision 0041); update i
 
 /// What the open home shows.
 pub(crate) struct State {
-    tab: u64,
+    pub(crate) tab: u64,
     /// The text box, once it is open.
     input: Option<u64>,
     /// Goes to the task that sends every update, in order.
     updates: mpsc::UnboundedSender<HomeUpdateParams>,
+    /// Stops an active logo animation and settles it on the final frame.
+    pub(crate) stop_animation: Arc<Notify>,
     keys: KeysConfig,
     /// The logo, as the animation left it.
     pub(crate) frame: Frame,
@@ -172,7 +174,7 @@ pub struct Home {
 }
 
 impl Home {
-    fn lock(&self) -> MutexGuard<'_, Option<State>> {
+    pub(crate) fn lock(&self) -> MutexGuard<'_, Option<State>> {
         // A panic while holding the lock leaves the state usable.
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -221,8 +223,8 @@ impl Home {
             if opened.is_err() {
                 self.lock().take_if(|s| s.tab == tab);
             }
-            opened?;
-            tokio::spawn(self.clone().animate(tab, frames));
+            let stop = opened?;
+            tokio::spawn(self.clone().animate(tab, frames, stop));
         }
         let home = self.clone();
         tokio::spawn(async move {
@@ -273,12 +275,14 @@ impl Home {
         (tab, about): (u64, About),
         config: &HarnessConfig,
         frames: &[Frame],
-    ) -> Result<(), HostError> {
+    ) -> Result<Arc<Notify>, HostError> {
         let (updates, rx) = mpsc::unbounded_channel();
+        let stop = Arc::new(Notify::new());
         let state = State {
             tab,
             input: None,
             updates,
+            stop_animation: Arc::clone(&stop),
             keys: config.keys.clone(),
             frame: frames.first().cloned().unwrap_or_default(),
             agents: None,
@@ -324,7 +328,7 @@ impl Home {
             state.input = Some(input);
         }
         tokio::spawn(send_updates(host.clone(), rx));
-        Ok(())
+        Ok(stop)
     }
 
     /// Takes a `ui/input/key`. Returns whether the box was the home's.
@@ -332,20 +336,26 @@ impl Home {
         let Some((tab, action)) = self.key_of(params) else {
             return false;
         };
-        self.change(tab, |state| match action.as_str() {
-            SWITCH_MODE => state.mode = state.mode.switched(),
-            SWITCH_AGENT => {
-                let count = state.agents.as_ref().map_or(0, Vec::len).max(1);
-                state.agent = (state.agent + 1) % count;
+        self.change(tab, |state| {
+            state.stop_animation.notify_one();
+            match action.as_str() {
+                SWITCH_MODE => state.mode = state.mode.switched(),
+                SWITCH_AGENT => {
+                    let count = state.agents.as_ref().map_or(0, Vec::len).max(1);
+                    state.agent = (state.agent + 1) % count;
+                }
+                _ => {}
             }
-            _ => {}
         })
     }
 
     /// Whether a `ui/input/key` of the home asks for the saved chats.
     pub fn asks_chats(&self, params: &Value) -> bool {
-        self.key_of(params)
-            .is_some_and(|(_, action)| action == CHATS)
+        let Some((tab, _)) = self.key_of(params).filter(|(_, action)| action == CHATS) else {
+            return false;
+        };
+        self.stop_animation(tab);
+        true
     }
 
     /// The home's tab and what the key in its box does.
@@ -364,7 +374,9 @@ impl Home {
             action,
         } = serde_json::from_value(params).ok()?;
         let open = self.lock();
-        open.as_ref().filter(|s| s.tab == tab).map(|_| action)
+        let state = open.as_ref().filter(|s| s.tab == tab)?;
+        state.stop_animation.notify_one();
+        Some(action)
     }
 
     /// Takes a `ui/input/closed`: the home's tab is gone.
@@ -372,8 +384,9 @@ impl Home {
         if let Ok(UiInputRefParams {
             input: InputRef(input),
         }) = serde_json::from_value(params.clone())
+            && let Some(state) = self.lock().take_if(|s| s.input == Some(input))
         {
-            self.lock().take_if(|s| s.input == Some(input));
+            state.stop_animation.notify_one();
         }
     }
 
@@ -399,6 +412,7 @@ impl Home {
         let Some(tab) = self.tab_of(input) else {
             return false;
         };
+        self.stop_animation(tab);
         if text.trim().is_empty() {
             return true;
         }

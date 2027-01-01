@@ -3,6 +3,7 @@
 use std::collections::VecDeque;
 use std::io::Write;
 use std::path::Path;
+use std::time::Duration;
 
 use ruvi_harnessd::config::HomeConfig;
 use ruvi_harnessd::socket::{DEFAULT_SOCKET_NAME, DaemonSocket};
@@ -118,6 +119,10 @@ fn known() -> Vec<(&'static str, Result<Value, &'static str>)> {
 
 impl Rig {
     async fn open(dir: &Path) -> Self {
+        Self::open_with(dir, config()).await
+    }
+
+    async fn open_with(dir: &Path, config: HarnessConfig) -> Self {
         let (tx, calls) = mpsc::unbounded_channel();
         let mut rig = Self {
             home: Home::default(),
@@ -133,10 +138,10 @@ impl Rig {
             },
         };
         let (home, host, place) = (rig.home.clone(), rig.host.clone(), rig.place.clone());
-        let opening = tokio::spawn(async move {
-            home.open(&host, place, &config(), (About::Agent, true))
-                .await
-        });
+        let opening =
+            tokio::spawn(
+                async move { home.open(&host, place, &config, (About::Agent, true)).await },
+            );
         let tab = rig.take(methods::TAB_OPEN, &json!({ "tab": TAB })).await;
         assert_eq!(
             (&tab["home"], &tab["atStart"]),
@@ -362,4 +367,47 @@ async fn a_daemon_started_later_is_found() {
         .take(methods::TAB_OPEN, &json!({ "tab": CHAT_TAB }))
         .await;
     assert_eq!(chat["title"], "Chat codex-1");
+}
+
+/// A home key or menu action cancels an active animation and settles the logo
+/// to its final static frame immediately, even with long custom timings.
+#[tokio::test]
+async fn home_interaction_stops_active_animation_immediately() {
+    let settled = {
+        let static_frames = frames(&HomeConfig {
+            animation: false,
+            ..HomeConfig::default()
+        });
+        serde_json::to_value(logo(&static_frames[0])).unwrap()
+    };
+    let slow = HarnessConfig {
+        home: HomeConfig {
+            animation: true,
+            blink_ms: 10_000,
+            ..HomeConfig::default()
+        },
+        ..HarnessConfig::default()
+    };
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut rig = Rig::open_with(dir.path(), slow.clone()).await;
+    assert!(
+        rig.home
+            .key(&json!({ "input": BOX, "action": SWITCH_MODE }))
+    );
+    let update = tokio::time::timeout(Duration::from_secs(1), rig.shows(|u| u["logo"] == settled))
+        .await
+        .expect("key press should settle animation immediately");
+    assert_eq!(update["logo"], settled);
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut rig = Rig::open_with(dir.path(), slow).await;
+    assert_eq!(
+        rig.home.action(json!({ "tab": TAB, "action": MAP })),
+        Some(MAP.to_owned())
+    );
+    let update = tokio::time::timeout(Duration::from_secs(1), rig.shows(|u| u["logo"] == settled))
+        .await
+        .expect("menu action should settle animation immediately");
+    assert_eq!(update["logo"], settled);
 }

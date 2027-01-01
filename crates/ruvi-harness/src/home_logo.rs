@@ -5,10 +5,12 @@
 //! from dots, then it blinks on the h, rebuilding its dots, and stays lit.
 //! After the last frame nothing is sent, so an idle Ruvi uses no CPU.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use ruvi_harnessd::config::HomeConfig;
 use ruvi_plugin_sdk::protocol::{Span, Style};
+use tokio::sync::Notify;
 
 use crate::home::Home;
 use crate::home_mark::{self, Big, Mark};
@@ -107,16 +109,47 @@ fn forming(index: usize, frame: usize) -> Option<Span> {
     Some(span(SETTLING[step], style))
 }
 
-/// Every frame of the animation, in order. With it off, only the last one.
+/// Whether the logo animates under `config` and the `REDUCED_MOTION` and
+/// `NO_COLOR` environment values.
+fn should_animate(
+    config: &HomeConfig,
+    reduced_motion: Option<&str>,
+    no_color: Option<&str>,
+) -> bool {
+    if !config.animation {
+        return false;
+    }
+    if reduced_motion.is_some_and(|value| !matches!(value.trim(), "" | "0")) {
+        return false;
+    }
+    if no_color.is_some_and(|value| !value.is_empty()) {
+        return false;
+    }
+    true
+}
+
+/// Every frame of the animation, in order. With it off, or when
+/// `REDUCED_MOTION` is non-zero or `NO_COLOR` is non-empty, only the last one.
 #[must_use]
 pub fn frames(config: &HomeConfig) -> Vec<Frame> {
+    let reduced_motion = std::env::var("REDUCED_MOTION").ok();
+    let no_color = std::env::var("NO_COLOR").ok();
+    frames_with_env(config, reduced_motion.as_deref(), no_color.as_deref())
+}
+
+/// Like [`frames`], with explicit `REDUCED_MOTION` and `NO_COLOR` values.
+fn frames_with_env(
+    config: &HomeConfig,
+    reduced_motion: Option<&str>,
+    no_color: Option<&str>,
+) -> Vec<Frame> {
     let (mark, line) = finished(Cursor::Lit);
     let last = Frame {
         mark,
         name: line,
         lasts: Duration::ZERO,
     };
-    if !config.animation {
+    if !should_animate(config, reduced_motion, no_color) {
         return vec![last];
     }
     let mut frames = Vec::new();
@@ -198,15 +231,35 @@ pub fn logo(frame: &Frame) -> Vec<Vec<Span>> {
 }
 
 impl Home {
+    /// Signals an active logo animation on `tab` to settle to its final frame.
+    pub(crate) fn stop_animation(&self, tab: u64) {
+        if let Some(state) = self.lock().as_ref().filter(|s| s.tab == tab) {
+            state.stop_animation.notify_one();
+        }
+    }
+
     /// Plays the logo's animation and stops: after the last frame nothing
-    /// is sent.
-    pub(crate) async fn animate(self, tab: u64, frames: Vec<Frame>) {
+    /// is sent. If `stop` is notified, settles to the final frame immediately.
+    pub(crate) async fn animate(self, tab: u64, frames: Vec<Frame>, stop: Arc<Notify>) {
+        let Some(final_frame) = frames.last().cloned() else {
+            return;
+        };
         for frame in frames {
             let lasts = frame.lasts;
             if !self.change(tab, |state| state.frame = frame) {
                 return;
             }
-            tokio::time::sleep(lasts).await;
+            if lasts.is_zero() {
+                continue;
+            }
+            tokio::select! {
+                biased;
+                () = stop.notified() => {
+                    let _ = self.change(tab, |state| state.frame = final_frame);
+                    return;
+                }
+                () = tokio::time::sleep(lasts) => {}
+            }
         }
     }
 }

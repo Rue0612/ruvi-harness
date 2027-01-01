@@ -90,6 +90,7 @@ impl Home {
     pub(super) async fn make_way(&self, host: &Host, about: About) {
         let other = self.lock().take_if(|state| state.about != about);
         if let Some(other) = other {
+            other.stop_animation.notify_one();
             let close = json!({ "tab": other.tab });
             let _ = host.request::<_, Value>(methods::HOME_CLOSE, &close).await;
         }
