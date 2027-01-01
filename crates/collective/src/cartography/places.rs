@@ -7,6 +7,11 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+#[path = "places_grid.rs"]
+mod grid;
+
+use grid::{DeltaState, Grid, Links, Swap, build_near_cells, for_each_bit};
+
 /// The column and row of each part, from 0.
 pub type Places = BTreeMap<String, (usize, usize)>;
 
@@ -32,120 +37,6 @@ const STARTS: u64 = 4;
 const LOSS: i64 = 35;
 /// What a part has to gain to leave the place the user knows it at.
 const WORTH_MOVING: i64 = 200;
-
-/// The parts and who uses whom, by their place in the list.
-struct Links {
-    /// For each part, its links: from, to, and whether it goes both ways.
-    of: Vec<Vec<(usize, usize, bool)>>,
-    /// For each part, those it is linked to.
-    near: Vec<Vec<usize>>,
-}
-
-impl Links {
-    fn new(count: usize, uses: &BTreeSet<(usize, usize)>) -> Self {
-        let mut of = vec![Vec::new(); count];
-        let mut near = vec![BTreeSet::new(); count];
-        for &(from, to) in uses.iter().filter(|(from, to)| from != to) {
-            let link = (from, to, uses.contains(&(to, from)));
-            of[from].push(link);
-            of[to].push(link);
-            near[from].insert(to);
-            near[to].insert(from);
-        }
-        let near = near.into_iter().map(|near| near.into_iter().collect());
-        Self {
-            of,
-            near: near.collect(),
-        }
-    }
-}
-
-/// The cells of the map.
-struct Grid {
-    columns: usize,
-    rows: usize,
-    /// For each cell, the views that show it, a bit for each cell in one.
-    views: Vec<Vec<u128>>,
-}
-
-impl Grid {
-    /// `None` when it has too many cells.
-    fn new(columns: usize, rows: usize) -> Option<Self> {
-        let cells = columns * rows;
-        if cells > MAX_CELLS {
-            return None;
-        }
-        let (wide, tall) = (VIEW.0.min(columns), VIEW.1.min(rows));
-        let starts = (0..=rows - tall).flat_map(|y| (0..=columns - wide).map(move |x| (x, y)));
-        let view = |(x, y): (usize, usize)| {
-            let in_it = (y..y + tall).flat_map(|y| (x..x + wide).map(move |x| y * columns + x));
-            in_it.fold(0_u128, |bits, cell| bits | 1 << cell)
-        };
-        let all: Vec<u128> = starts.map(view).collect();
-        let of = |cell: usize| {
-            all.iter()
-                .copied()
-                .filter(|bits| bits >> cell & 1 == 1)
-                .collect()
-        };
-        Some(Self {
-            columns,
-            rows,
-            views: (0..cells).map(of).collect(),
-        })
-    }
-
-    fn cells(&self) -> usize {
-        self.columns * self.rows
-    }
-
-    /// What it costs that the best view of part `n` leaves some of those it
-    /// is linked to out. `at` has the cell of each part.
-    fn unseen(&self, links: &Links, at: &[usize], n: usize) -> i64 {
-        let near = &links.near[n];
-        if near.is_empty() {
-            return 0;
-        }
-        let bits = near
-            .iter()
-            .fold(0_u128, |bits, &other| bits | 1 << at[other]);
-        let views = self.views[at[n]].iter();
-        let seen = views.map(|view| (view & bits).count_ones()).max();
-        let most = near.len().min(VIEW.0 * VIEW.1 - 1);
-        -(i64::from(seen.unwrap_or(0)) * UNSEEN / signed(most))
-    }
-
-    fn link(&self, at: &[usize], (from, to, both): (usize, usize, bool)) -> i64 {
-        let cell = |n: usize| (at[n] % self.columns, at[n] / self.columns);
-        let (from, to) = (cell(from), cell(to));
-        let far = signed(from.0.abs_diff(to.0) + from.1.abs_diff(to.1)) * LONG;
-        far + match from.1.cmp(&to.1) {
-            _ if both => 0,
-            std::cmp::Ordering::Less => 0,
-            std::cmp::Ordering::Equal => BESIDE,
-            std::cmp::Ordering::Greater => UP,
-        }
-    }
-
-    /// What the links of `a`, and of `b` when there is one, cost.
-    fn links_of(&self, links: &Links, at: &[usize], a: usize, b: Option<usize>) -> i64 {
-        let of_a = links.of[a].iter();
-        let of_b = b.into_iter().flat_map(|b| &links.of[b]);
-        let of_b = of_b.filter(|(from, to, _)| *from != a && *to != a);
-        of_a.chain(of_b).map(|link| self.link(at, *link)).sum()
-    }
-
-    /// What all of it costs.
-    fn cost(&self, links: &Links, at: &[usize]) -> i64 {
-        let of_part = |n: usize| {
-            // Each link is in the lists of both its parts.
-            let mine = links.of[n].iter().filter(|(from, ..)| *from == n);
-            let mine: i64 = mine.map(|link| self.link(at, *link)).sum();
-            mine + self.unseen(links, at, n)
-        };
-        (0..at.len()).map(of_part).sum()
-    }
-}
 
 fn signed(n: usize) -> i64 {
     i64::try_from(n).unwrap_or(i64::MAX)
@@ -195,9 +86,13 @@ fn search(links: &Links, grid: &Grid, start: u64) -> (i64, Vec<usize>) {
     }
     let mut parts = in_cells(&at, grid.cells());
     let mut numbers = Numbers(start.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
-    let mut unseen: Vec<i64> = (0..count).map(|n| grid.unseen(links, &at, n)).collect();
+    let mut near_cells = build_near_cells(links, &at);
+    let mut unseen: Vec<i64> = (0..count)
+        .map(|n| grid.unseen_bits(at[n], near_cells[n], links.most[n]))
+        .collect();
     let mut now = grid.cost(links, &at);
     let mut best = (now, at.clone());
+    let mut next_unseen = [0_i64; MAX_CELLS];
     for left in (1..=TRIES).rev() {
         let (a, to) = (numbers.below(count), numbers.below(grid.cells()));
         let from = at[a];
@@ -205,35 +100,33 @@ fn search(links: &Links, grid: &Grid, start: u64) -> (i64, Vec<usize>) {
             continue;
         }
         let b = parts[to];
-        let before = grid.links_of(links, &at, a, b);
-        at[a] = to;
-        if let Some(b) = b {
-            at[b] = from;
-        }
-        let mut change = grid.links_of(links, &at, a, b) - before;
-        let mut near: Vec<usize> = [Some(a), b].into_iter().flatten().collect();
-        near.extend(near.clone().iter().flat_map(|&n| &links.near[n]));
-        near.sort_unstable();
-        near.dedup();
-        let seen = near.into_iter().map(|n| (n, grid.unseen(links, &at, n)));
-        let seen: Vec<_> = seen.collect();
-        change += seen.iter().map(|(n, cost)| cost - unseen[*n]).sum::<i64>();
+        let swap = Swap { a, to, b };
+        let state = DeltaState {
+            unseen: &unseen,
+            near_cells: &near_cells,
+        };
+        let (change, changed_mask) =
+            grid.swap_delta(links, &at, &state, swap, Some(&mut next_unseen));
         let (left, all) = (signed(left), signed(TRIES));
         let loss = UNSEEN * left / all * left / all * LOSS / 100;
         let allowed = numbers.below(usize::try_from(loss + 1).unwrap_or(1));
         if change <= 0 || change < signed(allowed) {
+            at[a] = to;
+            if let Some(b) = b {
+                at[b] = from;
+            }
             now += change;
             (parts[from], parts[to]) = (b, Some(a));
-            for (n, cost) in seen {
-                unseen[n] = cost;
-            }
+            let moved_bits = (1_u128 << from) | (1_u128 << to);
+            for_each_bit(links.xor_near(a, b), |n| {
+                near_cells[n] ^= moved_bits;
+            });
+            for_each_bit(changed_mask, |n| {
+                unseen[n] = next_unseen[n];
+            });
             if now < best.0 {
-                best = (now, at.clone());
-            }
-        } else {
-            at[a] = from;
-            if let Some(b) = b {
-                at[b] = to;
+                best.0 = now;
+                best.1.copy_from_slice(&at);
             }
         }
     }
@@ -259,28 +152,29 @@ fn free_cell(links: &Links, grid: &Grid, at: &mut [usize], n: usize) -> usize {
 }
 
 /// The best swap of two cells, when it gains enough for each part it moves.
-fn worth_moving(links: &Links, grid: &Grid, at: &mut [usize]) -> Option<(usize, usize)> {
-    let parts = in_cells(at, grid.cells());
-    let now = grid.cost(links, at);
+fn worth_moving(
+    links: &Links,
+    grid: &Grid,
+    at: &[usize],
+    parts: &[Option<usize>],
+    state: &DeltaState<'_>,
+) -> Option<(usize, usize)> {
     let mut best = (0, None);
     for a in 0..at.len() {
-        for (to, b) in parts.iter().enumerate() {
-            let from = at[a];
+        let from = at[a];
+        for (to, &b) in parts.iter().enumerate() {
             if from == to || b.is_some_and(|b| b < a) {
                 continue;
             }
-            at[a] = to;
-            let mut least = WORTH_MOVING;
-            if let Some(b) = *b {
-                (at[b], least) = (from, 2 * WORTH_MOVING);
-            }
-            let gain = now - grid.cost(links, at) - least;
+            let (change, _) = grid.swap_delta(links, at, state, Swap { a, to, b }, None);
+            let least = if b.is_some() {
+                2 * WORTH_MOVING
+            } else {
+                WORTH_MOVING
+            };
+            let gain = -change - least;
             if gain > best.0 {
                 best = (gain, Some((a, to)));
-            }
-            at[a] = from;
-            if let Some(b) = *b {
-                at[b] = to;
             }
         }
     }
@@ -297,13 +191,33 @@ fn keep(links: &Links, grid: &Grid, known: &[Option<usize>]) -> Vec<usize> {
             at[n] = free_cell(links, grid, &mut at, n);
         }
     }
+    let mut parts = in_cells(&at, grid.cells());
+    let mut near_cells = build_near_cells(links, &at);
+    let mut unseen: Vec<i64> = (0..at.len())
+        .map(|n| grid.unseen_bits(at[n], near_cells[n], links.most[n]))
+        .collect();
     // Each round costs less than the one before, so it ends.
-    while let Some((a, to)) = worth_moving(links, grid, &mut at) {
+    while let Some((a, to)) = {
+        let state = DeltaState {
+            unseen: &unseen,
+            near_cells: &near_cells,
+        };
+        worth_moving(links, grid, &at, &parts, &state)
+    } {
         let from = at[a];
-        if let Some(b) = at.iter().position(|cell| *cell == to) {
+        let b = parts[to];
+        at[a] = to;
+        if let Some(b) = b {
             at[b] = from;
         }
-        at[a] = to;
+        (parts[from], parts[to]) = (b, Some(a));
+        let moved_bits = (1_u128 << from) | (1_u128 << to);
+        for_each_bit(links.xor_near(a, b), |n| {
+            near_cells[n] ^= moved_bits;
+        });
+        for_each_bit(links.affected(a, b), |n| {
+            unseen[n] = grid.unseen_bits(at[n], near_cells[n], links.most[n]);
+        });
     }
     at
 }
