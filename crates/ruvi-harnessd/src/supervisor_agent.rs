@@ -17,7 +17,7 @@ use crate::agent_output::TurnRelay;
 use crate::agent_stats::Recorded;
 use crate::agent_stop::cancel_turn;
 use crate::agents::AgentSlot;
-use crate::backend::{AgentBackend, PromptRequest, TurnReport};
+use crate::backend::{AgentBackend, BackendError, PromptRequest, TurnReport};
 use crate::peer::PeerAsk;
 use crate::spend::Metered;
 use crate::supervisor::end::restarting;
@@ -173,15 +173,7 @@ impl Supervisor {
         let usage = recorded.hooks().usage();
         let ended_normally = result.as_ref().is_ok_and(ended_normally);
         let agent_problem = slot.spend().record(&usage, ended_normally);
-        let report = result.map_err(|err| {
-            if slot.is_stopped() {
-                stopped_agent(&slot.info.id)
-            } else if slot.proxy_killed() {
-                killed_agent(&slot.info.id)
-            } else {
-                self.turn_error(&slot.info.backend, &err)
-            }
-        })?;
+        let report = result.map_err(|err| self.map_turn_error(slot, &err))?;
         let quota_problem = self.turn_quota_problem(agent_problem);
         let plan_is_out = self.note_plan(&slot.info.backend, &report, &paid);
         Ok(TurnOutcome {
@@ -208,6 +200,17 @@ impl Supervisor {
             .sync_agent_git(&info.worktree, &info.branch, &slot.git)
             .map_err(err_code(WORKTREE_ERROR))?;
         Ok(store)
+    }
+
+    /// Maps a failed backend turn to the RPC error the client should see.
+    fn map_turn_error(&self, slot: &AgentSlot, err: &BackendError) -> RpcError {
+        if slot.is_stopped() {
+            stopped_agent(&slot.info.id)
+        } else if slot.proxy_killed() {
+            killed_agent(&slot.info.id)
+        } else {
+            self.turn_error(&slot.info.backend, err)
+        }
     }
 
     pub(crate) fn handle_agent_cancel(&self, params: Value) -> RpcResult {
