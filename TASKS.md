@@ -133,7 +133,7 @@ No version yet.
 - [ ] The map of the plan, next to the architecture map. The plan lives in the harness: drawn by code from the plan, with no AI, so it costs no tokens and updates by itself. The first screens are done (`:Harness project`, [screen](./docs/screens/project.md)): the teams, a board and a timeline of the same work, with what each agent is doing. A `NEW` card can be kept as a task. The board is approved: a columns layout of Ruvi's map (Ruvi `T8.20`, done). A task can carry an optional source and its id in an outside service. The plan is already saved for each project and can take the tasks of `TASKS.md`. The service lists the project's decisions, and a task can have the number of one ([decision 0129](./docs/decisions/0129-decisions-beside-the-plan.md)), which the timeline shows in a folder
 - [ ] One connection plugin for each outside service, Jira first: it brings its tasks to the board and, if you allow it, sends the state back
 - [ ] A warning for text that is not real English, as one more layer against prompt injection. No design yet
-- [ ] Read a whole note in its own window, with its full title. Started in #424
+- [x] Read a whole note in its own window, with its full title
 - [ ] Smaller release files: `lto = "fat"`, `opt-level = "z"` for the small programs, and a local copy of the few ACP messages in place of its crate. Measure again first. Started in #164, #166 and #167
 - [ ] Clean the harness's own Git repository of a project ([decision 0084](./docs/decisions/0084-a-repository-of-the-harness.md)), which only grows today
 - [ ] Two agents that changed the same line, and a change of only a file's permissions, without copying by hand

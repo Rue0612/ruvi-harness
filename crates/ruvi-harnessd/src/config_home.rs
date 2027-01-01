@@ -76,6 +76,8 @@ pub struct KeysConfig {
     pub remove_command: String,
     /// The home's menu: the notes that the project keeps for its agents.
     pub notes: String,
+    /// Opens all of the note under the cursor in its own window, in that list.
+    pub read_note: String,
     /// Opens the note under the cursor as text, in that list.
     pub edit_note: String,
     /// Deletes the note under the cursor, after a question.
@@ -242,6 +244,7 @@ impl Default for KeysConfig {
             add_command: "a".to_owned(),
             remove_command: "d".to_owned(),
             notes: "t".to_owned(),
+            read_note: "<CR>".to_owned(),
             edit_note: "e".to_owned(),
             delete_note: "d".to_owned(),
             find_note: "/".to_owned(),
