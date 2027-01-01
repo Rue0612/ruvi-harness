@@ -22,8 +22,9 @@ fn request(id: &str, ask: Ask) -> Request {
         place: "Core · c-4 · steps".to_owned(),
         what: What::Call {
             ask,
-            answer: ("team/allow", json!({})),
+            answer: Takes::Daemon("team/allow", json!({})),
         },
+        goes: Goes::Pending,
     }
 }
 
@@ -51,6 +52,7 @@ fn draw(all: &Everything, answers: &Answers, cols: Option<usize>) -> View {
         answers,
         cols,
         keys: &keys,
+        now: Instant::now(),
     })
 }
 
@@ -224,6 +226,7 @@ fn wants(command: Option<&str>) -> Everything {
         agent: "c-4".to_owned(),
         place: "Core · c-4".to_owned(),
         what: What::Access(serde_json::from_value(access).unwrap()),
+        goes: Goes::Pending,
     }];
     all
 }
@@ -270,4 +273,55 @@ fn a_command_that_changed_is_a_card_that_opens_the_change() {
     assert!(lines.contains(&"Your answer:  s See the change   d Deny".to_owned()));
     assert_eq!(key(&view, CHANGE).unwrap().key, "s");
     assert!(key(&view, WRITE).is_none() && key(&view, ALLOW).is_none());
+}
+
+/// A question of an open chat, which is a no in `left`.
+fn of_chat(left: Duration) -> Everything {
+    let mut all = all(vec![ask(&json!({}))]);
+    let What::Call { answer, .. } = &mut all.requests[0].what else {
+        panic!("it is a call");
+    };
+    let until = Instant::now() + left;
+    *answer = Takes::Chat { number: 1, until };
+    all
+}
+
+#[test]
+fn a_question_of_a_chat_says_when_it_becomes_a_no() {
+    let all = of_chat(MINUTE * 4);
+    let said = |answer: Option<Answer>| {
+        let answers = answer.map(|answer| ("0".to_owned(), answer));
+        let view = draw(&all, &answers.into_iter().collect(), Some(COLS));
+        let card = &view.cards[0];
+        let lines = text(&view);
+        let mut inside = lines[card.first..=card.last].iter();
+        inside.find(|line| line.contains("it is a no")).cloned()
+    };
+    let waits = "With no answer within 4 min, it is a no";
+    assert_eq!(said(None).as_deref(), Some(waits));
+    let failed = Answer::Failed("x".to_owned());
+    assert_eq!(said(Some(failed)).as_deref(), Some(waits));
+    let marked = "Not sent within 4 min, it is a no";
+    let yes = Answer::Marked(Choice::Allow);
+    assert_eq!(said(Some(yes)).as_deref(), Some(marked));
+    assert_eq!(said(Some(Answer::Marked(Choice::Deny))), None);
+    assert_eq!(said(Some(Answer::Sent(Choice::Allow))), None);
+}
+
+#[test]
+fn the_minutes_change_with_the_time() {
+    let now = Instant::now();
+    let mut all = of_chat(Duration::ZERO);
+    let mut next = |left| {
+        let until = now + Duration::from_secs(left);
+        let What::Call { answer, .. } = &mut all.requests[0].what else {
+            panic!("it is a call");
+        };
+        *answer = Takes::Chat { number: 1, until };
+        next_minute(&all, now)
+    };
+    assert_eq!(next(130), Some(Duration::from_secs(10)));
+    assert_eq!(next(120), Some(MINUTE));
+    assert_eq!(next(0), Some(MINUTE), "never at once again and again");
+    assert_eq!(next_minute(&self::all(vec![ask(&json!({}))]), now), None);
 }

@@ -29,6 +29,7 @@ struct Rig {
     ruvi: Ruvi,
     view: WaitsView,
     waits: TeamWaits,
+    questions: Questions,
     calls: Arc<Mutex<Vec<Value>>>,
     drawn: Value,
     _dir: tempfile::TempDir,
@@ -46,6 +47,8 @@ impl Rig {
                 .unwrap()
                 .teams,
         );
+        let chats = Chats::default();
+        let questions = chats.questions.clone();
         let about = About {
             scope: Scope {
                 root: "/p".into(),
@@ -54,7 +57,7 @@ impl Rig {
             name: "p".to_owned(),
             keys: KeysConfig::default(),
             waits: waits.clone(),
-            chats: Chats::default(),
+            chats,
             socket: dir.path().join(DEFAULT_SOCKET_NAME).into(),
         };
         let (opening, host) = (view.clone(), ruvi.host.clone());
@@ -67,6 +70,7 @@ impl Rig {
             ruvi,
             view,
             waits,
+            questions,
             calls,
             drawn,
             _dir: dir,
@@ -75,6 +79,12 @@ impl Rig {
 
     fn id(&self, at: usize) -> String {
         self.drawn["cards"][at]["id"].as_str().unwrap().to_owned()
+    }
+
+    /// The card of the first question of a chat.
+    fn questions_card(&self) -> String {
+        let open = self.view.lock();
+        open.as_ref().unwrap().all.requests[0].id.clone()
     }
 
     fn press(&self, action: &str, card: &str) -> Option<Pressed> {
@@ -236,4 +246,52 @@ fn only_a_ruvi_that_waits_for_the_reading_opens_it() {
     ] {
         assert_eq!(waits_for_reading(version), can, "{version}");
     }
+}
+
+/// The chat hears the answer itself: the daemon's answer goes the way that one
+/// given in the chat does.
+#[tokio::test]
+async fn an_answer_to_an_open_chat_goes_to_the_chat() {
+    let mut rig = Rig::new(
+        &[("c-1", "h1")],
+        &[("agent/list", listed(&[("c-1", "h1")]))],
+    )
+    .await;
+    let (tx, answers) = std::sync::mpsc::channel();
+    let call = json!({ "tool": "Bash", "summary": "ls", "input": "{}", "reason": "Look." });
+    let until = Instant::now() + Duration::from_secs(280);
+    let agent = ("/p".into(), "a-1".to_owned());
+    let asked = rig.questions.call(agent.clone(), &call, until, tx);
+    rig.drawn = rig.until(|text| text.contains("within 5 min")).await;
+
+    let card = rig.id(0);
+    rig.press(ALLOW, &card);
+    rig.until(|text| text.contains("Not sent")).await;
+    assert!(answers.try_recv().is_err(), "a mark sends nothing");
+    rig.press(SEND, &card);
+    rig.until(|text| !text.contains("a-1")).await;
+    assert!(matches!(
+        answers.try_recv(),
+        Ok(crate::confirm::Heard::Elsewhere(true))
+    ));
+    assert_eq!(rig.sent(), [] as [Value; 0]);
+    drop(asked);
+
+    // A mark that wasn't sent goes with its question, and its key does
+    // nothing to the next one, even for the same call.
+    let (tx, answers) = std::sync::mpsc::channel();
+    let asked = rig.questions.call(agent.clone(), &call, until, tx.clone());
+    rig.drawn = rig.until(|text| text.contains("a-1")).await;
+    let old = rig.id(0);
+    rig.press(ALLOW, &old);
+    rig.until(|text| text.contains("1 of 2")).await;
+    drop(asked);
+    let _next = rig.questions.call(agent.clone(), &call, until, tx);
+    rig.until(|text| text.contains("0 of 2")).await;
+    rig.press(ALLOW, &old);
+    rig.press(SEND, &old);
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    assert!(answers.try_recv().is_err());
+    let opened = rig.press(OPEN, &rig.questions_card());
+    assert!(matches!(opened, Some(Pressed::Open(_, Goes::Chat(to))) if to == agent));
 }

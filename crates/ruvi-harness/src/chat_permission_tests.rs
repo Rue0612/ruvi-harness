@@ -177,3 +177,65 @@ async fn a_stopped_agents_team_question_goes() {
         .await
         .unwrap();
 }
+
+/// An answer given in the window of everything that waits is the chat's: the
+/// card goes, the chat says it and the daemon hears it, once.
+#[tokio::test]
+async fn an_answer_from_the_window_takes_the_card_away() {
+    for allow in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let served = daemon(
+            dir.path(),
+            vec![(
+                "agent/prompt",
+                Box::new(move |request, writer| {
+                    let ask = json!({ "jsonrpc": "2.0", "id": 93, "method": "agent/confirm",
+                        "params": { "id": ID, "tool": "shell", "summary": "ls", "input": "{}",
+                                    "timeoutSecs": 60 } });
+                    writeln!(writer, "{ask}").unwrap();
+                    let mut line = String::new();
+                    BufReader::new(writer.try_clone().unwrap())
+                        .read_line(&mut line)
+                        .unwrap();
+                    let said: Value = serde_json::from_str(&line).unwrap();
+                    assert_eq!(said["result"]["allow"], allow);
+                    reply(writer, request, &json!({ "text": "done" }));
+                }),
+            )],
+        );
+        let (host, mut rx, chats) = open_chat(dir.path()).await;
+        chats.submit(&host, json!({ "input": INPUT, "text": "go" }));
+        turn_start(&host, &mut rx, &json!([])).await;
+        let (mut asked, mut gone, mut shown) = (None, None, None);
+        while shown.is_none() {
+            let call = rx.recv().await.unwrap();
+            match call["method"].as_str() {
+                Some(methods::UI_CONFIRM) => {
+                    asked = Some(call["id"].clone());
+                    let [one] = &chats.questions.list()[..] else {
+                        panic!("one question waits");
+                    };
+                    assert_eq!(one.agent.1, ID);
+                    chats.questions.answer(one.number, allow).unwrap();
+                }
+                Some(ruvi_plugin_sdk::tokio::host::CANCEL_REQUEST) => {
+                    gone = Some(call["params"]["id"].clone());
+                }
+                Some(methods::CHAT_UPDATE) => {
+                    answer(&host, &call, &Value::Null);
+                    shown = call["params"]["text"].as_str().map(str::to_owned);
+                }
+                _ => answer(&host, &call, &Value::Null),
+            }
+        }
+        served.join().unwrap();
+        assert!(asked.is_some() && gone == asked);
+        let how = if allow {
+            "allowed once"
+        } else {
+            "denied by user"
+        };
+        assert_eq!(shown.unwrap(), format!("Allow shell?\nls\n{how}"));
+        assert_eq!(chats.questions.list(), []);
+    }
+}

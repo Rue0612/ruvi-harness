@@ -183,7 +183,8 @@ impl Chats {
             &chat.worktree,
             feed,
             &chat.keys.change_limit,
-        );
+        )
+        .listing(&self.questions);
         let _ = watching.showing.send(showing);
         drop(chats);
         let (host, this) = (host.clone(), self.clone());

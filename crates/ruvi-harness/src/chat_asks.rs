@@ -295,7 +295,7 @@ impl Chats {
 }
 
 /// The agent of `target`, as the daemon names its project.
-pub(super) fn agent_of(target: &Target) -> Agent {
+pub fn agent_of(target: &Target) -> Agent {
     let root = &target.project_root;
     let root = root.canonicalize().unwrap_or_else(|_| root.clone());
     (root, target.id.clone())
