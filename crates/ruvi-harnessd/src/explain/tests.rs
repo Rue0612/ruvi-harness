@@ -72,6 +72,18 @@ fn answers_fold_to_one_clipped_paragraph() {
     );
 }
 
+/// The same text is on the map and in a pull request.
+#[test]
+fn an_explanation_has_only_what_can_be_read() {
+    let mut registry = CanaryRegistry::new();
+    registry.register_secret("hunter22-secret");
+    let seen = sanitize("It sa\u{200b}ves\u{e0041}.", &registry);
+    assert_eq!(seen, Ok("It saves.".to_owned()));
+    let split = sanitize("uses hunter\u{200b}22-secret", &registry);
+    assert_eq!(split, Err(Refused::Secret));
+    assert_eq!(sanitize("\u{200b}", &registry), Err(Refused::Empty));
+}
+
 #[test]
 fn code_control_characters_secrets_and_empty_answers_are_refused() {
     let mut registry = CanaryRegistry::new();

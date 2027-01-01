@@ -5,6 +5,7 @@
 use std::collections::BTreeMap;
 
 use ruvi_harnessd::chats::sent::SentCode;
+use ruvi_harnessd::hidden_chars::without_hidden;
 use ruvi_harnessd::proofs::{GATES_NODE_ID, PROOFS_TAG};
 use serde_json::{Value, json};
 
@@ -190,7 +191,7 @@ fn target(node: &Value) -> Option<Value> {
 
 /// `text` as code: a name in it is no Markdown, and mentions nobody.
 fn code(text: &str) -> String {
-    let text = text.replace('`', "'");
+    let text = without_hidden(text).replace('`', "'");
     format!(
         "`{}`",
         text.split_whitespace().collect::<Vec<_>>().join(" ")
@@ -217,13 +218,14 @@ fn opens_block(word: &str) -> bool {
 
 /// `text` in one paragraph, with everything in it that could tell somebody,
 /// close an issue or be a link as code, and a start that would make it
-/// another kind of text. The agent wrote it.
+/// another kind of text. Characters that nobody sees are left out. The agent
+/// wrote it.
 fn without_references(text: &str) -> String {
     let refers = |word: &str| {
         let lower = word.to_ascii_lowercase();
         let numbered =
             |(at, _): (usize, &str)| word[at + 1..].starts_with(|c: char| c.is_ascii_digit());
-        word.contains(['@', '<', '[', '`'])
+        word.contains(['@', '<', '[', '`', '$'])
             || word.contains("://")
             || word.match_indices('#').any(numbered)
             || [ISSUE_PREFIX, BARE_LINK]
@@ -238,7 +240,8 @@ fn without_references(text: &str) -> String {
             word.to_owned()
         }
     };
-    text.split_whitespace()
+    without_hidden(text)
+        .split_whitespace()
         .enumerate()
         .map(word)
         .collect::<Vec<_>>()

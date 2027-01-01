@@ -24,6 +24,7 @@ use collective::cartography::arch_diff::SymbolKey;
 use ruvi_harness_sandbox::{CanaryRegistry, ScanVerdict, SecretScanner};
 use sha2::{Digest, Sha256};
 
+use crate::hidden_chars::without_hidden;
 use crate::walkthrough::{MAX_NODE_BODY_CHARS, clip};
 
 /// Names the key layout; a new layout never reads old entries.
@@ -141,7 +142,8 @@ pub enum Refused {
 }
 
 /// `answer` as a node body, or why it cannot be one. Line breaks and tabs
-/// fold into single spaces: Ruvi draws a body as one paragraph.
+/// fold into single spaces: Ruvi draws a body as one paragraph. Characters that
+/// nobody would see are left out.
 ///
 /// # Errors
 /// A [`Refused`] reason.
@@ -155,10 +157,13 @@ pub fn sanitize(answer: &str, secrets: &CanaryRegistry) -> Result<String, Refuse
     {
         return Err(Refused::Control);
     }
-    if SecretScanner::new(secrets).scan_str(answer) != ScanVerdict::Clean {
+    let seen = without_hidden(answer);
+    let scanner = SecretScanner::new(secrets);
+    let is_clean = |text: &str| scanner.scan_str(text) == ScanVerdict::Clean;
+    if !is_clean(answer) || !is_clean(&seen) {
         return Err(Refused::Secret);
     }
-    let folded = answer.split_whitespace().collect::<Vec<_>>().join(" ");
+    let folded = seen.split_whitespace().collect::<Vec<_>>().join(" ");
     if folded.is_empty() {
         return Err(Refused::Empty);
     }

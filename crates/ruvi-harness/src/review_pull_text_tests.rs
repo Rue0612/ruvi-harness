@@ -167,3 +167,24 @@ fn a_text_opens_no_block() {
         assert_eq!(without_references(text), text);
     }
 }
+
+/// What GitHub shows is the whole text.
+#[test]
+fn the_text_has_only_what_can_be_read() {
+    let text = without_references(
+        "Sa\u{200b}ves\u{202e} it\u{2060}.\u{e0041}\u{e007f}\n\u{200b} \u{26a0}\u{fe0f}",
+    );
+    assert_eq!(text, "Saves it. \u{26a0}");
+    assert_eq!(without_references("\u{200b}@\u{200b}rue"), "`@rue`");
+    assert_eq!(
+        place("sa\u{200b}ve \u{b7} L3\u{2013}3", "a\u{202e}.rs"),
+        "`save` in `a.rs`, line 3"
+    );
+}
+
+/// GitHub would draw what is between two of them as a formula.
+#[test]
+fn a_formula_is_code() {
+    let text = without_references("Costs $a b$ less");
+    assert_eq!(text, "Costs `$a` `b$` less");
+}
