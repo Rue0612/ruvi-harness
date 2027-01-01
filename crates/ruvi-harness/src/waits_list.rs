@@ -12,6 +12,7 @@ use crate::access_waits::InChat;
 use crate::agents_map_cards::SEPARATOR;
 use crate::chat::{AGENT_ALLOW, TEAM_ALLOW, one_line};
 use crate::chat_opened::OpenedAgent;
+use crate::chat_output::name;
 use crate::chat_questions::{About, Question};
 use crate::outcome::Agent;
 use crate::review_waits::ToReview;
@@ -162,7 +163,7 @@ fn place(teams: &Teams, agent: &Agent) -> String {
     let of_team = teams.task_of(agent);
     let team = of_team.and_then(|(goal, task)| teams.team_of(goal, Some(task)));
     let task = of_team.map(|(_, task)| &*task.id);
-    let steps = [team, Some(&*agent.1), task].into_iter().flatten();
+    let steps = [team, Some(name(&agent.1)), task].into_iter().flatten();
     let steps: Vec<String> = steps.map(shown).collect();
     steps.join(SEPARATOR)
 }

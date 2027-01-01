@@ -35,7 +35,7 @@ Daemon, three zones, quotas, worktrees, driver agents, tool permission dialog, `
   3. Agents opened from it, one line each ([decision 0117](./docs/decisions/0117-the-projects-chat-opens-agents.md)). Done
   4. Their questions in the chat ([decision 0118](./docs/decisions/0118-an-opened-agent-waits-for-your-yes.md)). Done
   5. Team plans, and the orchestrator that wakes when one of its tasks gets stuck ([decision 0139](./docs/decisions/0139-the-projects-chat-plans-teams.md)). Done
-  6. Notes
+  6. Notes, and their titles at the start of each conversation ([decision 0157](./docs/decisions/0157-notes-in-the-projects-chat.md)). Done
   7. Measuring
 - [x] One screen with everything that waits for you in a project or a team: you mark each answer and send the marked ones together. Approved
   1. The agent's reason comes with its call ([decision 0131](./docs/decisions/0131-the-reason-of-a-call.md)). Done

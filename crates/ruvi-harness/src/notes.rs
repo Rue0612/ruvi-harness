@@ -30,6 +30,9 @@ const NOTE: &str = "note";
 const TO_LOOK_AT: &str = "to look at";
 /// What the user owes an agent whose notes wait.
 const LOOK: &str = "look at its notes";
+/// In the project's chat, what the line says once a newer one waits.
+const FURTHER_DOWN: &str = "More notes wait further down";
+
 /// What `memory/waiting` answers.
 #[derive(Debug, Deserialize)]
 struct Waiting {
@@ -66,6 +69,8 @@ struct Line {
     target: Target,
     feed: Feed,
     block: u64,
+    /// How many notes it counts.
+    waiting: usize,
     open: Option<Open>,
     /// What the user wrote in notes that were refused, by id, for when they
     /// open again.
@@ -122,9 +127,6 @@ impl Notes {
 
     /// Says in `feed`, the chat of `target`, how many notes wait.
     async fn look(&self, target: &Target, feed: &Feed) {
-        if target.is_project() {
-            return;
-        }
         match waiting(target).await {
             Ok(notes) => self.show(target, feed, notes.len()),
             Err(why) => eprintln!("ruvi-harness: the notes of {}: {why}", target.id),
@@ -145,8 +147,24 @@ impl Notes {
         }
         let text = format!("{} {TO_LOOK_AT}", count(waiting, NOTE));
         match lines.get_mut(&agent) {
-            Some(line) if line.feed.tab() == feed.tab() => feed.update(line.block, &text),
+            // That chat never ends: a line far up would not be seen.
+            Some(line)
+                if line.feed.tab() == feed.tab()
+                    && target.is_project()
+                    && line.waiting < waiting =>
+            {
+                let old = line.block;
+                line.block = feed.wait(ChatBlockKind::Notice, &text, Some(Opens::Notes));
+                line.waiting = waiting;
+                feed.update(old, FURTHER_DOWN);
+                feed.settle(old);
+            }
+            Some(line) if line.feed.tab() == feed.tab() => {
+                line.waiting = waiting;
+                feed.update(line.block, &text);
+            }
             Some(line) => {
+                line.waiting = waiting;
                 line.block = new_line(feed, &text);
                 line.feed = feed.clone();
             }
@@ -155,6 +173,7 @@ impl Notes {
                     target: target.clone(),
                     feed: feed.clone(),
                     block: new_line(feed, &text),
+                    waiting,
                     open: None,
                     written: BTreeMap::new(),
                 };
@@ -186,7 +205,7 @@ impl Notes {
             }
             shown
         };
-        let title = format!("{TITLE} {}", target.id);
+        let title = format!("{TITLE} {}", chat_output::name(&target.id));
         let (review, file) = self.files.propose(host, (&title, NOTE), &shown).await?;
         let open = Open {
             review,

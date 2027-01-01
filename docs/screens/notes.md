@@ -12,9 +12,11 @@ To read what agents are told about the project, put a note right, and delete one
 
 ### 1. The list
 
-The newest note first: its title, who wrote it and how long ago. Under the list is the text of the selected one, with its places, and it changes as you move. With no notes, one line says where they come from.
+The newest note first: its title, who wrote it and how long ago. Under the list is the text of the selected one, with its places, and it changes as you move. With no notes, one line says where they come from. A note from the project's chat has `Project chat` as its author.
 
 ![The notes of a project](https://raw.githubusercontent.com/Rue0612/ruvi-media/ee07fed1b446d2c0a5c5ce2c23ebd0b5abff0092/ruvi-harness/stopped-agent-notes/list.png)
+
+![Notes from the project's chat](https://raw.githubusercontent.com/Rue0612/ruvi-media/7dca2505cf7d8fc89935369fc20528163b248b32/ruvi-harness/notes-in-project-chat/5-window.png)
 
 ### 2. A whole note
 
@@ -44,7 +46,7 @@ A question first, with "Keep it" selected. A deleted note is gone for good.
 
 ### 6. Deleting several
 
-`D` asks about the notes from the same chat as the selected one, by their titles, and about those of every agent. It counts them also when a search hides some. "Keep them" is selected. The notes that the harness wrote itself stay.
+`D` asks about the notes from the same chat as the selected one, by their titles, and about those of every agent. It counts them also when a search hides some. "Keep them" is selected. The notes that the harness wrote itself stay. Those of the project's chat are `From the project's chat`.
 
 ![The question before several notes are deleted](https://raw.githubusercontent.com/Rue0612/ruvi-media/ee07fed1b446d2c0a5c5ce2c23ebd0b5abff0092/ruvi-harness/stopped-agent-notes/delete-several.png)
 
