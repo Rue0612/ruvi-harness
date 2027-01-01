@@ -322,6 +322,15 @@ pub fn wait_until(sup: &Supervisor, right: impl Fn(&Value) -> bool) -> Value {
     }
 }
 
+/// Whether the agent of `task` has its first turn. Working is not enough
+/// before a pause, which also holds that turn.
+fn heard(sup: &Supervisor, goal: &Value, task: &str) -> bool {
+    let agent = task_now(goal, task)["agent"].clone();
+    let list = call(sup, "agent/list", &Value::Null).unwrap();
+    let mut agents = list["agents"].as_array().unwrap().iter();
+    agents.any(|its| its["id"] == agent && !its["task"].is_null())
+}
+
 /// A goal over its limit starts no turn until it gets more, nobody takes over
 /// from an agent the user stopped, and an agent over its own limit closes.
 pub fn a_team_keeps_its_limits() {
@@ -330,14 +339,9 @@ pub fn a_team_keeps_its_limits() {
     let sup = fx.supervisor(&exe);
     let start = json!({ "repoPath": fx.repo, "backend": BACKEND, "plan": plan() });
     call(&sup, "team/start", &start).unwrap();
-    // Working is not enough: a pause also holds an agent's first turn.
-    let heard = |goal: &Value, task| {
-        let agent = task_now(goal, task)["agent"].clone();
-        let list = call(&sup, "agent/list", &Value::Null).unwrap();
-        let mut agents = list["agents"].as_array().unwrap().iter();
-        agents.any(|its| its["id"] == agent && !its["task"].is_null())
-    };
-    wait_until(&sup, |goal| heard(goal, FIRST) && heard(goal, NEVER));
+    wait_until(&sup, |goal| {
+        heard(&sup, goal, FIRST) && heard(&sup, goal, NEVER)
+    });
     on(&sup, "team/pause", &json!({})).unwrap();
     let tried = |goal: &Value, task| task_now(goal, task)["tries"] == 1;
     let goal = wait_until(&sup, |goal| tried(goal, FIRST) && tried(goal, NEVER));
@@ -465,7 +469,7 @@ pub fn a_team_goes_on_after_the_daemon_started_again() {
     let sup = fx.supervisor_with(&exe, &one, &json!({}));
     let start = json!({ "repoPath": fx.repo, "backend": BACKEND, "plan": plan() });
     call(&sup, "team/start", &start).unwrap();
-    let goal = wait_until(&sup, |goal| task_now(goal, FIRST)["state"] == "working");
+    let goal = wait_until(&sup, |goal| heard(&sup, goal, FIRST));
     let agent = task_now(&goal, FIRST)["agent"].clone();
     on(&sup, "team/pause", &json!({})).unwrap();
     wait_until(&sup, |goal| task_now(goal, FIRST)["tries"] == 1);
