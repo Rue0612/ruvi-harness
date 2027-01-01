@@ -278,6 +278,7 @@ fn proof_record_is_structured() {
 fn gate_node_shape() {
     let all = GATES.map(|g| (g, GateResult::Passed));
     let ok = gate_node(&all);
+    assert_eq!(ok["body"], "The format, lints and tests all passed.");
     assert_eq!(ok["id"], GATES_NODE_ID);
     assert_eq!(ok["kind"], "tip");
     let body = ok["body"].as_str().unwrap();

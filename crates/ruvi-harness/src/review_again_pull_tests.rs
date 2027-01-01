@@ -170,6 +170,6 @@ async fn the_pull_requests_text_follows_the_review() {
     };
     assert_eq!(pull["title"], "Make it louder");
     assert_eq!(pull["body"][0]["text"], "It was too quiet.");
-    assert_eq!(pull["body"][2]["text"], "- `a.rs`\n  Shouts now.");
+    assert_eq!(pull["body"][2]["text"], "- Shouts now.\n  `a.rs`");
     assert_eq!(pull["body"][4]["text"], "- `t · Red→Green`");
 }

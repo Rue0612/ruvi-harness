@@ -57,7 +57,7 @@ fn the_text_has_the_agents_words_and_then_the_facts() {
         "body": [
             { "text": "Saves the file on exit." },
             { "text": "## Changes" },
-            { "text": "- `save · L3–5` in `src/a.rs`",
+            { "text": "- `save` in `src/a.rs`, lines 3–5",
                 "target": { "file": "src/a.rs", "line": 2, "endLine": 4 } },
             { "text": "- `b.md`", "target": { "file": "b.md" } },
             { "text": "## Checked with all of the proposed changes" },
@@ -132,11 +132,25 @@ fn a_change_has_its_explanation() {
     let wire = pull.wire(&work(false), &nodes());
     let expected = json!([
         { "text": "## Changes" },
-        { "text": "- `save · L3–5` in `src/a.rs`\n  Closes `#12:` saves the file. ## Checked",
+        { "text": "- Closes `#12:` saves the file. ## Checked\n  `save` in `src/a.rs`, lines 3–5",
             "target": { "file": "src/a.rs", "line": 2, "endLine": 4 } },
         { "text": "- `b.md`", "target": { "file": "b.md" } },
     ]);
     assert_eq!(wire["body"], expected);
+}
+
+/// What the map calls a change is a place in a sentence here.
+#[test]
+fn a_place_is_in_words() {
+    for (title, said) in [
+        ("save · L3–5", "`save` in `a.rs`, lines 3–5"),
+        ("save · L3–3", "`save` in `a.rs`, line 3"),
+        ("a::b", "`a::b` in `a.rs`"),
+        ("a.rs", "`a.rs`"),
+        ("odd · L@rue", "`odd · L@rue` in `a.rs`"),
+    ] {
+        assert_eq!(place(title, "a.rs"), said);
+    }
 }
 
 /// A text stays one paragraph: it opens no heading, list,

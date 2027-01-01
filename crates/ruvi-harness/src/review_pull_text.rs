@@ -15,6 +15,8 @@ use crate::review_sent::Sent;
 /// Over the changes, and over the tests. The tests ran before the user chose.
 const CHANGES: &str = "## Changes";
 const CHECKED: &str = "## Checked with all of the proposed changes";
+/// Before the lines in the title of a change on the map.
+const SPAN_MARK: &str = " · L";
 /// Starts a new line in the same item of a list.
 const UNDER_ITEM: &str = "\n  ";
 /// How issues of GitHub can also be written, before the number.
@@ -112,19 +114,17 @@ impl Pull {
         parts
     }
 
-    /// The line about the change of `node`, with what the agent wrote of it
-    /// under it. None when the node is about no change.
+    /// The line about the change of `node`: what the agent wrote of it, and
+    /// under that where it is. None when the node is about no change.
     fn change(&self, node: &Value) -> Option<Value> {
         let (target, title) = (target(node)?, node["title"].as_str()?);
         let path = target["file"].as_str()?;
-        let mut text = if title == path {
-            format!("- {}", code(path))
-        } else {
-            format!("- {} in {}", code(title), code(path))
-        };
-        if let Some(words) = node["id"].as_str().and_then(|id| self.words.get(id)) {
-            text = format!("{text}{UNDER_ITEM}{}", without_references(words));
-        }
+        let place = place(title, path);
+        let words = node["id"].as_str().and_then(|id| self.words.get(id));
+        let text = words.map_or_else(
+            || format!("- {place}"),
+            |words| format!("- {}{UNDER_ITEM}{place}", without_references(words)),
+        );
         Some(json!({ "text": text, "target": target }))
     }
 }
@@ -133,6 +133,28 @@ fn with_heading(parts: &mut Vec<Value>, heading: &str, lines: Vec<Value>) {
     if !lines.is_empty() {
         parts.push(json!({ "text": heading }));
         parts.extend(lines);
+    }
+}
+
+/// Where the change that the map calls `title` is, such as
+/// `` `save` in `src/a.rs`, lines 3–5 ``.
+fn place(title: &str, path: &str) -> String {
+    if title == path {
+        return code(path);
+    }
+    let span = title.rsplit_once(SPAN_MARK).and_then(|(name, lines)| {
+        let (first, last) = lines.split_once('–')?;
+        let (first, last) = (first.parse::<u32>().ok()?, last.parse::<u32>().ok()?);
+        Some((name, first, last))
+    });
+    match span {
+        None => format!("{} in {}", code(title), code(path)),
+        Some((name, first, last)) if first == last => {
+            format!("{} in {}, line {first}", code(name), code(path))
+        }
+        Some((name, first, last)) => {
+            format!("{} in {}, lines {first}–{last}", code(name), code(path))
+        }
     }
 }
 
