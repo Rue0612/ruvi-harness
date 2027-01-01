@@ -27,7 +27,7 @@ Daemon, three zones, quotas, worktrees, driver agents, tool permission dialog, `
 - [x] The daily limit counts tokens read again from the cache apart ([decision 0094](./docs/decisions/0094-cached-tokens-count-only-in-the-cost.md))
 - [ ] The Antigravity driver, brought forward from 3.2. Its pull request 10 has the install and the sign-in, tried only against a stand-in of Google. The real `agy` was never tried
 - [ ] Sign in with a pasted code, when the browser's answer can't reach this computer. Then `paste_code = true` in each driver that takes a code. Started in #353
-- [ ] A page for every screen and each choice on it (Ruvi `T8.5`). Missing: sign-in and the pages of a team's plan
+- [x] A page for every screen and each choice on it (Ruvi `T8.5`), in [`docs/screens/`](./docs/screens/README.md)
 
 - [ ] One chat per project: you talk in one place, it starts the agents and brings back their answers. Each new agent shows as one thin line under the reply. Approved. It includes the orchestrator of 1.C part D
   1. A capsule of each chat, written after every turn (1.4). Done
