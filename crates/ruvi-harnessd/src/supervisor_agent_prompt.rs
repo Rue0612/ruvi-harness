@@ -17,7 +17,7 @@ pub(crate) struct AgentPromptParams {
     pub(crate) repo_path: PathBuf,
     pub(crate) id: String,
     pub(crate) prompt: String,
-    #[serde(default, with = "crate::optional_mode")]
+    #[serde(default)]
     pub(crate) mode: Option<ExecutionMode>,
     /// Ask the client with `agent/confirm` when a tool needs permission
     /// (harness ADR `0004`); without it every such tool is denied.
