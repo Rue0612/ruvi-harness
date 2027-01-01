@@ -49,6 +49,66 @@ fn opened() -> Vec<OpenedAgent> {
     serde_json::from_value(json!([agent(ROOT), agent("/other")])).unwrap()
 }
 
+/// Two of the same call, one that only its chat takes, and one of another
+/// project.
+fn questions() -> Vec<Question> {
+    let ask = || Ask {
+        tool: "Bash".to_owned(),
+        ..Ask::default()
+    };
+    let call = || About::Call {
+        ask: ask(),
+        until: Instant::now(),
+    };
+    let one = |number, root: &str, id: &str, about| Question {
+        number,
+        agent: (root.into(), id.to_owned()),
+        about,
+    };
+    vec![
+        one(1, ROOT, "c-1", call()),
+        one(
+            2,
+            ROOT,
+            "c-2",
+            About::InChat("One agent is enough".to_owned()),
+        ),
+        one(3, "/other", "c-1", call()),
+        one(4, ROOT, "c-1", call()),
+    ]
+}
+
+/// What becomes a no by itself is first, and leads to its chat.
+#[test]
+fn what_open_chats_ask_is_here() {
+    let all = all_in(None);
+    let of_chats: Vec<_> = all
+        .requests
+        .iter()
+        .map_while(|one| match &one.what {
+            What::Call {
+                answer: Takes::Chat { number, .. },
+                ..
+            } => Some((*number, &*one.place, one.goes.clone())),
+            _ => None,
+        })
+        .collect();
+    let chat = |id: &str| Goes::Chat((ROOT.into(), id.to_owned()));
+    assert_eq!(of_chats, [(1, "c-1", chat("c-1")), (4, "c-1", chat("c-1"))]);
+    assert_ne!(all.requests[0].id, all.requests[1].id);
+    assert_eq!(all.goes(&all.requests[1].id), Some(chat("c-1")));
+
+    let text = "One agent is enough";
+    let line = all.opens.iter().find(|one| one.text == text).unwrap();
+    assert_eq!((line.label, &line.goes), (CHAT, &chat("c-2")));
+
+    // No team has these agents.
+    let of_team = all_in(Some("core"));
+    assert!(of_team.opens.iter().all(|one| one.text != text));
+    let calls = of_team.requests.iter();
+    assert!(calls.into_iter().all(|one| one.goes == Goes::Pending));
+}
+
 fn all_in(team: Option<&str>) -> Everything {
     let reviews: Vec<ToReview> =
         serde_json::from_value(json!([{ "id": "c-9", "title": "Fix it" }])).unwrap();
@@ -65,6 +125,7 @@ fn all_in(team: Option<&str>) -> Everything {
         opened: &opened(),
         reviews: &reviews,
         chats: &chats,
+        questions: &questions(),
     };
     let scope = Scope {
         root: ROOT.into(),
@@ -94,10 +155,14 @@ fn a_project_has_all_its_requests_and_all_that_opens() {
         .requests
         .iter()
         .filter_map(|one| {
-            let What::Call { answer, .. } = &one.what else {
+            let What::Call {
+                answer: Takes::Daemon(method, names),
+                ..
+            } = &one.what
+            else {
                 return None;
             };
-            Some((&*one.agent, &*one.place, answer.0, answer.1.clone()))
+            Some((&*one.agent, &*one.place, *method, names.clone()))
         })
         .collect();
     assert_eq!(
@@ -124,15 +189,19 @@ fn a_project_has_all_its_requests_and_all_that_opens() {
         ]
     );
     let reasons: Vec<_> = all.requests.iter().map(said).collect();
-    assert_eq!(reasons, ["Count", "./gen.sh", "To see.", "To see.", ""]);
+    assert_eq!(
+        reasons,
+        ["", "", "Count", "./gen.sh", "To see.", "To see.", ""]
+    );
     let places: Vec<_> = all.requests.iter().map(|one| &*one.place).collect();
-    assert_eq!(places[..2], ["Core · c-4 · steps", "c-1"]);
+    assert_eq!(places[2..4], ["Core · c-4 · steps", "c-1"]);
     assert_eq!(
         lines(&all),
         [
             ("Review", "undo: its work to review", "Core · c-5"),
             ("Plan", "Marks: 1 task to approve", "Core"),
             ("Review", "Fix it", "c-9"),
+            ("Chat", "One agent is enough", "c-2"),
             ("Chat", "send your reasons", "c-2"),
         ]
     );
@@ -157,8 +226,12 @@ fn each_has_an_id_of_its_own() {
     let all = all_in(None);
     let ids = all.requests.iter().map(|one| &one.id);
     let ids: HashSet<_> = ids.chain(all.opens.iter().map(|one| &one.id)).collect();
-    assert_eq!((ids.len(), all.requests.len(), all.len()), (9, 5, 9));
+    assert_eq!((ids.len(), all.requests.len(), all.len()), (12, 7, 12));
     let names = |one: &Request| match &one.what {
+        What::Call {
+            answer: Takes::Chat { number, .. },
+            ..
+        } => one.id.contains(&number.to_string()),
         What::Call { ask, .. } => one.id.contains(&ask.hash),
         What::Access(access) => one.id.contains(&access.request),
     };
@@ -173,6 +246,7 @@ fn what_the_agent_wrote_cannot_hide_or_break_a_line() {
         opened: &[],
         reviews: &[],
         chats: &chats,
+        questions: &[],
     };
     let scope = Scope {
         root: ROOT.into(),
