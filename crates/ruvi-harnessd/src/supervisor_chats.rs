@@ -18,6 +18,7 @@ use crate::supervisor::{
 };
 use crate::supervisor_agent::AgentIdParams;
 use crate::supervisor_project_chat::is_project_chat;
+use crate::supervisor_stats::forget_old_logs;
 use crate::worktrees::{WORKTREES_DIR, WorktreeStore, project_key};
 
 /// How every method here starts.
@@ -335,6 +336,7 @@ impl Supervisor {
         self.tidy_project_chats();
         self.forget_deleted_opened();
         forget_unused(self.collective.data_dir(), DAY * days);
+        forget_old_logs(self.collective.data_dir(), DAY * days);
     }
 }
 

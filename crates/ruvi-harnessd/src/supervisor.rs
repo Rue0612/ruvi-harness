@@ -370,6 +370,7 @@ impl Supervisor {
             "memory/change" => self.handle_memory_change(params),
             "memory/forget" => self.handle_memory_forget(params),
             "memory/answer" => self.handle_memory_answer(params),
+            "stats/list" => self.handle_stats_list(params),
             "limit/list" => self.handle_limit_list(params),
             "notice/list" => self.handle_notice_list(),
             "notice/set" => self.handle_notice_set(params),
