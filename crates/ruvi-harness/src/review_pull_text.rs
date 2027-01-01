@@ -2,6 +2,8 @@
 //! and then what the harness knows of each change and test (decision 0147).
 //! Ruvi leaves out the lines about changes the user rejected.
 
+use std::collections::BTreeMap;
+
 use ruvi_harnessd::chats::sent::SentCode;
 use ruvi_harnessd::proofs::{GATES_NODE_ID, PROOFS_TAG};
 use serde_json::{Value, json};
@@ -13,6 +15,8 @@ use crate::review_sent::Sent;
 /// Over the changes, and over the tests. The tests ran before the user chose.
 const CHANGES: &str = "## Changes";
 const CHECKED: &str = "## Checked with all of the proposed changes";
+/// Starts a new line in the same item of a list.
+const UNDER_ITEM: &str = "\n  ";
 /// How issues of GitHub can also be written, before the number.
 const ISSUE_PREFIX: &str = "gh-";
 /// What GitHub makes a link of without `://`.
@@ -55,6 +59,8 @@ pub(crate) struct Pull {
     /// The title and the text the agent wrote.
     pub title: Option<String>,
     pub text: Option<String>,
+    /// What the agent wrote of each change, by its node.
+    pub words: BTreeMap<String, String>,
     /// The nodes of the last tests.
     pub tests: Vec<Value>,
     /// What Ruvi was told last.
@@ -93,13 +99,33 @@ impl Pull {
             tags.any(|tag| tag == PROOFS_TAG)
         };
         let changes = nodes.iter().filter(|node| !is_test(node));
-        with_heading(&mut parts, CHANGES, changes.filter_map(change).collect());
+        with_heading(
+            &mut parts,
+            CHANGES,
+            changes.filter_map(|node| self.change(node)).collect(),
+        );
         with_heading(
             &mut parts,
             CHECKED,
             self.tests.iter().filter_map(test).collect(),
         );
         parts
+    }
+
+    /// The line about the change of `node`, with what the agent wrote of it
+    /// under it. None when the node is about no change.
+    fn change(&self, node: &Value) -> Option<Value> {
+        let (target, title) = (target(node)?, node["title"].as_str()?);
+        let path = target["file"].as_str()?;
+        let mut text = if title == path {
+            format!("- {}", code(path))
+        } else {
+            format!("- {} in {}", code(title), code(path))
+        };
+        if let Some(words) = node["id"].as_str().and_then(|id| self.words.get(id)) {
+            text = format!("{text}{UNDER_ITEM}{}", without_references(words));
+        }
+        Some(json!({ "text": text, "target": target }))
     }
 }
 
@@ -108,18 +134,6 @@ fn with_heading(parts: &mut Vec<Value>, heading: &str, lines: Vec<Value>) {
         parts.push(json!({ "text": heading }));
         parts.extend(lines);
     }
-}
-
-/// The line about the change of `node`, unless it is about none.
-fn change(node: &Value) -> Option<Value> {
-    let (target, title) = (target(node)?, node["title"].as_str()?);
-    let path = target["file"].as_str()?;
-    let text = if title == path {
-        format!("- {}", code(path))
-    } else {
-        format!("- {} in {}", code(title), code(path))
-    };
-    Some(json!({ "text": text, "target": target }))
 }
 
 /// The line about the test or the checks of `node`. What stopped a test is
@@ -168,8 +182,20 @@ fn has_entity(word: &str) -> bool {
         .is_some_and(|(_, rest)| rest.contains(';'))
 }
 
+/// Whether `word` at the start of a line would make it a heading, a list, a
+/// quote, or anything else but a paragraph.
+fn opens_block(word: &str) -> bool {
+    let digits = word.trim_start_matches(|c: char| c.is_ascii_digit());
+    let is_number = digits.len() < word.len() && [".", ")"].contains(&digits);
+    is_number
+        || word.starts_with(['>', '|'])
+        || word.starts_with("~~~")
+        || !word.contains(char::is_alphanumeric)
+}
+
 /// `text` in one paragraph, with everything in it that could tell somebody,
-/// close an issue or be a link as code. The agent wrote it.
+/// close an issue or be a link as code, and a start that would make it
+/// another kind of text. The agent wrote it.
 fn without_references(text: &str) -> String {
     let refers = |word: &str| {
         let lower = word.to_ascii_lowercase();
@@ -183,14 +209,15 @@ fn without_references(text: &str) -> String {
                 .any(|start| lower.contains(start))
             || has_entity(word)
     };
-    let word = |word: &str| {
-        if refers(word) {
+    let word = |(at, word): (usize, &str)| {
+        if refers(word) || (at == 0 && opens_block(word)) {
             code(word)
         } else {
             word.to_owned()
         }
     };
     text.split_whitespace()
+        .enumerate()
         .map(word)
         .collect::<Vec<_>>()
         .join(" ")

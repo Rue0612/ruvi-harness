@@ -115,3 +115,41 @@ fn other_ways_to_refer_are_code_too() {
     let plain = "save && quit, R&D & more; awww";
     assert_eq!(without_references(plain), plain);
 }
+
+/// What the agent said of a change goes with its line, so that Ruvi leaves
+/// out both when the user rejects the change.
+#[test]
+fn a_change_has_its_explanation() {
+    let words = [
+        ("sym:a", "Closes #12: saves the file.\n\n## Checked"),
+        ("summary", "Of no change"),
+        ("sym:t", "Of a test"),
+    ];
+    let pull = Pull {
+        words: words.map(|(id, text)| (id.into(), text.into())).into(),
+        ..Pull::default()
+    };
+    let wire = pull.wire(&work(false), &nodes());
+    let expected = json!([
+        { "text": "## Changes" },
+        { "text": "- `save · L3–5` in `src/a.rs`\n  Closes `#12:` saves the file. ## Checked",
+            "target": { "file": "src/a.rs", "line": 2, "endLine": 4 } },
+        { "text": "- `b.md`", "target": { "file": "b.md" } },
+    ]);
+    assert_eq!(wire["body"], expected);
+}
+
+/// A text stays one paragraph: it opens no heading, list,
+/// quote or line of its own, which would look like the harness's.
+#[test]
+fn a_text_opens_no_block() {
+    for mark in [
+        "##", "-", "*", "+", "---", "===", ">", "1.", "2)", "|", "~~~", "***",
+    ] {
+        let text = without_references(&format!("{mark} tests: passed."));
+        assert_eq!(text, format!("`{mark}` tests: passed."));
+    }
+    for text in ["Saves it.", "\u{c9} salvo.", "3 files are saved."] {
+        assert_eq!(without_references(text), text);
+    }
+}

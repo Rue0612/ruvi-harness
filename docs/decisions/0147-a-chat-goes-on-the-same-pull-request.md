@@ -8,8 +8,8 @@ Accepted, 2026-12-28. Changes [0041](./0041-accepted-code-reaches-running-agents
 - **The other agents don't get that code.** They would build on what may never be merged. After the merge and your `git pull` it is in your files, where a new agent starts.
 - **The daemon forgets a file** once your copy on disk has its change, also when you changed more in it.
 - **When your newest code clashes with the pull request,** GitHub can't merge it. After your `git pull`, the chat's next message solves it: the agent gets those files as you have them, is told what its pull request had changed in them, and puts that back on top. Its review shows all that the pull request changes in your newest code, says which files it solves, and goes to the same pull request, where Ruvi joins the newest code in. Only files whose text is the one of your last commit count, and only while you have reviewed all of the agent's work: nothing of yours or of the agent gets lost.
-- **The pull request says** what the agent wrote, then one line for each change and test. Ruvi leaves out the lines about changes you rejected. The agent writes its title and text in the turn where it explains the review, in the language of the project's commits.
-- **In the agent's text,** what could tell someone, close an issue or be a link is shown as code.
+- **The pull request says** what the agent wrote, then each change, with what the agent explained of it in the review, and each test. Nobody asks an AI again for that. Ruvi leaves out the changes you rejected, with their explanations. The agent writes its title and text in the turn where it explains the review, in the language of the project's commits.
+- **In the agent's text,** what could tell someone, close an issue or be a link is shown as code. So is a start that would make the text a heading, a list or a quote: each text stays one paragraph under its change.
 - **The work of a team is never offered as a pull request:** its next task starts from your files.
 - **The chat says** that the code is on the branch and that your files did not change. Once a plugin opened the pull request ([Ruvi decision 0161](https://github.com/Rue0612/ruvi/blob/main/docs/decisions/0161-a-plugin-opens-the-pull-request.md)), it also says its number and address.
 
@@ -27,6 +27,8 @@ Accepted, 2026-12-28. Changes [0041](./0041-accepted-code-reaches-running-agents
 - A copy of the accepted files on disk, until you have them or the chat is deleted.
 
 **Limits:**
+- GitHub takes 65,536 characters, which is about 150 explained changes. The page that Ruvi opens in your browser, when no plugin opens the pull request, takes much less, about 10 to 15 of them. Ruvi cuts what is longer and says so.
+- The explanations are in the language of your messages, while the title and the first text are in the language of the project's commits.
 - A pull request that was closed without a merge still counts for its chat. Start a new chat to begin again from your files.
 - A clash is solved in a turn that can change files: Plan mode only plans. A file that is no text, or too large, is solved on GitHub.
 - If your own edits, in no commit yet, don't fit what the pull request changed, nothing is tested, and the map names the file.
