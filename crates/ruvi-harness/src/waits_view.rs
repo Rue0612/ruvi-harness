@@ -66,6 +66,8 @@ struct Open {
     about: About,
     all: Everything,
     answers: Answers,
+    /// How many answers arrived. Their requests leave the window.
+    sent: usize,
     /// What Ruvi shows now.
     drawn: Option<View>,
 }
@@ -76,6 +78,7 @@ impl Open {
             name: &self.about.name,
             all: &self.all,
             answers: &self.answers,
+            sent: self.sent,
             cols: self.cols.map(usize::from),
             keys: &self.about.keys,
             now: Instant::now(),
@@ -232,6 +235,7 @@ impl WaitsView {
             all: about.everything(),
             about,
             answers: Answers::new(),
+            sent: 0,
             drawn: None,
         };
         if let Some((view, cols)) = singleton_float::show(&self.open, host, open).await {
@@ -404,9 +408,13 @@ impl WaitsView {
                 }
             };
             if let Some(open) = self.lock().as_mut()
-                && let Some(known) = open.answers.get_mut(&request.id)
+                && open.about.scope == about.scope
             {
-                *known = answer;
+                open.sent += usize::from(matches!(answer, Answer::Sent(_)));
+                // The request can be gone by now.
+                if let Some(known) = open.answers.get_mut(&request.id) {
+                    *known = answer;
+                }
             }
             self.draw(&host).await;
         }

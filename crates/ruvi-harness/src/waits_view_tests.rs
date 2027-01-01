@@ -142,6 +142,8 @@ async fn only_what_was_marked_goes_and_only_with_its_key() {
         .until(|text| text.contains("0 of 1") && !text.contains("c-2"))
         .await;
     assert_eq!(left["cards"].as_array().unwrap().len(), 1);
+    let title = left["lines"][0].to_string();
+    assert!(title.contains("0 of 1 answered, 2 sent"), "{title}");
     assert_eq!(
         rig.sent(),
         [

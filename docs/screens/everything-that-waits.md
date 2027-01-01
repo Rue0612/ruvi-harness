@@ -13,7 +13,7 @@ To answer several agents in one place, without opening each chat. It opens with 
 | Part | What it shows |
 | --- | --- |
 | Title | The project or team, and how many things need you |
-| `Answer here` | How many requests have an answer that is not sent yet |
+| `Answer here` | How many requests have an answer that is not sent yet, and how many answers arrived since the window opened |
 | Card of a request | What it asks, and at the right its team, agent and task; the agent's reason as a quote, or `gave no reason`; the whole request in a box; your answer |
 | Card of a question in a chat that you opened | The same, with only the agent at the right, and the minutes left before it becomes a no. These cards come first, because they don't wait for ever |
 | Card of an agent that asks for access | Its reason as a quote; the command you wrote for it, in a box; your answer |
