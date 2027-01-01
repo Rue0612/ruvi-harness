@@ -1,11 +1,11 @@
-//! Which maps there are, where their cards go and what they say.
-
-use std::collections::BTreeMap;
+//! Which folders there are, what stands in them and what it says.
 
 use super::*;
-use crate::agents_map_cards::{NEW, WARN};
+use crate::agents_map_cards::NEW;
 use crate::roadmap_cards::IMPORT;
-use crate::team_places::beyond;
+use crate::team_list::TaskState;
+use crate::team_map_cards::{OPEN_FOLDER, STEPS, TALK};
+use crate::team_map_drafts::PLAN;
 
 const ROOT: &str = "/p/ruvi";
 
@@ -39,7 +39,7 @@ pub fn goal(id: &str, state: &str, areas: &[(&str, u32)], tasks: Vec<Value>) -> 
 }
 
 /// Two teams, a goal of one, one that both do, and a small one.
-fn teams() -> Teams {
+pub fn teams() -> Teams {
     let area = |id: &str, name: &str, place: u32| json!({ "repoRoot": ROOT, "id": id, "name": name, "paths": ["src"], "place": place });
     let agent = |id: &str| json!({ "agent": id });
     let goals = json!([
@@ -98,255 +98,258 @@ pub fn agents(ids: &[&str]) -> Vec<OnMap> {
         .collect()
 }
 
-pub fn draw(teams: &Teams, agents: &[OnMap], places: &mut Places) -> Cards {
+pub fn draw(teams: &Teams, agents: &[OnMap]) -> Cards {
+    draw_beside(teams, agents, &Others::new())
+}
+
+pub fn draw_beside(teams: &Teams, agents: &[OnMap], others: &Others) -> Cards {
     let scene = Scene {
         agents,
         teams,
         plan: &Plan::default(),
-        elsewhere: &BTreeSet::new(),
+        others,
         needs: &HashMap::from([(((ROOT.into()), "c-2".to_owned()), "review 1".to_owned())]),
         own: Some(Path::new(ROOT)),
         keys: &KeysConfig::default(),
         new: &json!({ "id": NEW }),
     };
-    cards(&scene, places)
+    cards(&scene)
 }
 
-/// The cards of one map: label and title, with the place and the lines.
-pub fn on<'a>(
-    map: &'a Cards,
-    name: Option<&str>,
-) -> BTreeMap<String, (Slot, Vec<String>, &'a Value)> {
-    let nodes = map.nodes.iter().filter(|n| n["card"]["map"] == json!(name));
-    let number = |n: &Value| i16::try_from(n.as_i64().unwrap()).unwrap();
-    nodes
-        .map(|node| {
-            let card = &node["card"];
-            let words = |line: &Value| -> String {
-                let spans = line.as_array().unwrap().iter();
-                spans.map(|s| s["text"].as_str().unwrap()).collect()
-            };
-            let lines = card["lines"].as_array().unwrap().iter().map(words);
-            let place = (
-                number(&card["place"]["column"]),
-                number(&card["place"]["row"]),
-            );
-            let name = format!(
-                "{} {}",
-                card["label"].as_str().unwrap(),
-                node["title"].as_str().unwrap()
-            );
-            (name, (place, lines.collect(), node))
-        })
-        .collect()
+/// The label and the title of a card.
+fn name(node: &Value) -> String {
+    let label = node["card"]["label"].as_str().unwrap();
+    format!("{label} {}", node["title"].as_str().unwrap())
 }
 
-/// The map that the card `name` of `cards` opens.
-pub fn opens<'a>(cards: &BTreeMap<String, (Slot, Vec<String>, &'a Value)>, name: &str) -> &'a str {
-    cards[name].2["card"]["opens"].as_str().unwrap()
+/// The cards on one map in their order, those under a line further in.
+pub fn on<'a>(map: &Cards, name_of: impl Into<Option<&'a str>>) -> Vec<String> {
+    let name_of = name_of.into();
+    let nodes = map.nodes.iter();
+    let here = nodes.filter(|n| n["card"]["map"] == json!(name_of));
+    here.map(|node| {
+        let indent = if node["card"]["under"].is_null() {
+            ""
+        } else {
+            "  "
+        };
+        format!("{indent}{}", name(node))
+    })
+    .collect()
+}
+
+/// The card called `named` on the map `on`.
+pub fn card<'a, 'b>(map: &'a Cards, on: impl Into<Option<&'b str>>, named: &str) -> &'a Value {
+    let on = on.into();
+    let mut here = map.nodes.iter().filter(|n| n["card"]["map"] == json!(on));
+    here.find(|node| name(node) == named)
+        .unwrap_or_else(|| panic!("no card `{named}`"))
+}
+
+pub fn lines(node: &Value) -> Vec<String> {
+    let words = |line: &Value| -> String {
+        let spans = line.as_array().unwrap().iter();
+        spans.map(|s| s["text"].as_str().unwrap()).collect()
+    };
+    let lines = node["card"]["lines"].as_array().unwrap().iter();
+    lines.map(words).collect()
+}
+
+/// The map that the card `named` of the outer map opens.
+fn opens<'a>(map: &'a Cards, named: &str) -> &'a str {
+    card(map, None, named)["card"]["opens"].as_str().unwrap()
 }
 
 #[test]
-fn the_project_shows_its_teams_and_what_they_share() {
-    let map = draw(
-        &teams(),
-        &agents(&["c-3", "c-6", "chat"]),
-        &mut Places::default(),
-    );
-    let outer = on(&map, None);
-    let names: Vec<_> = outer.keys().map(String::as_str).collect();
-    assert_eq!(
-        names,
-        [
-            " t",
-            "GOAL fast",
-            "PROJECT ruvi",
-            "TEAM Interface",
-            "TEAM Servers"
-        ]
-    );
-    // Born on two sides next to each other, since they share a goal.
-    assert_eq!(outer["TEAM Interface"].0, (0, -1));
-    assert_eq!(outer["TEAM Servers"].0, (-1, 0));
-    // The diagonal between them.
-    assert_eq!(outer["GOAL fast"].0, (-1, -1));
-    let ends: Vec<_> = map
-        .edges
-        .iter()
-        .map(|edge| (&edge["from"], &edge["to"]))
-        .collect();
-    let fast = &outer["GOAL fast"].2["id"];
-    let hub = &outer["PROJECT ruvi"].2["id"];
-    assert!(!ends.contains(&(hub, fast)), "it hangs from its teams only");
-    let lines = ends.iter().filter(|(from, _)| *from == fast).count();
-    assert_eq!(lines, 2);
-    for edge in map.edges.iter().filter(|edge| edge["from"] == *hub) {
-        assert_eq!(edge["style"], MUTED, "{edge}");
-    }
-    assert_eq!(
-        outer["PROJECT ruvi"].1,
-        ["3 goals · 3 agents", "1 of 6 tasks done", "2 need you"]
-    );
-    assert_eq!(outer["TEAM Servers"].1, ["2 goals", "2 need you", ""]);
-    let ui = &outer["TEAM Interface"];
-    assert_eq!(ui.1, ["2 goals", "1 needs you", ""]);
-    assert_eq!(ui.2["card"]["status"]["text"], "2 agents");
-    assert_eq!(ui.2["card"]["border"], "folder");
-    assert_eq!(outer["GOAL fast"].1[3], "Interface + Servers");
-    assert_eq!(
-        outer["GOAL fast"].1[..2],
-        [" 0 of 2 · 2 teams", "1 needs you"]
-    );
-    let hub: Vec<_> = outer["PROJECT ruvi"].2["actions"]
-        .as_array()
-        .unwrap()
-        .iter()
+fn the_project_is_an_open_folder_with_its_teams() {
+    let map = draw(&teams(), &agents(&["c-3", "c-6", "chat"]));
+    let all = ["PROJECT ruvi", "TEAM Interface", "TEAM Servers", " t"];
+    assert_eq!(on(&map, None), all, "and not the idle one");
+    let project = &map.nodes[0];
+    assert_eq!(project["card"]["border"], OPEN_FOLDER);
+    let actions = project["actions"].as_array().unwrap().iter();
+    let actions: Vec<_> = actions
         .map(|action| (action["id"].as_str().unwrap(), action["key"].as_str()))
         .collect();
-    let after = [(ALL_TEAMS, Some("t")), (IMPORT, Some("c"))];
-    assert_eq!(hub, [(NEW, None), after[0], after[1]], "`<CR>` stays");
-}
-
-/// A team with no goal leaves the map, and comes back to where it was.
-#[test]
-fn an_idle_team_is_off_the_map_and_keeps_its_place() {
-    let (mut places, mut teams) = (Places::default(), teams());
-    let busy = draw(&teams, &agents(&["chat"]), &mut places);
-    let cards = on(&busy, None);
-    let teams_at = |name: &&String| name.starts_with("TEAM");
-    let held: Vec<_> = cards
-        .keys()
-        .filter(teams_at)
-        .map(|name| cards[name].0)
-        .collect();
-    let was = cards["TEAM Servers"].0;
-    // The daemon keeps the places of the teams.
-    for area in &mut teams.areas {
-        if let Some(&number) = busy.born.iter().find_map(|born| born.teams.get(&area.id)) {
-            (area.place, area.chosen) = (number, true);
-        }
-    }
-    let goals = std::mem::take(&mut teams.goals);
-    let agents = agents(&["chat", "more", "yet"]);
-    let idle = draw(&teams, &agents, &mut places);
-    let outer = on(&idle, None);
-    assert!(!outer.keys().any(|name| name.starts_with("TEAM")));
-    for (place, ..) in outer.values() {
-        assert!(!held.contains(place), "{place:?}");
-    }
-    teams.goals = goals;
-    let again = draw(&teams, &agents, &mut places);
-    assert_eq!(on(&again, None)["TEAM Servers"].0, was);
-}
-
-/// Its card is narrow there: nothing shares the row of its name.
-#[test]
-fn a_goal_map_leaves_the_names_of_its_teams_whole() {
-    let map = draw(&teams(), &agents(&["c-3", "c-6"]), &mut Places::default());
-    let fast = on(&map, Some(opens(&on(&map, None), "GOAL fast")));
-    let ui = &fast["TEAM Interface"];
-    assert_eq!(ui.1, ["", "2 goals", "2 agents", "1 needs you"]);
-    assert_eq!(ui.2["card"]["status"], Value::Null);
+    let all = [(NEW, None), (ALL_TEAMS, Some("t")), (IMPORT, Some("c"))];
+    assert_eq!(actions, all);
+    let servers = card(&map, None, "TEAM Servers");
+    assert_eq!(lines(servers), ["2 goals", "2 need you", ""]);
+    let ui = card(&map, None, "TEAM Interface");
+    assert_eq!(lines(ui), ["2 goals", "1 needs you", ""]);
+    assert_eq!(ui["card"]["status"]["text"], "2 agents");
+    assert!(map.edges.is_empty(), "no line inside a folder");
 }
 
 #[test]
-fn another_project_has_no_list_of_teams() {
-    let mut other = agents(&["far"]);
-    other[0].repo_root = "/p/other".into();
-    let map = draw(&teams(), &other, &mut Places::default());
-    let outer = on(&map, None);
-    let beside = &outer["PROJECT other"];
-    let actions = beside.2["actions"].as_array().unwrap();
-    assert!(actions.iter().all(|action| action["id"] != ALL_TEAMS));
+fn a_team_has_a_line_for_each_goal_with_its_agents_under_it() {
+    let map = draw(&teams(), &agents(&["c-3", "c-6"]));
+    let ui = opens(&map, "TEAM Interface");
+    let all = [
+        "TEAM Interface",
+        "GOAL fast",
+        "  AGENT c-3",
+        "GOAL small",
+        "  AGENT c-6",
+    ];
+    assert_eq!(on(&map, ui), all, "the agents of its own tasks only");
+    let servers = opens(&map, "TEAM Servers");
+    let all = [
+        "TEAM Servers",
+        "GOAL langs",
+        "  AGENT c-2",
+        "GOAL fast",
+        "  AGENT c-5",
+    ];
+    assert_eq!(on(&map, servers), all, "not what is done or waits");
+    let folder = card(&map, ui, "TEAM Interface");
+    assert_eq!(folder["card"]["border"], OPEN_FOLDER);
+    assert_eq!(folder["id"], json!(ui));
+    let fast = card(&map, ui, "GOAL fast");
+    assert_eq!(fast["card"]["border"], "heading");
+    assert_eq!(card(&map, ui, "AGENT c-3")["card"]["under"], fast["id"]);
+    // From the board, `<CR>` shows the goal among its agents.
+    assert_eq!(fast["card"]["opens"], json!(ui));
 }
 
 #[test]
-fn a_team_shows_its_goals_and_the_other_team_beyond_the_shared_one() {
-    let map = draw(&teams(), &agents(&["c-3", "c-6"]), &mut Places::default());
-    let team = on(&map, Some(opens(&on(&map, None), "TEAM Interface")));
-    assert_eq!(team["TEAM Interface"].0, MIDDLE);
-    assert_eq!(team["GOAL fast"].0, slot(1));
+fn a_goals_line_says_how_far_it_is_and_who_else_does_it() {
+    let map = draw(&teams(), &agents(&["c-3", "c-6"]));
+    let servers = opens(&map, "TEAM Servers");
+    let langs = card(&map, servers, "GOAL langs");
+    assert_eq!(lines(langs)[0], " 1 of 3  1 next");
+    let bar = &langs["card"]["lines"][0][0]["progress"];
+    assert_eq!(*bar, json!({ "done": 1, "total": 3 }));
+    let fast = card(&map, servers, "GOAL fast");
+    assert_eq!(lines(fast)[0], " 0 of 2 · also in Interface");
+    assert_eq!(fast["card"]["waits"], false, "the card of its task does");
+    assert_eq!(fast["card"]["status"], Value::Null);
+    let stuck = card(&map, servers, "AGENT c-5");
+    let said = ["Task: ask", "2 agents gave up", "Needs you: decide"];
+    assert_eq!(lines(stuck), said);
+    assert_eq!(stuck["card"]["waits"], true);
+    let review = card(&map, servers, "AGENT c-2");
+    assert_eq!(lines(review), ["Task: lua", "Needs you: review 1"]);
+}
+
+/// The goals that nobody works on now still show, with what they wait for.
+#[test]
+fn a_goals_menu_shows_all_of_its_tasks() {
+    let map = draw(&teams(), &agents(&["c-3"]));
+    let langs = card(&map, opens(&map, "TEAM Servers"), "GOAL langs");
+    let mut actions = langs["actions"].as_array().unwrap().iter();
+    assert!(actions.any(|action| action["id"] == STEPS));
+    let said = &map.steps[langs["id"].as_str().unwrap()];
+    let all = [
+        "langs",
+        "done: go. You accepted it",
+        "waiting: lua. Needs you: review 1",
+        "waiting: ruby. After: lua",
+    ];
+    assert_eq!(said.lines().collect::<Vec<_>>(), all);
+}
+
+/// `<CR>` on a goal opens the chat about it, but reads a plan that waits.
+#[test]
+fn a_goals_first_action_is_the_chat_about_it() {
+    let first = |map: &Cards| {
+        let langs = map.nodes.iter().find(|node| name(node) == "GOAL langs");
+        langs.unwrap()["actions"][0]["id"].clone()
+    };
+    let mut teams = teams();
+    assert_eq!(first(&draw(&teams, &[])), TALK);
+    teams.goals[0].state = GoalState::Draft;
+    assert_eq!(first(&draw(&teams, &[])), PLAN);
+}
+
+#[test]
+fn agents_of_no_goal_have_a_line_of_their_own_only_beside_goals() {
+    let mut teams = teams();
+    teams.areas.clear();
+    let map = draw(&teams, &agents(&["c-6", "chat"]));
+    let shown = on(&map, None);
+    let end = &shown[shown.len() - 2..];
+    assert_eq!(end, [" No goal", "   t"]);
+    let line = card(&map, None, " No goal");
+    assert_eq!(line["actions"], json!([]), "there is nothing to do on it");
+
+    teams.goals.clear();
+    let map = draw(&teams, &agents(&["chat"]));
+    assert_eq!(on(&map, None), ["PROJECT ruvi", " t"]);
+}
+
+/// A goal of a team that was removed too.
+#[test]
+fn goals_of_no_team_are_in_the_project() {
+    let mut teams = teams();
+    teams.areas.retain(|area| area.id == "ui");
+    let map = draw(&teams, &agents(&["c-2", "c-3"]));
+    let all = [
+        "PROJECT ruvi",
+        "TEAM Interface",
+        "GOAL langs",
+        "  AGENT c-2",
+    ];
+    assert_eq!(on(&map, None), all);
+    let ui = opens(&map, "TEAM Interface");
+    let fast = lines(card(&map, ui, "GOAL fast"));
+    assert_eq!(fast[0], " 0 of 2");
+    assert!(on(&map, ui).contains(&"  AGENT c-5".to_owned()), "it shows");
+}
+
+/// The tab starts there.
+#[test]
+fn it_opens_on_what_needs_you() {
+    let first = |teams: &Teams, ids: &[&str]| {
+        let map = draw(teams, &agents(ids));
+        let node = map
+            .nodes
+            .iter()
+            .find(|n| n["id"].as_str() == map.first.as_deref());
+        name(node.unwrap())
+    };
+    assert_eq!(first(&teams(), &["c-3", "chat"]), "TEAM Interface");
+    let mut calm = teams();
+    calm.goals.remove(1);
+    assert_eq!(first(&calm, &["c-6"]), "TEAM Servers");
+    calm.goals.remove(0);
     assert_eq!(
-        team["GOAL fast"].1[1..],
-        ["1 needs you", "c-3 "],
-        "not the other team's"
+        first(&calm, &["c-6"]),
+        "TEAM Interface",
+        "else on the first card"
     );
-    assert_eq!(team["TEAM Servers"].0, beyond(slot(1)));
-    assert_eq!(team["TEAM Servers"].1, ["", "2 goals", "2 need you"]);
-    assert_eq!(team["TEAM Servers"].2["card"]["status"], Value::Null);
-    // One task: the goal's card has its agent, and `<CR>` opens the chat.
-    let small = &team["GOAL small"];
-    assert_eq!(small.1, ["Agent: c-6", "Now: Bash: cargo test"]);
-    assert_eq!(small.2["card"]["opens"], Value::Null);
-    assert_eq!(small.2["actions"][0]["id"], "open");
-    let about = &map.teams[small.2["id"].as_str().unwrap()];
-    assert_eq!(about.task.as_ref().unwrap().agent.as_deref(), Some("c-6"));
+    assert_eq!(first(&Teams::default(), &[]), "PROJECT ruvi");
 }
 
+/// You learn where a card is, so another that comes or goes changes neither
+/// its id nor its order.
 #[test]
-fn a_goal_shows_who_does_each_task_and_what_needs_you() {
-    let map = draw(&teams(), &agents(&["c-3", "c-6"]), &mut Places::default());
-    let team = on(&map, Some(opens(&on(&map, None), "TEAM Servers")));
-    let langs = on(&map, Some(opens(&team, "GOAL langs")));
-    // The goal is above its team, so inside it the team is below.
-    assert_eq!(
-        (team["GOAL langs"].0, langs["TEAM Servers"].0),
-        ((0, -1), (0, 1))
-    );
-    assert_eq!(langs["AGENT c-1"].1, ["Task: go", "You accepted it"]);
-    assert_eq!(langs["AGENT c-2"].1, ["Task: lua", "Needs you: review 1"]);
-    assert_eq!(langs["AGENT none yet"].1, ["Task: ruby", "After: lua"]);
-    let fast = on(&map, Some(opens(&team, "GOAL fast")));
-    assert_eq!(
-        (fast["TEAM Interface"].0, fast["TEAM Servers"].0),
-        ((-2, 0), (2, 0))
-    );
-    assert_eq!(
-        (fast["AGENT c-3"].0, fast["AGENT c-5"].0),
-        ((-1, 0), (1, 0))
-    );
-    assert_eq!(
-        fast["AGENT c-5"].1,
-        ["Task: ask", "2 agents gave up", "Needs you: decide"]
-    );
-}
-
-/// You learn where each card is, so nothing moves while it exists, not even
-/// when its goal starts.
-#[test]
-fn no_card_moves_or_changes_its_id_when_others_go() {
-    let (mut places, mut teams) = (Places::default(), teams());
-    let place_of = |map: &Cards| -> BTreeMap<String, Value> {
+fn no_card_changes_its_id_when_others_go() {
+    let mut teams = teams();
+    let ids = |map: &Cards| -> Vec<String> {
         let nodes = map.nodes.iter();
         nodes
-            .map(|n| {
-                (
-                    n["id"].as_str().unwrap().to_owned(),
-                    n["card"]["place"].clone(),
-                )
-            })
+            .map(|n| n["id"].as_str().unwrap().to_owned())
             .collect()
     };
-    let before = place_of(&draw(&teams, &agents(&["x", "y", "z"]), &mut places));
+    let before = ids(&draw(&teams, &agents(&["x", "y", "z"])));
     teams.goals.remove(0);
-    teams.areas.remove(2);
-    let after = place_of(&draw(&teams, &agents(&["y", "z", "new"]), &mut places));
-    for (id, place) in after.iter().filter(|(id, _)| before.contains_key(*id)) {
-        assert_eq!(&before[id], place, "{id}");
-    }
+    let after = ids(&draw(&teams, &agents(&["y", "z"])));
+    let left: Vec<_> = before.iter().filter(|id| after.contains(id)).collect();
+    assert_eq!(left, after.iter().collect::<Vec<_>>());
     assert!(after.len() > 8, "{}", after.len());
 }
 
-/// Ruvi refuses a map with one id twice, or a line to no card.
+/// Ruvi refuses a map with one id twice, or with a card under no line.
 #[test]
-fn ids_are_unique_and_every_line_has_two_cards() {
+fn many_goals_stay_within_what_ruvi_takes() {
     let mut all = teams();
     let plan = all.goals[0].clone();
-    all.goals.extend((0..100).map(|n| Goal {
+    all.goals.extend((0..300).map(|n| Goal {
         id: format!("more-{n}"),
         ..plan.clone()
     }));
-    let map = draw(&all, &agents(&["c-3", "a", "b"]), &mut Places::default());
+    let map = draw(&all, &agents(&["c-3", "a", "b"]));
     assert_eq!(map.nodes.len(), MAX_CARDS);
     let ids: BTreeSet<_> = map
         .nodes
@@ -354,27 +357,48 @@ fn ids_are_unique_and_every_line_has_two_cards() {
         .map(|n| n["id"].as_str().unwrap())
         .collect();
     assert_eq!(ids.len(), map.nodes.len());
-    let known = |end: &Value| ids.contains(end.as_str().unwrap());
-    assert!(
-        map.edges
-            .iter()
-            .all(|e| known(&e["from"]) && known(&e["to"]))
-    );
     for node in &map.nodes {
+        let under = node["card"]["under"].as_str();
+        assert!(under.is_none_or(|line| ids.contains(line)), "{node}");
         assert!(node["actions"].as_array().unwrap().len() <= 16);
         assert!(node["card"]["lines"].as_array().unwrap().len() <= 4);
     }
+    let last = map.summary.last().unwrap()["text"].as_str().unwrap();
+    assert!(last.ends_with(" not shown"), "{last}");
 }
 
+/// Ruvi refuses a map with a card that is there twice.
 #[test]
-fn another_project_has_a_map_of_its_own() {
-    let mut other = agents(&["far"]);
-    other[0].repo_root = "/p/other".into();
-    let map = draw(&teams(), &other, &mut Places::default());
-    let outer = on(&map, None);
-    let there = on(&map, Some(opens(&outer, "PROJECT other")));
-    assert_eq!(there["PROJECT other"].0, MIDDLE);
-    assert!(there.contains_key(" t"));
+fn two_agents_in_one_worktree_share_a_card() {
+    let mut both = agents(&["c-7", "c-8"]);
+    both[1].worktree = both[0].worktree.clone();
+    let map = draw(&Teams::default(), &both);
+    let id = both[0].card_id();
+    let shown = map.nodes.iter().filter(|n| n["id"] == *id);
+    assert_eq!(shown.count(), 1);
+    assert_eq!(map.agents[&id].id, "c-7", "its menu is about that one");
+    assert_eq!(map.summary.last().unwrap()["text"], "1 not shown");
+}
+
+/// Ruvi counts the cards that wait, on all the maps together.
+#[test]
+fn a_draft_of_two_teams_waits_on_one_of_its_lines() {
+    let mut teams = teams();
+    teams.goals.truncate(2);
+    teams.goals[1].state = GoalState::Draft;
+    for task in &mut teams.goals[1].tasks {
+        task.state = TaskState::Draft;
+    }
+    let map = draw(&teams, &agents(&[]));
+    let lines: Vec<_> = map.nodes.iter().filter(|n| n["title"] == "fast").collect();
+    let waits: Vec<_> = lines.iter().map(|n| &n["card"]["waits"]).collect();
+    assert_eq!(waits, [true, false]);
+    assert_eq!(lines[1]["card"]["status"]["text"], "▲ plan needs you");
+    let servers = on(&map, opens(&map, "TEAM Servers"));
+    assert_eq!(servers.last().unwrap(), "GOAL fast", "drafts come last");
+    let map = draw(&self::teams(), &agents(&["c-3"]));
+    let waiting = map.nodes.iter().filter(|n| n["card"]["waits"] == true);
+    assert_eq!(waiting.count(), 2, "a review and a stuck task");
 }
 
 /// Nobody works then, though the task keeps its agent.
@@ -389,105 +413,17 @@ fn after_the_harness_starts_again_the_map_says_what_waits_for_you() {
     let mut goal = goal("langs", "paused", &[], tasks);
     goal["paused"] = json!("the harness started again");
     let teams = serde_json::from_value(json!({ "goals": [goal], "areas": [] })).unwrap();
-    let map = draw(&teams, &agents(&["c-3"]), &mut Places::default());
-    let project = on(&map, None);
-    assert_eq!(project["GOAL langs"].1[1], "paused · 1 needs you");
-    let langs = on(&map, Some(opens(&project, "GOAL langs")));
-    assert_eq!(langs["AGENT c-1"].1, ["Task: go", "Goes on with the goal"]);
-    let zig = &langs["AGENT c-4"];
-    assert_eq!(zig.1, ["Task: zig", "Tested with the others next"]);
-    assert_ne!(langs["AGENT c-3"].1[1], "Goes on with the goal");
+    let map = draw(&teams, &agents(&["c-3"]));
+    let says = |named: &str| lines(card(&map, None, named));
+    let status = &card(&map, None, "GOAL langs")["card"]["status"]["text"];
+    assert_eq!(status, "paused · 1 needs you");
+    assert_eq!(says("AGENT c-1"), ["Task: go", "Goes on with the goal"]);
+    assert_eq!(
+        says("AGENT c-4"),
+        ["Task: zig", "Tested with the others next"]
+    );
+    assert_ne!(says("AGENT c-3")[1], "Goes on with the goal");
 }
 
-/// Works of two goals that pass alone: both cards say it, and the goal's too.
-#[test]
-fn works_that_fail_together_say_so_on_both_cards() {
-    let clash =
-        |name: &str, why: &str| json!({ "goal": name, "name": name, "task": "t", "why": why });
-    let review = |id: &str, clashes: Value| {
-        let more = json!({ "agent": format!("c-{id}"), "tokens": 900, "clashes": clashes });
-        task(id, "needs_review", None, more)
-    };
-    let small = vec![review("small", json!([clash("langs", "fails")]))];
-    let twice = json!([
-        clash("small", "fails"),
-        clash("small", "fails"),
-        clash("fast", "fails")
-    ]);
-    let langs = vec![
-        review("go", twice),
-        review("lua", json!([clash("fast", "same_code")])),
-        review("zig", json!([])),
-    ];
-    let goals = json!([
-        goal("small", "running", &[], small),
-        goal("langs", "running", &[], langs)
-    ]);
-    let teams = serde_json::from_value(json!({ "goals": goals, "areas": [] })).unwrap();
-    let map = draw(&teams, &agents(&[]), &mut Places::default());
-    let project = on(&map, None);
-    let small = &project["GOAL small"];
-    assert_eq!(
-        small.1,
-        [
-            "Agent: c-small",
-            "Needs you: review its work",
-            "Fails with: langs",
-            "900 tokens"
-        ]
-    );
-    assert_eq!(small.2["card"]["lines"][2][1]["style"], WARN);
-    assert_eq!(project["GOAL langs"].1[2], "Fails with: small +1");
-    let langs = on(&map, Some(opens(&project, "GOAL langs")));
-    assert_eq!(langs["AGENT c-go"].1[2], "Fails with: small +1");
-    assert_eq!(langs["AGENT c-lua"].1[2], "Same code as: fast");
-    assert_eq!(langs["AGENT c-zig"].1[2], "900 tokens");
-}
-
-/// Ruvi refuses the whole map for one card with more than four lines.
-#[test]
-fn a_goal_of_two_teams_that_fails_with_another_has_no_more_than_four_lines() {
-    let mut teams = teams();
-    let clash = json!({ "goal": "langs", "name": "langs", "why": "fails" });
-    let draw_task = &mut teams.goals[1].tasks[0];
-    draw_task.clashes = vec![serde_json::from_value(clash).unwrap()];
-    let map = draw(&teams, &agents(&["c-3"]), &mut Places::default());
-    let fast = &on(&map, None)["GOAL fast"].1;
-    assert_eq!(
-        fast[1..],
-        ["1 needs you", "Fails with: langs", "Interface + Servers"]
-    );
-}
-
-#[test]
-fn a_task_that_waits_for_its_turn_says_for_whom() {
-    let other = |name: &str| json!({ "goal": name, "name": name });
-    let next = |id: &str, others: Value| task(id, "next", None, json!({ "waitsFor": others }));
-    let long = "A very long name of a goal, ".repeat(4);
-    let tasks = vec![
-        next("go", json!([other("small")])),
-        next(
-            "lua",
-            json!([other("small"), other("fast"), other("langs")]),
-        ),
-        next("zig", json!([])),
-        next("c", json!([other(&long)])),
-    ];
-    let goals = json!([goal("new", "waiting", &[], tasks)]);
-    let teams = serde_json::from_value(json!({ "goals": goals, "areas": [] })).unwrap();
-    let map = draw(&teams, &agents(&[]), &mut Places::default());
-    let new = opens(&on(&map, None), "GOAL new").to_owned();
-    let nodes = map.nodes.iter().filter(|n| n["card"]["map"] == json!(new));
-    let said: Vec<String> = nodes
-        .filter(|node| node["card"]["label"] == "AGENT")
-        .map(|node| {
-            let spans = node["card"]["lines"][1].as_array().unwrap().iter();
-            spans.map(|s| s["text"].as_str().unwrap()).collect()
-        })
-        .collect();
-    assert_eq!(
-        said[..3],
-        ["Waits for: small", "Waits for: small +2", "Next in line"]
-    );
-    assert!(said[3].starts_with("Waits for: A very long name"));
-}
+#[path = "team_map_tasks_tests.rs"]
+mod tasks;

@@ -18,7 +18,7 @@ fn methods() -> String {
     let mut index = 0;
     while source.len() < PARALLEL_MIN_BYTES * 2 {
         write!(source,
-            "    /// Doc.\n    pub fn m{index}(&self, x: Other) -> Self {{\n        helper(x, {index})\n    }}\n\n"
+            "    /// Doc.\n    pub fn m{index}(&self, x: Other) -> Option<Other> {{\n        helper(x, {index})\n    }}\n\n"
         ).expect("writes to a String");
         index += 1;
     }
@@ -27,6 +27,7 @@ fn methods() -> String {
 
 /// Asserts that `source` is cut into parts and that joining them gives
 /// the whole file's symbols, references and imports.
+#[track_caller]
 fn assert_parts_match_whole(source: &str) {
     let outline = outline(source.as_bytes()).expect("shallow");
     let parts = parallel_with(source, &outline, THREADS).expect("cut and joined");
@@ -34,6 +35,8 @@ fn assert_parts_match_whole(source: &str) {
     assert_eq!(parts.symbols, whole.symbols);
     assert_eq!(parts.refs, whole.refs);
     assert_eq!(parts.imports, whole.imports);
+    assert_eq!(parts.written, whole.written);
+    assert_ne!(whole.written.len(), 0);
     assert_eq!(
         index_blob(source.as_bytes()),
         index_whole(source.as_bytes())
@@ -65,7 +68,9 @@ fn a_large_impl_joins_to_the_whole_impl() {
 #[test]
 fn large_traits_and_inline_modules_join_too() {
     // Verifies the other two containers, with a `use` inside the module.
-    let trait_source = format!("pub trait Big: Clone {{\n{}}}\n", methods());
+    // `pub` isn't valid in a trait, and `syn` would give no symbol for it.
+    let members = methods().replace("pub fn", "fn");
+    let trait_source = format!("pub trait Big: Clone {{\n{members}}}\n");
     assert_parts_match_whole(&trait_source);
     let module = format!(
         "#[cfg(test)]\nmod tests {{\n    use super::Other;\n\n{}}}\n",
@@ -108,6 +113,8 @@ fn parallel_with_reuses_persistent_pool_across_multiple_files() {
         assert_eq!(parts.symbols, whole.symbols);
         assert_eq!(parts.refs, whole.refs);
         assert_eq!(parts.imports, whole.imports);
+        assert_eq!(parts.written, whole.written);
+        assert_ne!(whole.written.len(), 0);
     }
 
     assert_eq!(pool::global().worker_ids(), before_ids);

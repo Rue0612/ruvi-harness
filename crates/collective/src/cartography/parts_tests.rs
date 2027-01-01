@@ -21,7 +21,14 @@ fn graph(files: &[File<'_>]) -> SymbolGraph {
             let imports: Vec<Import> = Vec::new();
             let path = format!("crates/app/src/{path}");
             let file = symbols(&path, &[(*name, SymbolKind::Fn, *body)]);
-            (file, FileRefs { refs, imports })
+            (
+                file,
+                FileRefs {
+                    refs,
+                    imports,
+                    written: Vec::new(),
+                },
+            )
         })
         .collect();
     build(&inputs)

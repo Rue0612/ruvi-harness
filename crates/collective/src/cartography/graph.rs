@@ -15,9 +15,10 @@ use std::collections::{BTreeSet, HashMap};
 use serde::{Deserialize, Serialize};
 
 use super::ambient::Ambient;
-use super::index::{ExpandedImports, ImportScopes, NameIndex};
-use super::lookup::Lookup;
+use super::index::{NameIndex, Sort};
+use super::lookup::{FileUses, Lookup, Tree};
 use super::names::{CrateNames, FilePlace, path_key_into, qualname_segments};
+use super::owners::Owners;
 use super::reexports::Reexports;
 use super::refs::{FileRefs, RefKind, SymbolRef};
 use super::symbol::{FileSymbols, QUALNAME_SEPARATOR, SymbolRecord};
@@ -156,30 +157,24 @@ impl SymbolGraph {
         let reexports =
             Reexports::new(numbered.map(|(index, (file, refs))| (node_part(index), file, *refs)));
         let mut graph = Self::default();
+        let tree = Tree {
+            names: &names,
+            reexports: &reexports,
+        };
+        let owners = Owners::of(&files, tree);
         for (index, (file, refs)) in files.iter().enumerate() {
             let file_id = node_part(index);
             graph.index_and_add_contains(index, file_id, file);
-            let expanded_imports =
-                ExpandedImports::new(&refs.imports, file.place.crate_name.as_deref());
-            let mut import_scopes = ImportScopes::new(&refs.imports);
+            let mut uses = FileUses::new(file, refs);
             let mut scratch = RefScratch::default();
             for reference in &refs.refs {
-                let Some(source) = file.symbols.get(reference.from as usize) else {
+                let Some(lookup) = uses.lookup(tree, file_id, reference.from) else {
                     continue;
                 };
-                let scope = import_scopes.view_for(&source.qualname, &expanded_imports);
-                let lookup = Lookup {
-                    names: &names,
-                    reexports: &reexports,
-                    file: file_id,
-                    graph_file: file,
-                    scope,
-                    source,
-                };
-                graph.add_reference(&lookup, reference, &mut scratch);
+                graph.add_reference(&lookup, &owners, reference, &mut scratch);
             }
         }
-        drop((names, reexports));
+        drop((owners, names, reexports));
         graph.files = files.into_iter().map(|(file, _)| file).collect();
         graph
     }
@@ -331,6 +326,7 @@ impl SymbolGraph {
     fn add_reference<'a>(
         &mut self,
         lookup: &Lookup<'_, '_, 'a>,
+        owners: &Owners<'a>,
         reference: &'a SymbolRef,
         scratch: &mut RefScratch<'a>,
     ) {
@@ -338,20 +334,23 @@ impl SymbolGraph {
             file: lookup.file,
             symbol: reference.from,
         };
-        let own_crate = lookup.graph_file.place.crate_name.as_deref();
-        path_key_into(&reference.path, own_crate, &mut scratch.key);
-        let targets = lookup.resolve(&scratch.key, &mut scratch.expanded);
-        if let Some(found) = lookup.ambient(&scratch.key, targets.is_empty(), &mut scratch.expanded)
-        {
+        path_key_into(&reference.path, lookup.own_crate(), &mut scratch.key);
+        let key = scratch.key.as_slice();
+        let called = owners.called(lookup, reference, key, &mut scratch.expanded);
+        let targets = called.unwrap_or_else(|| {
+            let found = lookup.resolve(key, Sort::of(reference), &mut scratch.expanded);
+            let guess = lookup.is_guess(reference, &found);
+            found.into_iter().map(|to| (to, guess)).collect()
+        });
+        if let Some(found) = lookup.ambient(key, targets.is_empty(), &mut scratch.expanded) {
             self.ambient.entry(from).or_default().insert(found);
         }
-        let ambiguous = lookup.is_guess(reference, &targets);
-        let owner = lookup.owner(&scratch.key, &mut scratch.expanded);
+        let owner = lookup.owner(key, &mut scratch.expanded);
         let unsure_owner = lookup.is_guess(reference, &owner);
         let (nothing, unsure) = if targets.is_empty() {
             (owner.is_empty(), unsure_owner)
         } else {
-            (false, ambiguous)
+            (false, targets.iter().all(|&(_, guess)| guess))
         };
         match (nothing, unsure) {
             (true, _) => self.coverage.unresolved += 1,
@@ -360,7 +359,7 @@ impl SymbolGraph {
         }
         let named = targets
             .into_iter()
-            .map(|to| (to, reference.kind.into(), ambiguous));
+            .map(|(to, guess)| (to, reference.kind.into(), guess));
         let through = owner
             .into_iter()
             .map(|to| (to, EdgeKind::ReferencesType, unsure_owner));

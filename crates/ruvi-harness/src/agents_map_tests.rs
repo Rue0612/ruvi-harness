@@ -17,8 +17,7 @@ fn one(state: &str) -> Value {
         "state": state, "task": "Do it", "now": null }])
 }
 
-/// Answers each `agent/list` in turn, checking the number it has seen, and
-/// acknowledges any `team/set_places` calls from `Source::keep`. The last
+/// Answers each `agent/list` in turn, checking the number it has seen. The last
 /// `agent/list` waits for a change that never comes.
 fn daemon(dir: &Path, answers: Vec<(Value, Value)>) {
     let listener = DaemonSocket::bind(dir.join(DEFAULT_SOCKET_NAME)).unwrap();
@@ -31,10 +30,6 @@ fn daemon(dir: &Path, answers: Vec<(Value, Value)>) {
             let mut reader = BufReader::new(stream.try_clone().unwrap());
             reader.read_line(&mut line).unwrap();
             let request: Value = serde_json::from_str(&line).unwrap();
-            if request["method"] == "team/set_places" {
-                let _ = writeln!(stream, "{}", json!({ "id": request["id"], "result": null }));
-                continue;
-            }
             if request["method"] == "roadmap/read" {
                 let tasks = json!([{ "task": { "id": "1", "name": "Fix it" }, "status": "free" }]);
                 let answer = json!({ "id": request["id"], "result": { "tasks": tasks } });
@@ -142,15 +137,15 @@ async fn the_map_follows_the_daemon_until_it_closes() {
     let nodes = map["nodes"].as_array().unwrap();
     let task = nodes.iter().find(|node| node["title"] == "Fix it").unwrap();
     assert_eq!(task["group"], "Can start");
-    let edge = &map["edges"][0];
-    let (project, agent) = (&map["nodes"][0]["id"], &map["nodes"][1]["id"]);
-    assert_eq!((&edge["from"], &edge["to"]), (project, agent));
-    assert_eq!(edge["style"], MUTED, "which an older Ruvi refuses");
+    assert_eq!(nodes[0]["card"]["border"], OPEN_FOLDER);
+    let agent = &nodes[1]["id"];
     opening.await.unwrap().unwrap();
 
     let done = json!({ "result": null });
     let works = rig.take(methods::UI_FLOW_UPDATE, &done).await;
-    assert_eq!(works["upsertNodes"][0]["card"]["status"]["text"], "working");
+    let mut changed = works["upsertNodes"].as_array().unwrap().iter();
+    let card = changed.find(|node| node["id"] == *agent).unwrap();
+    assert_eq!(card["card"]["status"]["text"], "working");
     assert_eq!(works.get("active"), None, "the user's card stays selected");
 
     let action = |action: &str, flow: u64| json!({ "flow": flow, "node": agent, "action": action });
@@ -193,7 +188,7 @@ async fn an_older_daemon_or_ruvi_is_named() {
     let mut rig = Rig::new(vec![(Value::Null, now)]);
     let opening = rig.open();
     let refused =
-        json!({ "error": { "code": INVALID_PARAMS, "message": "unknown variant `muted`" } });
+        json!({ "error": { "code": INVALID_PARAMS, "message": "unknown variant `open-folder`" } });
     let _ = rig.take(methods::UI_FLOW_OPEN, &refused).await;
     let err = opening.await.unwrap().unwrap_err();
     assert_eq!(err, (Level::Error, OLD_RUVI.to_owned()));
@@ -427,5 +422,33 @@ async fn an_agent_with_a_card_is_gone_to() {
         focus,
         json!({ "flow": FLOW, "node": map["nodes"][1]["id"] })
     );
+    go.await.unwrap();
+}
+
+/// What is done has no card: its goal's line says so, not another task's.
+#[tokio::test]
+async fn a_task_without_a_card_goes_to_the_line_of_its_goal() {
+    let task = |n: usize| {
+        json!({ "id": format!("t{n}"), "goal": "g", "agent": format!("a-{n}"),
+        "state": if n == 0 { "done" } else { "working" } })
+    };
+    let tasks: Vec<_> = (0..8).map(task).collect();
+    let goal = json!({ "id": "g", "name": "G", "repoRoot": "/p", "state": "running", "done": 1,
+        "tasks": tasks });
+    let now = json!({ "agents": [], "seen": 1, "goals": [goal] });
+    let about: crate::team_list::Goal = serde_json::from_value(goal).unwrap();
+    let about = OnTeam::of(&about, about.tasks.first());
+    let mut rig = Rig::new(vec![(Value::Null, now), (json!(1), Value::Null)]);
+    let opening = rig.open();
+    let opened = json!({ "result": { "flow": FLOW } });
+    let map = rig.take(methods::UI_FLOW_OPEN, &opened).await;
+    opening.await.unwrap().unwrap();
+    let (at, host) = (rig.map.clone(), rig.host.clone());
+    let go = tokio::spawn(async move { at.go_to(&host, &about).await });
+    let done = json!({ "result": null });
+    let focus = rig.take(methods::UI_FLOW_FOCUS, &done).await;
+    let mut nodes = map["nodes"].as_array().unwrap().iter();
+    let line = nodes.find(|node| node["title"] == "G").unwrap();
+    assert_eq!(focus["node"], line["id"]);
     go.await.unwrap();
 }

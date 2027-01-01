@@ -12,14 +12,20 @@ use super::symbol::QUALNAME_SEPARATOR;
 /// Directories whose files form a crate's module tree: `src` for the library
 /// and binaries, the others for their own test, bench and example crates.
 pub const CRATE_SOURCE_DIRS: &[&str] = &["src", "tests", "benches", "examples"];
+/// The one of them that is the crate itself.
+const MAIN_SOURCE_DIR: &str = "src";
 /// File stems that stand for their directory's module rather than a module
 /// of their own.
 pub const MODULE_ROOT_STEMS: &[&str] = &["lib", "main", "mod"];
 /// Path keyword for the current crate.
 pub const CRATE_KEYWORD: &str = "crate";
+/// Path keyword for the module itself.
+pub const SELF_KEYWORD: &str = "self";
+/// Path keyword for the module around.
+pub const SUPER_KEYWORD: &str = "super";
 /// Path keywords dropped before matching (`self::x`, `super::x` and
 /// `Self::x` are matched as `x`, preferring the nearest scope).
-pub const SCOPE_KEYWORDS: &[&str] = &["self", "super", "Self"];
+pub const SCOPE_KEYWORDS: &[&str] = &[SELF_KEYWORD, SUPER_KEYWORD, "Self"];
 /// Separator of repository paths.
 const PATH_SEPARATOR: &str = "/";
 /// Extension of Rust sources.
@@ -46,6 +52,9 @@ pub struct FilePlace {
     pub crate_name: Option<String>,
     /// Module segments from the crate root to this file.
     pub module: Vec<String>,
+    /// Whether it is a program of its own beside the crate, as a file of
+    /// `tests/` is. The crate names nothing of it.
+    pub beside: bool,
 }
 
 impl FilePlace {
@@ -68,6 +77,7 @@ impl FilePlace {
             return Self {
                 crate_name: Some(name.replace(CRATE_NAME_DASH, CRATE_NAME_UNDERSCORE)),
                 module: module_segments(&parts[root + 1..]),
+                beside: parts[root] != MAIN_SOURCE_DIR,
             };
         }
         let Some(root) = parts
@@ -77,6 +87,7 @@ impl FilePlace {
             return Self {
                 crate_name: None,
                 module: module_segments(&parts),
+                beside: false,
             };
         };
         let crate_name = root
@@ -86,6 +97,7 @@ impl FilePlace {
         Self {
             crate_name,
             module: module_segments(&parts[root + 1..]),
+            beside: parts[root] != MAIN_SOURCE_DIR,
         }
     }
 

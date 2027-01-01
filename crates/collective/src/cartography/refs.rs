@@ -13,6 +13,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::written::{MAX_WRITTEN_PER_FILE, Receiver, Written};
+
 /// Most references accepted for one file.
 pub const MAX_REFS_PER_FILE: usize = 65_536;
 /// Most `use` imports accepted for one file.
@@ -53,6 +55,18 @@ pub struct SymbolRef {
     pub kind: RefKind,
     /// The path as written, generics dropped (`["Vec", "new"]`).
     pub path: Vec<String>,
+    /// What it is called on, for `.name(…)` and for `Type::name(…)`. None for
+    /// a name that is no method.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on: Option<Receiver>,
+}
+
+impl SymbolRef {
+    /// Whether this is a call as `value.name(…)`.
+    #[must_use]
+    pub fn is_method_call(&self) -> bool {
+        self.on.is_some() && self.path.len() == 1
+    }
 }
 
 /// One name a `use` item brings into a module of the file.
@@ -82,6 +96,9 @@ pub struct FileRefs {
     pub refs: Vec<SymbolRef>,
     /// The file's `use` imports.
     pub imports: Vec<Import>,
+    /// The types written for its symbols and their fields.
+    #[serde(default)]
+    pub written: Vec<Written>,
 }
 
 /// Why a file's references were refused.
@@ -96,6 +113,9 @@ pub enum RefsError {
     /// A path is empty, too long, or has an empty or oversized segment.
     #[error("a referenced or imported path breaks the path rules")]
     BadPath,
+    /// A written type or what a method is called on breaks the rules.
+    #[error("a written type breaks the type rules")]
+    BadType,
     /// An import scope is too long.
     #[error("an import scope is too long")]
     BadScope,
@@ -108,15 +128,29 @@ pub enum RefsError {
 ///
 /// The first broken rule, as a [`RefsError`].
 pub fn validate_refs(refs: &FileRefs, symbol_count: usize) -> Result<(), RefsError> {
-    if refs.refs.len() > MAX_REFS_PER_FILE || refs.imports.len() > MAX_IMPORTS_PER_FILE {
+    if refs.refs.len() > MAX_REFS_PER_FILE
+        || refs.imports.len() > MAX_IMPORTS_PER_FILE
+        || refs.written.len() > MAX_WRITTEN_PER_FILE
+    {
         return Err(RefsError::TooMany);
     }
+    let known = |symbol: u32| usize::try_from(symbol).is_ok_and(|at| at < symbol_count);
     for reference in &refs.refs {
-        let from = usize::try_from(reference.from).map_err(|_| RefsError::UnknownSymbol)?;
-        if from >= symbol_count {
+        if !known(reference.from) {
             return Err(RefsError::UnknownSymbol);
         }
         check_path(&reference.path)?;
+        if !reference.on.as_ref().is_none_or(Receiver::fits) {
+            return Err(RefsError::BadType);
+        }
+    }
+    for written in &refs.written {
+        if !known(written.of) {
+            return Err(RefsError::UnknownSymbol);
+        }
+        if !written.fits() {
+            return Err(RefsError::BadType);
+        }
     }
     for import in &refs.imports {
         if import.scope.len() > MAX_SCOPE_BYTES {

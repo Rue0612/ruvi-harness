@@ -233,6 +233,7 @@ fn indexed_find_and_called_from_match_linear_on_large_graph() {
             FileRefs {
                 refs,
                 imports: Vec::new(),
+                written: Vec::new(),
             },
         ));
     }

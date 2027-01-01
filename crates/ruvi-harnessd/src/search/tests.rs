@@ -40,6 +40,7 @@ fn graph(files: &[(&str, &[Sym<'_>])]) -> SymbolGraph {
                         from,
                         kind: RefKind::Calls,
                         path: vec!["crate".to_owned(), (*name).to_owned()],
+                        on: None,
                     })
                 })
                 .collect();
@@ -47,6 +48,7 @@ fn graph(files: &[(&str, &[Sym<'_>])]) -> SymbolGraph {
             let refs = FileRefs {
                 refs,
                 imports: Vec::new(),
+                written: Vec::new(),
             };
             let symbols = FileSymbols::new((*path).to_owned(), records.collect()).unwrap();
             (symbols, refs)

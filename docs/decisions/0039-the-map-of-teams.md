@@ -1,6 +1,6 @@
 # 0039. The map shows the teams, their goals and their agents
 
-Accepted, 2026-12-26. Extends [0023](./0023-map-of-agents.md) with [0034](./0034-areas-and-places-on-the-map.md) and [0038](./0038-a-plan-waits-as-a-draft.md).
+Accepted, 2026-12-26. Its maps are replaced by [0136](./0136-the-project-and-its-teams-are-open-folders.md). Extends [0023](./0023-map-of-agents.md) with [0034](./0034-areas-and-places-on-the-map.md) and [0038](./0038-a-plan-waits-as-a-draft.md).
 
 **Decision:**
 - **With a team or a goal, `:Harness map` has a map for each level:** the project among its teams, a team among its goals, a goal among its agents. Without them it is the map of agents it always was.
