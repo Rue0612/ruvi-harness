@@ -53,6 +53,12 @@ impl Memory {
         Ok(())
     }
 
+    /// Whether no agent gets the notes of this session any more.
+    #[must_use]
+    pub fn is_stopped(&self, session_id: &str) -> bool {
+        self.quarantined.0.contains_key(session_id)
+    }
+
     /// The days with activity that the user still has to read `note` before it
     /// is deleted. `None` for a note that isn't quarantined, and for one that
     /// the user said yes to, which only they delete.

@@ -1,6 +1,6 @@
 # 0143. The open Ruvis tell each other their teams and goals
 
-Accepted, 2026-12-31. Rue chose teams and goals over teams alone. Adds to the message of [0085](./0085-open-ruvis-tell-each-other.md), whose rules all stay.
+Accepted, 2026-12-31. Rue chose teams and goals over teams alone. Adds to the message of [0085](./0085-open-ruvis-tell-each-other.md), whose rules all stay. [0153](./0153-a-team-of-two-projects.md) adds the other project of a team.
 
 **Decision:** each Ruvi tells the others, besides what 0085 has:
 

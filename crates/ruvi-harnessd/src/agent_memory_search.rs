@@ -39,6 +39,8 @@ const MAX_TITLES_BYTES: usize = 2 * 1024;
 const MAX_ANSWER_BYTES: usize = 4 * 1024;
 /// Most notes whose code is looked at for one answer.
 const MAX_CHECKED: usize = 16;
+/// The id of no task.
+const NO_TASK: &str = "";
 const NOTHING: &str = "No note about this. The notes hold only what earlier work found out.";
 
 /// Gives the text of the agent's files.
@@ -74,6 +76,8 @@ pub struct AgentNotes {
     pub(crate) task: OnceLock<NotesTask>,
     /// Whether the next message is the first of a conversation.
     begins: AtomicBool,
+    /// It is the agent of the project's chat (decision `0157`).
+    pub(crate) in_project_chat: bool,
 }
 
 impl AgentNotes {
@@ -93,6 +97,18 @@ impl AgentNotes {
             agent,
             task: OnceLock::new(),
             begins: AtomicBool::new(false),
+            in_project_chat: false,
+        }
+    }
+
+    /// The same for the agent of the project's chat. It may write notes
+    /// although it only reads, and gets none of them before the user said yes:
+    /// its conversations start again, and a wrong one must not lead the next.
+    #[must_use]
+    pub(crate) fn of_project_chat(self) -> Self {
+        Self {
+            in_project_chat: true,
+            ..self
         }
     }
 
@@ -113,9 +129,13 @@ impl AgentNotes {
         if !self.begins.swap(false, Ordering::Relaxed) {
             return message;
         }
-        let found = self
-            .memory
-            .with(|memory| Ok(memory.fitting(self.task(), &message)));
+        let found = self.memory.with(|memory| {
+            Ok(if self.in_project_chat {
+                memory.fitting_first(self.reader(), &message)
+            } else {
+                memory.fitting(self.reader(), &message)
+            })
+        });
         match self.valid(found.unwrap_or_default()) {
             Ok(notes) => told(&notes).map_or_else(|| message.clone(), |told| told + &message),
             Err(why) => {
@@ -133,7 +153,7 @@ impl AgentNotes {
         let asked = Search::deserialize(arguments).map_err(|err| err.to_string())?;
         let found = self
             .memory
-            .with(|memory| Ok(memory.find(self.task(), &asked.query)));
+            .with(|memory| Ok(memory.find(self.reader(), &asked.query)));
         let notes = self.valid(found.unwrap_or_default())?;
         let mut answer = String::new();
         for note in &notes {
@@ -156,7 +176,23 @@ impl AgentNotes {
     }
 
     fn task(&self) -> &str {
-        self.task.get().map_or("", |task| task.id.as_str())
+        self.task.get().map_or(NO_TASK, |task| task.id.as_str())
+    }
+
+    /// The task whose waiting notes it sees.
+    fn reader(&self) -> &str {
+        if self.in_project_chat {
+            NO_TASK
+        } else {
+            self.task()
+        }
+    }
+
+    /// The ids of the notes of its task, oldest first. `None` when they can't
+    /// be read.
+    pub(crate) fn written(&self) -> Option<Vec<String>> {
+        let task = self.task.get()?;
+        self.memory.with(|memory| Ok(memory.written_in(&task.id)))
     }
 
     /// The first of `notes` whose code is the same in the agent's files.

@@ -20,6 +20,9 @@ pub const MAX_ACTIVE_SYMBOLS: usize = 100;
 /// Most commands kept in [`TaskCapsule::checks`]. The oldest go first.
 pub const MAX_CHECKS: usize = 20;
 
+/// Most ids kept in [`TaskCapsule::notes`]. The oldest go first.
+pub const MAX_NOTES: usize = 50;
+
 /// Validation error for a [`TaskCapsule`] or task identifier.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum CapsuleError {
@@ -106,6 +109,10 @@ pub struct TurnUpdate {
     /// The build and test commands of this turn, in the order they ended.
     #[serde(default)]
     pub checks: Vec<Check>,
+    /// The ids of the notes that the task has now, oldest first, or `None`
+    /// when not known.
+    #[serde(default)]
+    pub notes: Option<Vec<String>>,
     /// Verified build/test outcomes and pitfalls observed during this turn.
     #[serde(default)]
     pub verification_notes: Vec<String>,
@@ -144,6 +151,10 @@ pub struct TaskCapsule {
     /// How each build and test command ended last, the newest at the end.
     #[serde(default)]
     pub checks: Vec<Check>,
+    /// The ids of the notes that its agents wrote. What they say is only in
+    /// the memory, so that a note that is deleted is gone.
+    #[serde(default)]
+    pub notes: Vec<String>,
     /// Deterministic checklist of progress items.
     #[serde(default)]
     pub checklist: Vec<ChecklistItem>,
@@ -183,6 +194,7 @@ impl TaskCapsule {
             changed_files: Vec::new(),
             more_changed_files: 0,
             checks: Vec::new(),
+            notes: Vec::new(),
             checklist: Vec::new(),
             provider_sessions: BTreeMap::new(),
             turn_count: 0,
@@ -236,6 +248,9 @@ impl TaskCapsule {
             self.checks.push(check.clone());
         }
         drop_oldest(&mut self.checks, MAX_CHECKS);
+        if let Some(notes) = &update.notes {
+            self.set_notes(notes.clone());
+        }
         push_unique(&mut self.active_symbols, &update.touched_symbols);
         drop_oldest(&mut self.active_symbols, MAX_ACTIVE_SYMBOLS);
         push_unique(&mut self.verification_notes, &update.verification_notes);
@@ -249,6 +264,12 @@ impl TaskCapsule {
         if update.updated_at_epoch_secs > 0 {
             self.updated_at_epoch_secs = update.updated_at_epoch_secs;
         }
+    }
+
+    /// The task has the notes with these ids, oldest first.
+    pub fn set_notes(&mut self, ids: Vec<String>) {
+        self.notes = ids;
+        drop_oldest(&mut self.notes, MAX_NOTES);
     }
 
     /// Freezes task state on disk when an agent hits quota/rate limits without
@@ -427,6 +448,7 @@ mod tests {
         capsule.apply_turn_update(&TurnUpdate {
             changed_files: Some(names(MAX_CHANGED_FILES + 3)),
             touched_symbols: names(MAX_ACTIVE_SYMBOLS + 1),
+            notes: Some(names(MAX_NOTES + 1)),
             checks: names(MAX_CHECKS + 1)
                 .into_iter()
                 .map(|command| Check {
@@ -440,6 +462,8 @@ mod tests {
         assert_eq!(capsule.more_changed_files, 3);
         assert_eq!(capsule.active_symbols.len(), MAX_ACTIVE_SYMBOLS);
         assert_eq!(capsule.active_symbols[0], "n1");
+        assert_eq!(capsule.notes.len(), MAX_NOTES);
+        assert_eq!(capsule.notes[0], "n1");
         assert_eq!(capsule.checks.len(), MAX_CHECKS);
         assert_eq!(capsule.checks[0].command, "n1");
     }

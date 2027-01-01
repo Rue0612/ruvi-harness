@@ -5,8 +5,11 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use collective::capsule::{Check, TaskCapsule};
+use collective::memory::store::Memory;
+use ruvi_harness_sandbox::ExecutionMode;
 use serde_json::{Value, json};
 
+use crate::agent_memory_search::tests as search;
 use crate::agent_pull_request::TOOL_PROPOSE_PULL_REQUEST;
 use crate::agent_zone_c::EXIT_CODE_META;
 use crate::agents::AgentSlot;
@@ -114,6 +117,32 @@ fn a_turn_leaves_its_files_symbols_and_checks() {
     };
     assert!(project.base_tree.is_some());
     assert_eq!(project.base_tree, project.current_tree);
+}
+
+/// Only the memory has the text, so a note that is deleted is gone.
+#[test]
+fn the_notes_of_a_turn_are_named_by_their_ids() {
+    let kept = search::fixture(Vec::new(), Ok(search::files(&["src/picker.rs"])));
+    let mut fx = fixture();
+    fx.notes = Some(Arc::new(kept.notes));
+    let title = "How a version goes out";
+    let capsule = turn(&fx, move |slot| {
+        let note = json!({ "title": title, "text": "Look.", "at": ["docs/steps.md"] });
+        let notes = slot.notes.as_ref().unwrap();
+        notes.propose(ExecutionMode::Build, &note).unwrap();
+        Ok(TurnReport::default())
+    })
+    .unwrap();
+    let notes = fx.notes.as_ref().unwrap();
+    let ids = |memory: &mut Memory| {
+        let all = memory.notes();
+        Ok(all
+            .map(|note| note.frontmatter.id.clone())
+            .collect::<Vec<_>>())
+    };
+    assert_eq!(Some(&capsule.notes), notes.memory.with(ids).as_ref());
+    assert_eq!(capsule.notes.len(), 1);
+    assert!(!serde_json::to_string(&capsule).unwrap().contains(title));
 }
 
 /// A note the agent writes during its first turn already names the task.

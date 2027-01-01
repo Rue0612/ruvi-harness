@@ -17,6 +17,7 @@ fn team(id: &str, name: &str) -> Team {
     Team {
         id: id.to_owned(),
         name: name.to_owned(),
+        with: None,
     }
 }
 

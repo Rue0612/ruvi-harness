@@ -18,7 +18,7 @@ To answer several agents in one place, without opening each chat. It opens with 
 | Card of a question in a chat that you opened | The same, with only the agent at the right, and the minutes left before it becomes a no. These cards come first, because they don't wait for ever |
 | Card of an agent that asks for access | Its reason as a quote; the command you wrote for it, in a box; your answer |
 | Card of a command you allowed that has changed | The command in a box; your answer |
-| `Open one after the other` | A line for each thing that is answered somewhere else: `Review`, `Plan`, `Stuck`, `Limit` and `Chat`. `Chat` is also for what an open chat asks that is not a yes to one call, such as a sign-in that ended |
+| `Open one after the other` | A line for each thing that is answered somewhere else: `Review`, `Plan`, `Stuck`, `Limit`, `Chat` and `Team`. `Chat` is also for what an open chat asks that is not a yes to one call, such as a sign-in that ended. `Team` is one that another project shares ([0153](../decisions/0153-a-team-of-two-projects.md)) |
 | Last line | The keys. `S` is there only when an answer is marked |
 
 ## States
@@ -68,6 +68,12 @@ Marked to allow, the line says that the mark alone is not an answer. The minutes
 Sent, it leaves the window, and the chat goes on as if you had answered there. An answer in the chat takes the card out of the window in the same way.
 
 ![The chat after the answer: allowed once](https://raw.githubusercontent.com/Rue0612/ruvi-media/e50a280846985f8737d5f3ce9a34f604034bbba7/ruvi-harness/all-that-waits-chats/chat.png)
+
+### 8. A narrow window
+
+A line under `Open one after the other` has its place on a row of its own when the text would have fewer than 12 cells beside it.
+
+![The window in 40 columns](https://raw.githubusercontent.com/Rue0612/ruvi-media/2da8e10542d8120b752d3090b7c4bb1f9c4ca367/ruvi-harness/stitch-january/narrow.png)
 
 ## Actions
 
