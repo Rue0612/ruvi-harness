@@ -197,6 +197,7 @@ mod linux {
                 from: 0,
                 kind: RefKind::Calls,
                 path: vec!["reply".to_owned()],
+                on: None,
             }]
         );
         assert_eq!(refs.imports.len(), 1);

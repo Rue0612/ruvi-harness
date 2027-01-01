@@ -4,7 +4,7 @@
 //! Every word and count comes from the daemon's `agent/list` and from what
 //! waits for the user in this Ruvi; nothing is guessed.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 
@@ -15,22 +15,21 @@ use serde_json::{Value, json};
 
 use crate::chat_opened::OpenedAgent;
 use crate::chat_output::{ChatOut, tool};
+use crate::other_ruvis_join::{Elsewhere, Others};
 use crate::other_ruvis_said;
 use crate::outcome::Agent;
 use crate::roadmap_cards::Plan;
 use crate::roadmap_keep::Keeps;
 use crate::team_list::{OnTeam, Teams};
-use crate::team_map::{self, Born, Scene};
+use crate::team_map::{self, Scene};
 use crate::team_map_cards;
-use crate::team_places::Places;
-use crate::team_tidy::Tidy;
 use crate::waits_on_map::Scopes;
 
 /// What the cards send for `<CR>` on an agent, and for a new one.
 pub const OPEN: &str = "open";
 pub const NEW: &str = "new";
 /// What `<CR>` does on an agent of another Ruvi.
-const WHERE: &str = "where it is";
+pub const WHERE: &str = "where it is";
 /// The second line of an agent that got no message yet.
 const NO_MESSAGE: &str = "No message yet";
 /// What a card with an agent sends to change its model.
@@ -61,7 +60,7 @@ pub enum State {
 }
 
 impl State {
-    const fn name(self) -> &'static str {
+    pub const fn name(self) -> &'static str {
         match self {
             Self::Idle => "idle",
             Self::Working => "working",
@@ -69,7 +68,7 @@ impl State {
         }
     }
 
-    const fn style(self) -> &'static str {
+    pub const fn style(self) -> &'static str {
         match self {
             Self::Idle => OK,
             Self::Working => INFO,
@@ -97,10 +96,6 @@ pub struct OnMap {
     /// The id of the task of the project's plan that it does.
     #[serde(default)]
     pub plan_task: Option<String>,
-    /// It is in the project of another Ruvi, where everything about it
-    /// happens.
-    #[serde(skip)]
-    pub elsewhere: bool,
 }
 
 impl OnMap {
@@ -109,40 +104,20 @@ impl OnMap {
         self.state != State::Idle
     }
 
-    /// An agent that another Ruvi has in its `project`.
-    pub fn elsewhere(project: &Path, agent: other_ruvis_said::Agent) -> Self {
-        Self {
-            id: agent.id,
-            repo_root: project.to_owned(),
-            // Its own Ruvi knows that.
-            worktree: PathBuf::new(),
-            backend: String::new(),
-            model: None,
-            state: agent.state,
-            task: agent.task,
-            now: agent.now,
-            plan_task: None,
-            elsewhere: true,
-        }
-    }
-
     /// The id of its card. A worktree belongs to one agent, whatever its id.
     pub fn card_id(&self) -> String {
-        if self.elsewhere {
-            // Such an id is one plain name, so no two are the same path.
-            card_id("e", &self.repo_root.join(&self.id))
-        } else {
-            card_id("a", &self.worktree)
-        }
+        card_id("a", &self.worktree)
     }
 
-    /// What the other Ruvis are told about it.
+    /// What the other Ruvis are told about it, besides its goal and team.
     pub fn said(&self) -> other_ruvis_said::Agent {
         other_ruvis_said::Agent {
             id: self.id.clone(),
             state: self.state,
             task: self.task.clone(),
             now: self.shown_now(),
+            goal: None,
+            team: None,
         }
     }
 
@@ -151,7 +126,10 @@ impl OnMap {
         let worktree = format!("{}/", self.worktree.display());
         self.now.as_deref().map(|now| match tool(now, &worktree) {
             ChatOut::Tool { text, .. } => text,
-            ChatOut::Block(..) | ChatOut::Stream(_) | ChatOut::Opened { .. } => String::new(),
+            ChatOut::Block(..)
+            | ChatOut::About { .. }
+            | ChatOut::Stream(_)
+            | ChatOut::Opened { .. } => String::new(),
         })
     }
 
@@ -188,9 +166,9 @@ pub struct Running {
     /// The projects whose chat answered although the user wrote nothing.
     #[serde(default)]
     pub woken: Vec<PathBuf>,
-    /// The projects of the other Ruvis, also those without agents.
+    /// What the other Ruvis say of their projects.
     #[serde(skip)]
-    pub elsewhere: BTreeSet<PathBuf>,
+    pub elsewhere: Others,
 }
 
 /// A map, ready to send.
@@ -203,24 +181,26 @@ pub struct Cards {
     pub first: Option<String>,
     /// The agent of each card.
     pub agents: HashMap<String, OnMap>,
-    /// The card of each project of another Ruvi.
+    /// The folder of each project of another Ruvi.
     pub elsewhere: HashMap<PathBuf, String>,
+    /// What each other card of those projects is about.
+    pub there: HashMap<String, Elsewhere>,
+    /// The folders of the projects, in order, when there are several.
+    pub map_folders: Vec<String>,
     /// The goal or the task of each card of a team.
     pub teams: HashMap<String, OnTeam>,
     /// All the text of each task of the plan, by its card.
     pub tasks: HashMap<String, String>,
+    /// What each task of a goal does, by the goal's card.
+    pub steps: HashMap<String, String>,
     /// What the cards with work can be in the plan.
     pub keeps: Keeps,
     /// The cards that are folders of the timeline, in order.
     pub folders: Vec<String>,
     /// The file of the decision of each card that is one.
     pub decisions: HashMap<String, PathBuf>,
-    /// Places picked for new cards, for the daemon to keep.
-    pub born: Vec<Born>,
     /// What waits is shown for these cards.
     pub scopes: Scopes,
-    /// The project's map, to tidy it.
-    pub tidy: Option<Tidy>,
 }
 
 pub fn span(text: &str, style: &str) -> Value {
@@ -251,14 +231,13 @@ pub fn card_key(key: &str) -> Option<char> {
 /// The cards of `running` and of the tasks in the `plan` of `own`, this Ruvi's
 /// project, which shows even without agents. `needs` says what agents need from
 /// the user in this Ruvi. A key of `keys` works when Ruvi can take it as a
-/// card's key. The cards stay in their `places`.
+/// card's key.
 pub fn cards(
     running: &Running,
     plan: &Plan,
     needs: &HashMap<Agent, String>,
     own: Option<&Path>,
     keys: &KeysConfig,
-    places: &mut Places,
 ) -> Cards {
     let mut agents = running.agents.clone();
     for agent in &mut agents {
@@ -274,13 +253,13 @@ pub fn cards(
         agents: &agents,
         teams: &running.teams,
         plan,
-        elsewhere: &running.elsewhere,
+        others: &running.elsewhere,
         needs,
         own,
         keys,
         new: &new,
     };
-    team_map::cards(&scene, places)
+    team_map::cards(&scene)
 }
 
 /// The name of the directory of a project.
@@ -293,11 +272,18 @@ pub fn project_name(root: &Path) -> String {
 
 /// What an agent does now, or needs from the user.
 pub fn doing(agent: &OnMap) -> Value {
-    match (agent.state, agent.shown_now()) {
+    let now = agent.shown_now();
+    doing_now(agent.state, now.as_deref(), agent.task.is_some())
+}
+
+/// The same for one in `state` that says what it does `now`. One without a
+/// message has done nothing.
+pub fn doing_now(state: State, now: Option<&str>, has_message: bool) -> Value {
+    match (state, now) {
         (State::Waiting, now) => span(&format!("Needs you: {}", now.unwrap_or_default()), WARN),
         (State::Working, Some(now)) => span(&format!("Now: {now}"), MUTED),
         (State::Working, None) => span("Turn started", MUTED),
-        (State::Idle, _) if agent.task.is_some() => span("Turn ended", MUTED),
+        (State::Idle, _) if has_message => span("Turn ended", MUTED),
         (State::Idle, _) => span("", MUTED),
     }
 }
@@ -321,8 +307,7 @@ pub fn agent_actions(agent: &OnMap, keys: &KeysConfig) -> impl Iterator<Item = V
 }
 
 /// The card of `agent`, which has the name of what it does: `name`, the one of
-/// its task in the plan, else the first message to it. One of another Ruvi only
-/// says where it is.
+/// its task in the plan, else the first message to it.
 pub fn agent_card(
     id: &str,
     agent: &OnMap,
@@ -337,12 +322,9 @@ pub fn agent_card(
         NO_MESSAGE
     };
     let style = agent.state.style();
-    let open = if agent.elsewhere { WHERE } else { "open" };
-    let mut actions = vec![json!({ "id": OPEN, "label": open })];
+    let mut actions = vec![json!({ "id": OPEN, "label": "open" })];
     actions.extend(new.cloned());
-    if !agent.elsewhere {
-        actions.extend(agent_actions(agent, keys));
-    }
+    actions.extend(agent_actions(agent, keys));
     json!({
         "id": id,
         "title": cut_chars(does.unwrap_or(&agent.id), MAX_TEXT),

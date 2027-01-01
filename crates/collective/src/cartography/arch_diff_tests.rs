@@ -51,6 +51,7 @@ fn a_symbol_in_another_file_with_the_same_tokens_is_a_move() {
     let none = || FileRefs {
         refs: Vec::new(),
         imports: Vec::new(),
+        written: Vec::new(),
     };
     let side =
         |path: &str, list: &[(&str, SymbolKind, &str)]| build(&[(symbols(path, list), none())]);
@@ -100,6 +101,7 @@ fn a_moved_symbol_must_still_use_the_same_symbols() {
             .map(|(from, name)| reference(*from, RefKind::Calls, &[name]))
             .collect(),
         imports: Vec::new(),
+        written: Vec::new(),
     };
     let old = build(&[(
         symbols(

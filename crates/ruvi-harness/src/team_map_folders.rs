@@ -104,7 +104,7 @@ fn folder_id(name: Option<&str>) -> String {
     card_id("v", Path::new(name.unwrap_or("\n")))
 }
 
-impl Drawing<'_, '_> {
+impl Drawing<'_> {
     /// Finds the versions of the plan. The last folder is for the rest.
     pub(super) fn find_versions(&mut self, own: &Path) {
         let Some(plan) = self.plan_of(own) else {
@@ -156,6 +156,10 @@ impl Drawing<'_, '_> {
             }
             let card = &mut self.map.nodes[work.node]["card"];
             card["folder"] = json!(folder_id(names[version]));
+            if card["map"].is_null() {
+                // Ruvi takes one with neither for a card of the timeline alone.
+                card["place"] = json!({ "column": 0, "row": 0 });
+            }
         }
         for (at, status) in statuses.into_iter().enumerate() {
             counts[self.version(Some(at))].add(status);
