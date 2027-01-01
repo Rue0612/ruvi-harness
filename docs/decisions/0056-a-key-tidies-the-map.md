@@ -1,6 +1,6 @@
 # 0056. A key tidies the project's map
 
-Accepted, 2026-12-26. The only time a card that has a place moves ([0050](./0050-a-new-card-picks-its-place.md)).
+Accepted, 2026-12-26. Replaced by [0136](./0136-the-project-and-its-teams-are-open-folders.md). The only time a card that has a place moves ([0050](./0050-a-new-card-picks-its-place.md)).
 
 **Decision:** on this Ruvi's project map, `T` moves the few cards that make the map read best: at most two moves, each a card to a free place or two cards swapping, judged as in [0055](./0055-a-goal-and-its-teams-are-placed-together.md), never further from the middle than the map already reaches, and only when a move saves about a second of reading. `U` puts the last tidy-up back. An idle team's place and the cards of agents without a team stay. The daemon keeps the new places with `team/set_places`. What can be put back is kept only in memory, until Ruvi closes.
 

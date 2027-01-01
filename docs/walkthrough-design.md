@@ -70,13 +70,13 @@ Inside a group, a symbol comes before the ones that use it. The index doesn't kn
 - Not seen: what a build script or a macro takes from other files and crates.
 - When directories don't all fit, the ones with a risk stay.
 
-**Edges** go from what is needed to what needs it: "used by", "implemented by", "verified by". Edges to a risk are red. Over 128, edges between groups go first.
+**Edges** go from what is needed to what needs it: "used by", "implemented by", "verified by". Only a sure link is an edge. An unsure one is words in the box of what may need the other: "May use Disk::save or Tape::save: only the name says so." ([decision 0150](./decisions/0150-only-a-sure-link-is-drawn-in-a-review.md)). Edges to a risk are red. Over 128, edges between groups go first.
 
 **Filters:** Added, Changed, Removed, Risks. It always opens as a map, a small one too: the review is answered there (Ruvi decision 0061).
 
-**Second line of a box:** the kind of change, in its color (`+ new fn`, `~ changed`, `− removed fn`, `− removed file`), then what needs a look: `can run` (Ruvi's mark on a change, [0126](./decisions/0126-what-needs-you-is-one-card.md)), `invisible characters`, `no test`. It shows without opening the box, and above what the agent says. The first box has the size of the change and how many files can run.
+**Second line of a box:** the kind of change, in its color (`+ new fn`, `~ changed`, `− removed fn`, `− removed file`), then what needs a look: `can run` (Ruvi's mark on a change, [0126](./decisions/0126-what-needs-you-is-one-card.md)), `invisible characters`, `no test`, `Not explained`. It shows without opening the box, and above what the agent says. The first box has the size of the change and how many files can run.
 
-**Text:** the facts that help to decide, one per line, like "2 callers outside this change." The first box ends with how many names the map could follow in the code (one exact target), out of all it saw. A symbol that only moved says from where or to where, and gets no test signal. A deleted file says how much of its code is now elsewhere, and where. The title has the lines. A node points to the lines of its symbol; a removed one, to its lines in the old text.
+**Text:** the facts that help to decide, one per line, like "2 callers outside this change, 1 not for sure." The first box ends with how many names the map could follow in the code (one exact target), out of all it saw. A symbol that only moved says from where or to where, and gets no test signal. A deleted file says how much of its code is now elsewhere, and where. The title has the lines. A node points to the lines of its symbol; a removed one, to its lines in the old text.
 
 **Actions:** ask (`r`), request a change (`e`) and explain (`x`), when Ruvi can show the answers.
 
@@ -92,10 +92,12 @@ The id of a node has the path and the name of its symbol. When Ruvi would not ta
 
 **Of the whole review** (`review/words`), by itself when it opens, unless `explain_reviews` is off:
 - One turn of the agent that did the work, with a numbered list of the nodes and no code: its session already has it. It answers one line per node, and one for the whole change.
-- Each line is checked alone, as below, and cut at 280 characters. A bad one loses only its node. Numbers that name no node are dropped.
+- It is asked for complete sentences in everyday words, as you would tell a colleague who has not seen the code.
+- What has no text then, or a refused one, is asked about once more, in one turn with only those nodes. What still has none says `Not explained` on the second line of its box ([0151](./decisions/0151-what-the-agent-left-out-is-asked-once-more.md)).
+- Each line is checked alone, as below, and cut at 280 characters. A bad one counts as left out. Numbers that name no node are dropped.
 - The text goes before the harness's facts, never in their place: it is cut to the room they leave. It starts with "The agent says:" and is one paragraph; the facts follow an empty line, under "Checked, not from the agent:".
 - The test that judged the work is not in the list.
-- The chat and the map's first box say what it cost. It counts on the spending limits. When it fails, the chat says why and the map keeps the facts.
+- The chat and the map's first box say what it cost. It counts on the spending limits. When the first turn fails, the chat says why, and every node keeps its facts and is marked. A cancelled turn, a reached limit or a plan that ran out is not followed by a second one.
 - A review that opens again after Ruvi closed shows what was kept (§6) and never asks.
 
 **Of one node** (`review/explain`), only when you ask:

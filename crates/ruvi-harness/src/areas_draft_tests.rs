@@ -8,6 +8,7 @@ fn told(name: &str, paths: &[&str]) -> Told {
         name: name.to_owned(),
         paths: paths.iter().map(|&path| path.to_owned()).collect(),
         place: None,
+        with: None,
     }
 }
 
@@ -115,6 +116,35 @@ fn only_a_yes_makes_the_teams_count() {
     let of = |card| draft.is_draft(draft.team(card).unwrap());
     assert_eq!((of(1), of(2)), (false, true));
     let sent = &draft.wanted()[1];
-    let expected = json!({ "id": "area-6", "name": "Extensions", "paths": ["plugins", "sdk"] });
+    let expected = json!({
+        "id": "area-6",
+        "name": "Extensions",
+        "paths": ["plugins", "sdk"],
+        "with": null,
+    });
     assert_eq!(sent, &expected, "the daemon knows it is the same team");
+}
+
+#[test]
+fn the_other_project_of_a_team_stays_through_changes() {
+    let with = || {
+        Some(Partner {
+            project: "ruvi-0a1b".to_owned(),
+            team: Some("area-2".to_owned()),
+        })
+    };
+    let shared = Told {
+        id: Some("area-1".to_owned()),
+        with: with(),
+        ..told("Code map", &["map"])
+    };
+    let mut draft = Draft::new(vec![shared, told("Chat", &["chat"])]);
+    draft.rename(1, "Map");
+    let wanted = draft.wanted();
+    assert_eq!(wanted[0]["with"], json!(with()));
+    assert_eq!(wanted[1]["with"], json!(null));
+    draft.join(1, 2);
+    assert_eq!(draft.teams[0].with, with(), "joining does not drop it");
+    draft.undo();
+    assert_eq!(draft.teams[1].with, None);
 }

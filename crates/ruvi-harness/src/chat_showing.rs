@@ -17,10 +17,11 @@ use ruvi_plugin_sdk::tokio::host::Host;
 use serde_json::{Value, json};
 use tokio::runtime::Handle;
 
-use crate::chat::{Target, is_running};
+use crate::chat::{Target, agent_of, is_running};
 use crate::chat_feed::{Feed, Opens};
 use crate::chat_output::{ChatOut, TurnEnd, TurnOutput, clean, note};
-use crate::confirm::{self, AskOutcome};
+use crate::chat_questions::Questions;
+use crate::confirm::{self, AskOutcome, InChat};
 use crate::daemon::DaemonClient;
 use crate::team_card;
 
@@ -52,6 +53,8 @@ pub struct Showing {
     /// The questions that were not answered yet: their blocks and words.
     asked: HashMap<u64, (u64, String)>,
     one_agent: bool,
+    /// Where its questions can be answered too.
+    questions: Questions,
 }
 
 impl Showing {
@@ -69,6 +72,15 @@ impl Showing {
             chat,
             asked: HashMap::new(),
             one_agent: false,
+            questions: Questions::default(),
+        }
+    }
+
+    /// The same, with its questions among those of all the open chats.
+    pub fn listing(self, questions: &Questions) -> Self {
+        Self {
+            questions: questions.clone(),
+            ..self
         }
     }
 
@@ -156,7 +168,9 @@ impl Showing {
         feed.wait_shown();
         let tab = TabRef(feed.tab());
         let at = ChatBlockRef { tab, block };
+        let agent = agent_of(&self.target);
         let (mut answer, said, problem) = if method == AGENT_TEAM {
+            let _listed = self.questions.in_chat(agent, team_card::TITLE);
             let waits = || is_at_work(&self.target, &self.worktree);
             let choice = team_card::ask(&self.runtime, &self.host, ask, at, waits);
             let said = team_card::how(&choice);
@@ -164,7 +178,12 @@ impl Showing {
             let answer = json!({ CHOICE: choice.as_ref().ok().map(|choice| choice.id()) });
             (answer, said, choice.err())
         } else {
-            let outcome = crate::plugin::ask_user(&self.runtime, &self.host, ask, Some(at));
+            let chat = InChat {
+                at,
+                agent,
+                questions: &self.questions,
+            };
+            let outcome = crate::plugin::ask_user(&self.runtime, &self.host, ask, Some(chat));
             let answer = json!({ "allow": outcome.is_allowed() });
             (answer, outcome.status_text(), Some(outcome))
         };

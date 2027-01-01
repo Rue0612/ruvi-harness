@@ -14,8 +14,12 @@ fn the_projects_and_the_teams_cards_open_what_waits_in_them() {
     let own = Path::new("/p");
     let card = |id: &str| json!({ "id": id, "actions": [{ "id": "first" }] });
     let project = card_id("p", own);
-    let (team, inside) = (team_id(&teams.areas[0]), team_map(&teams.areas[0]));
-    let elsewhere = team_id(&teams.areas[2]);
+    let its = |id: fn(&Path, &str) -> String, at: usize| {
+        let area = &teams.areas[at];
+        id(&area.repo_root, &area.id)
+    };
+    let (team, inside) = (its(team_id, 0), its(team_map, 0));
+    let elsewhere = its(team_id, 2);
     let mut map = Cards {
         nodes: [&project, &team, &inside, &elsewhere]
             .map(|id| card(id))

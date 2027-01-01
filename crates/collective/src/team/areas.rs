@@ -18,10 +18,35 @@ pub const MAX_PATHS: usize = 100;
 pub const MAX_NAME_CHARS: usize = 40;
 /// How an area's id starts.
 const ID_PREFIX: &str = "area-";
+/// Longest key of a project, in bytes: it names a directory.
+const MAX_PROJECT: usize = 255;
 /// The first place on a map.
 const FIRST_PLACE: u32 = 1;
 /// The last number a card can be put at: more than any map has cards.
 pub const MAX_PLACE: u32 = 256;
+
+/// The other project of a team of two (decision `0153`). Each project has an
+/// area of its own for its half.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Partner {
+    /// The harness's key of that project: its name and a hash of its path.
+    pub project: String,
+    /// The id of the area there, in the project that joined the other's
+    /// team. The one that began it doesn't know it.
+    #[serde(default)]
+    pub team: Option<String>,
+}
+
+impl Partner {
+    fn is_valid(&self) -> bool {
+        let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.');
+        let number = |id: &str| id.strip_prefix(ID_PREFIX).map(str::parse::<u64>);
+        (1..=MAX_PROJECT).contains(&self.project.len())
+            && self.project.chars().all(plain)
+            && (self.team.as_deref()).is_none_or(|id| matches!(number(id), Some(Ok(_))))
+    }
+}
 
 /// An area of a project.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -37,6 +62,9 @@ pub struct Area {
     /// Whether that place was picked for it, not just the lowest free one.
     #[serde(default)]
     pub chosen: bool,
+    /// The other project, when the team works on two.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub with: Option<Partner>,
 }
 
 /// An area as the user wants it.
@@ -51,6 +79,9 @@ pub struct WantedArea {
     /// The files and directories it looks after.
     #[serde(default)]
     pub paths: Vec<Item>,
+    /// The other project, when the team works on two.
+    #[serde(default)]
+    pub with: Option<Partner>,
 }
 
 /// Why the areas can't be like that.
@@ -70,6 +101,12 @@ pub enum AreaError {
     Unknown,
     #[error("the team `{0}` still has a goal on the map")]
     InUse(String),
+    #[error("the other project of the team `{0}` is not one that the harness names")]
+    Partner(String),
+    #[error("the two projects of the team `{0}` are the same one")]
+    OwnProject(String),
+    #[error("two teams are the other half of one team")]
+    SamePartner,
 }
 
 /// The areas of one project.
@@ -133,6 +170,14 @@ impl Areas {
         if let Some(area) = self.list.iter().find(gone) {
             return Err(AreaError::InUse(area.name.clone()));
         }
+        // A goal is shared with the project it began with.
+        let moves = |area: &&WantedArea| {
+            let old = area.id.as_deref().and_then(|id| self.get(id));
+            old.is_some_and(|old| in_use.contains(&old.id) && old.with != area.with)
+        };
+        if let Some(area) = wanted.iter().find(moves) {
+            return Err(AreaError::InUse(area.name.clone()));
+        }
         let kept = self.list.iter().filter(|a| stay.contains(a.id.as_str()));
         taken.extend(kept.map(|area| area.place));
 
@@ -152,6 +197,7 @@ impl Areas {
                 paths: area.paths,
                 place,
                 chosen,
+                with: area.with,
             }
         });
         let list = list.collect();
@@ -240,6 +286,7 @@ fn check(wanted: &[WantedArea]) -> Result<(), AreaError> {
         return Err(AreaError::TooMany);
     }
     let (mut names, mut paths) = (BTreeSet::new(), BTreeSet::new());
+    let mut halves = BTreeSet::new();
     for area in wanted {
         let length = area.name.chars().count();
         if length == 0 || length > MAX_NAME_CHARS || area.name.trim() != area.name {
@@ -247,6 +294,14 @@ fn check(wanted: &[WantedArea]) -> Result<(), AreaError> {
         }
         if !names.insert(area.name.to_lowercase()) {
             return Err(AreaError::SameName(area.name.clone()));
+        }
+        if let Some(with) = &area.with {
+            if !with.is_valid() {
+                return Err(AreaError::Partner(area.name.clone()));
+            }
+            if with.team.is_some() && !halves.insert(with) {
+                return Err(AreaError::SamePartner);
+            }
         }
         for path in &area.paths {
             if path.symbol().is_some() {

@@ -301,6 +301,26 @@ impl Task {
         self.asks.as_deref().unwrap_or_default()
     }
 
+    /// Whether someone works on it, or it waits for the user: it has a card.
+    pub const fn is_active(&self) -> bool {
+        let at_work = matches!(self.state, TaskState::Working | TaskState::Joining);
+        let held = matches!(
+            self.state,
+            TaskState::Paused | TaskState::Next | TaskState::Other
+        );
+        // A pause of the user's own needs a card to go on from.
+        self.needs_user() || at_work || self.paused || (held && self.agent.is_some())
+    }
+
+    /// Whether it has not started.
+    pub const fn is_next(&self) -> bool {
+        let waits = matches!(
+            self.state,
+            TaskState::Waiting | TaskState::Next | TaskState::Paused
+        );
+        waits && !self.is_active()
+    }
+
     /// Whether it waits for the user.
     pub const fn needs_user(&self) -> bool {
         matches!(

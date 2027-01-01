@@ -50,6 +50,9 @@ struct Resolved {
 struct PullRequest {
     repository: String,
     branch: String,
+    /// The user sent it without reading it in Ruvi.
+    #[serde(default)]
+    unread: bool,
 }
 
 /// One file's outcome in `review/resolved`.
@@ -86,6 +89,8 @@ struct Shown {
     text: String,
     /// Who explained the review and for how much, below the text.
     explained: Option<String>,
+    /// What comes of a pull request that the user asked for, below that.
+    direct: Option<String>,
 }
 
 impl Shown {
@@ -96,15 +101,19 @@ impl Shown {
             agent,
             text,
             explained: None,
+            direct: None,
         }
     }
 
     /// All that the block says.
     fn full(&self) -> String {
-        match &self.explained {
-            Some(line) => format!("{}\n{line}", self.text),
-            None => self.text.clone(),
-        }
+        let lines = [
+            Some(&self.text),
+            self.explained.as_ref(),
+            self.direct.as_ref(),
+        ];
+        let lines = lines.into_iter().flatten().map(String::as_str);
+        lines.collect::<Vec<_>>().join("\n")
     }
 
     /// Shows the block in `feed` instead, once: a saved chat has it already.
@@ -177,6 +186,21 @@ impl Outcomes {
         }
     }
 
+    /// Says `line` last in the block of review `review` while it waits: what
+    /// comes of the pull request that the user asked for.
+    pub fn direct(&self, review: u64, line: String) {
+        if let Some(shown) = self.lock().open.get_mut(&review) {
+            shown.direct = Some(line);
+            shown.feed.update(shown.block, &shown.full());
+        }
+    }
+
+    /// All that the block of review `review` says while it waits.
+    #[cfg(test)]
+    pub(crate) fn said(&self, review: u64) -> String {
+        self.lock().open[&review].full()
+    }
+
     /// Shows review `review` of work from before on `block`, the line the
     /// earlier chat had for it, or else on a new one.
     pub fn opened_again(&self, review: u64, target: &Target, feed: &Feed, text: String) {
@@ -193,6 +217,7 @@ impl Outcomes {
             block,
             text,
             explained: None,
+            direct: None,
         };
         self.lock().open.insert(review, shown);
     }
@@ -309,6 +334,11 @@ const DELETED: &str = "deleted (it is in the trash)";
 /// The same when only the pull request has that.
 const DELETED_THERE: &str = "deleted";
 
+/// How such a review ended, when nobody read it.
+const SENT_UNREAD: &str = "sent unread";
+/// Said of its code.
+const UNREAD: &str = " You did not read it here: read it on GitHub before you merge it.";
+
 /// What the user kept of the review, one line per file.
 fn summary(resolved: &Resolved, root: &Path) -> String {
     let files = &resolved.applied;
@@ -318,7 +348,13 @@ fn summary(resolved: &Resolved, root: &Path) -> String {
     {
         return format!("Review {} closed, nothing applied", resolved.review);
     }
-    let mut text = format!("Review {} ended: {}", resolved.review, resolved.decision);
+    let unread = resolved.pull_request.as_ref().is_some_and(|p| p.unread);
+    let ended = if unread {
+        SENT_UNREAD
+    } else {
+        &resolved.decision
+    };
+    let mut text = format!("Review {} ended: {ended}", resolved.review);
     for file in &resolved.applied {
         let path = shown_path(file.path.as_deref(), root);
         if file.deleted {
@@ -327,6 +363,10 @@ fn summary(resolved: &Resolved, root: &Path) -> String {
                 None => DELETED,
             };
             let _ = write!(text, "\n{path}: {deleted}");
+            continue;
+        }
+        if unread {
+            let _ = write!(text, "\n{path}");
             continue;
         }
         let _ = write!(
@@ -338,11 +378,17 @@ fn summary(resolved: &Resolved, root: &Path) -> String {
             let _ = write!(text, "\n  line {}: {}", reason.base_line, reason.reason);
         }
     }
-    if let Some(PullRequest { repository, branch }) = &resolved.pull_request {
+    if let Some(pull) = &resolved.pull_request {
+        let (branch, repository) = (&pull.branch, &pull.repository);
+        let (code, read) = if unread {
+            ("code", UNREAD)
+        } else {
+            ("accepted code", "")
+        };
         let _ = write!(
             text,
-            "\nThe accepted code is in the branch {branch} of {repository}, for a pull request. \
-             Your files did not change."
+            "\nThe {code} is in the branch {branch} of {repository}, for a pull request. \
+             Your files did not change.{read}"
         );
     }
     text

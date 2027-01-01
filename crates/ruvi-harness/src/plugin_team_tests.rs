@@ -288,7 +288,7 @@ async fn a_thing_of_the_list_and_its_chat_go_to_the_card() {
     let focus = until(&mut rig, "ui/flow/focus").await;
     let nodes = map["nodes"].as_array().unwrap();
     let card = nodes.iter().find(|node| node["id"] == focus["node"]);
-    assert_eq!(card.unwrap()["title"], "n");
+    assert_eq!(card.unwrap()["title"], "c-5");
 
     rig.plugin.pending_open(json!({ "id": id }));
     until(&mut rig, "tab/focus").await;
@@ -334,4 +334,27 @@ async fn the_chat_of_an_agent_without_a_team_goes_to_its_card() {
     let nodes = map["nodes"].as_array().unwrap();
     let card = nodes.iter().find(|node| node["id"] == focus["node"]);
     assert_eq!(card.unwrap()["title"], "Fix it");
+}
+
+#[tokio::test]
+async fn a_goal_opens_the_projects_chat_about_it() {
+    let more = [
+        ("project_chat/open", json!({ "isThere": false })),
+        ("chat/read", json!({ "blocks": [], "next": null })),
+    ];
+    let mut rig = listing(json!({ "agents": [], "seen": 1 }), &more).await;
+    let goal = OnTeam {
+        task: None,
+        ..about("working")
+    };
+    rig.plugin.team_action(goal, wish(TALK));
+    let tab = rig.ruvi.take("tab/open", &json!({ "tab": 1 })).await;
+    assert_eq!(tab["title"], "Project chat");
+    rig.ruvi.take("ui/input/open", &json!({ "input": 8 })).await;
+    let line = until(&mut rig, "ui/input/subject").await;
+    assert_eq!(
+        (&line["input"], &line["subject"]["id"]),
+        (&json!(8), &json!("goal-1"))
+    );
+    assert_eq!(line["subject"]["text"], "More languages");
 }

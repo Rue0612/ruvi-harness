@@ -16,7 +16,7 @@ use super::runs::{self, HAS_RUNS};
 use super::{
     Cohort, FLOW_TITLE, Item, MAX_FLOW_EDGES, MAX_FLOW_NODES, MAX_NODE_BODY_CHARS,
     MAX_NODE_TITLE_CHARS, SUMMARY_NODE_ID, SYMBOLS_FIELD, SameCode, Status, WalkthroughInput,
-    add_line, clip, file_cohort, file_node_id, node_of,
+    add_line, clip, file_cohort, file_node_id, node_of, not_for_sure,
 };
 
 /// Whole-change facts for the summary node.
@@ -44,6 +44,16 @@ struct FlowEdge {
     label: &'static str,
 }
 
+/// The links between the nodes.
+#[derive(Default)]
+struct Links {
+    /// The sure ones. Ruvi hangs a box from the first one that reaches it,
+    /// so an unsure one here would look like a fact.
+    edges: Vec<FlowEdge>,
+    /// What an item may need, by name alone: its index, then theirs.
+    unsure: BTreeMap<usize, Vec<usize>>,
+}
+
 pub(crate) fn flow(
     input: &WalkthroughInput<'_>,
     items: Vec<Item>,
@@ -56,7 +66,7 @@ pub(crate) fn flow(
         .any(|item| item.status != Status::Removed && item.key.as_ref().is_some_and(is_function));
     // Room for the summary node.
     let room = MAX_FLOW_NODES - 1;
-    let (items, level) = if items.len() <= room {
+    let (mut items, level) = if items.len() <= room {
         (items, Level::Symbols)
     } else {
         let files = collapse(items, ToOwned::to_owned, false);
@@ -70,11 +80,15 @@ pub(crate) fn flow(
             (dirs, Level::Directories)
         }
     };
-    let mut edges = if level == Level::Symbols {
-        edges(input, &items)
+    let Links { mut edges, unsure } = if level == Level::Symbols {
+        links(input, &items)
     } else {
-        Vec::new()
+        Links::default()
     };
+    for (item, maybe) in unsure {
+        let line = may_use(maybe.iter().map(|&i| &items[i]));
+        add_line(&mut items[item].body, &line);
+    }
     let order = order(&items, &edges);
     edges.sort_by_key(|e| items[e.from].cohort != items[e.to].cohort);
     let dropped = edges.len().saturating_sub(MAX_FLOW_EDGES);
@@ -127,6 +141,23 @@ pub(crate) fn flow(
         ],
         (SYMBOLS_FIELD): symbols,
     })
+}
+
+/// Most names that [`may_use`] writes.
+const MAX_MAYBE_NAMES: usize = 3;
+
+/// Says what a symbol may use, when the code doesn't say which.
+fn may_use<'a>(maybe: impl ExactSizeIterator<Item = &'a Item>) -> String {
+    let more = maybe.len().saturating_sub(MAX_MAYBE_NAMES);
+    let names = maybe.take(MAX_MAYBE_NAMES).map(|item| {
+        let name = item.key.as_ref().map_or(&item.title, |key| &key.qualname);
+        name.as_str()
+    });
+    let mut names = names.collect::<Vec<_>>().join(" or ");
+    if more > 0 {
+        names = format!("{names} or {more} more");
+    }
+    format!("May use {names}: only the name says so.")
 }
 
 /// Filter tag of risk nodes.
@@ -256,7 +287,7 @@ fn merged(group: String, members: &[Item], dirs: bool) -> Item {
 }
 
 /// Edges between shown symbols, prerequisite first, without duplicates.
-fn edges(input: &WalkthroughInput<'_>, items: &[Item]) -> Vec<FlowEdge> {
+fn links(input: &WalkthroughInput<'_>, items: &[Item]) -> Links {
     let mut head: BTreeMap<NodeId, usize> = BTreeMap::new();
     let mut base: BTreeMap<NodeId, usize> = BTreeMap::new();
     for (i, item) in items.iter().enumerate() {
@@ -275,9 +306,9 @@ fn edges(input: &WalkthroughInput<'_>, items: &[Item]) -> Vec<FlowEdge> {
     }
     let removed = |i: usize| items[i].status == Status::Removed;
     let mut seen = BTreeSet::new();
-    let mut out = Vec::new();
+    let mut out = Links::default();
     let mut take = |graph: &SymbolGraph, map: &BTreeMap<NodeId, usize>, need_removed: bool| {
-        let mut matched: Vec<(usize, usize, usize, EdgeKind)> = Vec::new();
+        let mut matched = Vec::new();
         for (&from, &dependent) in map {
             for (edge_index, edge) in graph.outgoing_indexed(from) {
                 let Some(&prerequisite) = map.get(&edge.to) else {
@@ -289,12 +320,19 @@ fn edges(input: &WalkthroughInput<'_>, items: &[Item]) -> Vec<FlowEdge> {
                 if need_removed && !removed(dependent) && !removed(prerequisite) {
                     continue;
                 }
-                matched.push((edge_index, prerequisite, dependent, edge.kind));
+                let rank = (edge.ambiguous, edge_index);
+                matched.push((rank, prerequisite, dependent, edge.kind));
             }
         }
-        matched.sort_unstable_by_key(|&(edge_index, ..)| edge_index);
-        for (_, prerequisite, dependent, kind) in matched {
+        // Sure ones first: one between two symbols settles it.
+        matched.sort_unstable_by_key(|&(rank, ..)| rank);
+        for ((unsure, _), prerequisite, dependent, kind) in matched {
             if !seen.insert((prerequisite, dependent)) {
+                continue;
+            }
+            if unsure {
+                let maybe = out.unsure.entry(dependent).or_default();
+                maybe.push(prerequisite);
                 continue;
             }
             let label = match kind {
@@ -302,7 +340,7 @@ fn edges(input: &WalkthroughInput<'_>, items: &[Item]) -> Vec<FlowEdge> {
                 _ if items[dependent].cohort == Cohort::TestsDocs => "verified by",
                 _ => "used by",
             };
-            out.push(FlowEdge {
+            out.edges.push(FlowEdge {
                 from: prerequisite,
                 to: dependent,
                 label,
@@ -376,10 +414,7 @@ fn summary(level: Level, dropped: usize, facts: &Facts<'_>) -> String {
         );
     }
     if facts.blast > 0 {
-        let sure = match facts.uncertain {
-            0 => String::new(),
-            unsure => format!(", {unsure} not for sure"),
-        };
+        let sure = not_for_sure(facts.uncertain);
         let outside = format!(
             "{} outside the change {} on it{sure}.",
             counted(facts.blast, "symbol"),

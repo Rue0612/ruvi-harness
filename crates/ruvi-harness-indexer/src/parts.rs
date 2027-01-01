@@ -8,6 +8,8 @@ use collective::cartography::refs::{Import, SymbolRef};
 use collective::cartography::symbol::SymbolRecord;
 use collective::cartography::wire::{SkipReason, SourcePosition};
 
+use collective::cartography::written::Written;
+
 use crate::extract::{Braced, file_symbols};
 use crate::hash::close;
 use crate::normalize::normalize;
@@ -23,6 +25,8 @@ pub struct Part {
     pub symbols: Vec<SymbolRecord>,
     /// What each symbol names.
     pub refs: Vec<SymbolRef>,
+    /// The types written for them.
+    pub written: Vec<Written>,
     /// The piece's `use` declarations.
     pub imports: Vec<Import>,
     /// The piece's last top-level braced item, for a members part.
@@ -72,6 +76,7 @@ pub fn index_part(source: &str) -> Result<Part, Skip> {
         imports: file_imports(&file),
         symbols: extracted.records,
         refs: extracted.refs,
+        written: extracted.written,
         braced: extracted.last_braced,
         top_items: file.items.len(),
     })
@@ -158,6 +163,10 @@ impl Joiner {
             for reference in &mut part.refs {
                 reference.from -= 1;
             }
+            part.written.retain(|written| written.of != 0);
+            for written in &mut part.written {
+                written.of -= 1;
+            }
             self.append(part, lines_before);
             self.whole.symbols[at].lines.end = container_end;
         }
@@ -179,8 +188,12 @@ impl Joiner {
         for reference in &mut later.refs {
             reference.from = reference.from.saturating_add(base);
         }
+        for written in &mut later.written {
+            written.of = written.of.saturating_add(base);
+        }
         self.whole.symbols.append(&mut later.symbols);
         self.whole.refs.append(&mut later.refs);
+        self.whole.written.append(&mut later.written);
         self.whole.imports.append(&mut later.imports);
     }
 }

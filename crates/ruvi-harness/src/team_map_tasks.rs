@@ -12,10 +12,10 @@ use crate::team_asks::asked;
 use crate::team_list::{Goal, GoalState, Task, TaskState};
 use crate::team_map_cards::{
     ACCEPT, Card, DECIDE, GO_ON_AGENT, PAUSE_AGENT, REPLACE, RETRY, RISK, STOP_AGENT, action,
-    goal_actions, goal_card, goal_words, labelled, tokens,
+    goal_actions, labelled, tokens,
 };
 use crate::team_map_clashes::{clash_line, turn_line};
-use crate::team_map_drafts::{EDIT, PLAN, draft_lines, draft_word};
+use crate::team_map_drafts::{EDIT, PLAN, draft_lines, draft_word, gone_step};
 
 /// Longest heading in the list of actions, in characters.
 const MAX_SECTION: usize = 48;
@@ -61,6 +61,15 @@ fn why_stuck(task: &Task) -> String {
         "You stopped its agent".to_owned()
     } else {
         format!("{} gave up", count(task.closed().len(), "agent"))
+    }
+}
+
+fn word_of(goal: &Goal, task: &Task, agent: Option<&OnMap>) -> (&'static str, &'static str) {
+    match task.state {
+        TaskState::Draft => draft_word(task),
+        _ if is_held(goal, task, agent) => task_word(TaskState::Paused),
+        TaskState::Working if task.paused && !is_in_turn(agent) => task_word(TaskState::Paused),
+        state => task_word(state),
     }
 }
 
@@ -131,12 +140,7 @@ pub fn task_card(
     owed: Option<&str>,
     keys: &KeysConfig,
 ) -> Card {
-    let (word, style) = match task.state {
-        TaskState::Draft => draft_word(task),
-        _ if is_held(goal, task, agent) => task_word(TaskState::Paused),
-        TaskState::Working if task.paused && !is_in_turn(agent) => task_word(TaskState::Paused),
-        state => task_word(state),
-    };
+    let (word, style) = word_of(goal, task, agent);
     let last = task.closed().last().map(|closed| closed.agent.as_str());
     let name = task.agent.as_deref().or(last).unwrap_or(NONE_YET);
     let mut lines = vec![labelled("Task: ", &task.id, DEFAULT)];
@@ -152,11 +156,7 @@ pub fn task_card(
         title: name.to_owned(),
         label: "AGENT",
         border: "none",
-        style: if task.state == TaskState::Draft && !task.read && !task.changed {
-            MUTED
-        } else {
-            style
-        },
+        style,
         status: Some(span(word, style)),
         waits: task.needs_user(),
         lines,
@@ -216,25 +216,25 @@ fn steer_actions(task: &Task, keys: &KeysConfig) -> Vec<Value> {
     actions
 }
 
-/// A goal with a single task: the goal's card, with what its agent does.
-pub fn small_goal_card(
+/// What each task of `goal` does, one in a line. `who` has the agent of a
+/// task and what this Ruvi has open from it.
+pub fn steps<'a>(
     goal: &Goal,
-    task: &Task,
-    agent: Option<&OnMap>,
-    owed: Option<&str>,
-    keys: &KeysConfig,
-) -> Card {
-    let mut card = task_card(goal, task, agent, owed, keys);
-    let whose = card.title;
-    card.lines[0] = if goal.is_over() || goal.state == GoalState::Draft {
-        vec![goal_words(goal, None)]
-    } else {
-        labelled("Agent: ", &whose, DEFAULT)
-    };
-    let own = goal_card(goal, None, false, keys);
-    Card {
-        lines: card.lines,
-        actions: card.actions,
-        ..own
-    }
+    who: impl Fn(&Task) -> (Option<&'a OnMap>, Option<&'a str>),
+) -> String {
+    let mut said = vec![goal.name.clone()];
+    said.extend(goal.tasks.iter().map(|task| {
+        let (agent, owed) = who(task);
+        let (word, _) = word_of(goal, task, agent);
+        let first = task_lines(goal, task, agent, owed).into_iter().next();
+        let first: String = first
+            .iter()
+            .flatten()
+            .filter_map(|run| run["text"].as_str())
+            .collect();
+        format!("{word}: {}. {first}", task.id)
+    }));
+    let gone = goal.draft.iter().flat_map(|draft| &draft.gone);
+    said.extend(gone.filter(|_| goal.unread() > 0).map(gone_step));
+    said.join("\n")
 }

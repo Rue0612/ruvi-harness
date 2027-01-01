@@ -7,7 +7,6 @@ use super::*;
 use crate::agents_map_cards::Cards;
 use crate::team_list::Teams;
 use crate::team_map::{Scene, cards};
-use crate::team_places::Places;
 
 /// Longest text of an action that Ruvi takes, in characters.
 const MAX_ACTION: usize = 48;
@@ -32,70 +31,59 @@ fn map(teams: &Teams) -> Cards {
         agents: &[],
         teams,
         plan: &crate::roadmap_cards::Plan::default(),
-        elsewhere: &std::collections::BTreeSet::new(),
+        others: &std::collections::BTreeMap::new(),
         needs: &HashMap::new(),
         own: Some(Path::new("/p")),
         keys: &KeysConfig::default(),
         new: &json!({ "id": "new" }),
     };
-    cards(&scene, &mut Places::default())
+    cards(&scene)
 }
 
-/// The status and the lines of the card with this label and `text` in it.
-fn says(map: &Cards, label: &str, text: &str) -> Vec<String> {
+fn plan(map: &Cards) -> &Value {
+    let mut nodes = map.nodes.iter();
+    nodes.find(|node| node["card"]["label"] == "GOAL").unwrap()
+}
+
+/// The words of the lines of the plan's card.
+fn lines(map: &Cards) -> Vec<String> {
     let words = |line: &Value| -> String {
         let runs = line.as_array().unwrap().iter();
         runs.map(|run| run["text"].as_str().unwrap()).collect()
     };
-    let inside = map.nodes.iter().filter(|n| !n["card"]["map"].is_null());
-    let mut said = inside
-        .filter(|node| node["card"]["label"] == label)
-        .map(|node| {
-            let lines = node["card"]["lines"].as_array().unwrap().iter().map(words);
-            let mut said = vec![node["title"].as_str().unwrap().to_owned()];
-            said.extend(node["card"]["status"]["text"].as_str().map(str::to_owned));
-            said.extend(lines);
-            said
-        });
-    said.find(|said| said.iter().any(|line| line.contains(text)))
-        .unwrap_or_default()
+    let lines = plan(map)["card"]["lines"].as_array().unwrap().iter();
+    lines.map(words).collect()
+}
+
+/// What its menu shows of its tasks.
+fn steps(map: &Cards) -> Vec<&str> {
+    map.steps[plan(map)["id"].as_str().unwrap()]
+        .lines()
+        .collect()
 }
 
 #[test]
 fn a_plan_says_what_is_not_read_yet() {
     let mut teams = teams();
     let before = map(&teams);
-    assert_eq!(
-        says(&before, "AGENT", "ask"),
-        [
-            "none yet",
-            "draft",
-            "Task: ask",
-            "Changes: lsp/cache.rs +1",
-            "Gives: HintList"
-        ]
-    );
-    assert_eq!(says(&before, "AGENT", "keep")[1], "changed");
-    assert_eq!(
-        says(&before, "GOAL", "Inline"),
-        [
-            "Inline hints",
-            "2 tasks",
-            "1 changed, not read",
-            "Needs you: your yes"
-        ]
-    );
-    assert_eq!(says(&before, "GONE", "old"), ["old", "Now in keep"]);
-    assert!(
-        says(&before, "GONE", "older").is_empty(),
-        "keep has its place"
-    );
+    assert_eq!(plan(&before)["card"]["status"]["text"], "▲ plan needs you");
+    let said = ["2 tasks", "1 changed, not read", "Needs you: your yes"];
+    assert_eq!(lines(&before), said);
+    let all = [
+        "Inline hints",
+        "draft: ask. Changes: lsp/cache.rs +1",
+        "changed: keep. Changes: lsp/cache.rs +1",
+        "gone: old. Now in keep",
+        "gone: older. Not in the plan any more",
+    ];
+    assert_eq!(steps(&before), all);
+    assert_eq!(before.nodes.len(), 2, "its tasks have no cards yet");
 
     teams.mark(&HashSet::from(["h-ask", "h-keep", "p"].map(str::to_owned)));
     let after = map(&teams);
-    assert_eq!(says(&after, "AGENT", "ask")[1], "✓ read");
-    assert_eq!(says(&after, "GOAL", "Inline")[2], "all read");
-    assert_eq!(says(&after, "GONE", "old"), [""; 0]);
+    assert_eq!(lines(&after)[1], "all read");
+    assert_eq!(steps(&after)[1], "✓ read: ask. Changes: lsp/cache.rs +1");
+    assert_eq!(steps(&after).len(), 3, "what is gone is no news then");
 }
 
 /// Ruvi refuses the whole map for one text that is too long.

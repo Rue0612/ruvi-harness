@@ -157,7 +157,7 @@ impl Supervisor {
         // Also checks that `id` names an agent, so it is safe in a path.
         let agent = store.get(&req.id).map_err(err_code(WORKTREE_ERROR))?;
         let dir = self.agents_dir(&store).join(&agent.id).join(PROOFS_DIR);
-        let slot = RunSlot::take_for(&dir, req.run.as_deref()).ok_or_else(|| {
+        let slot = self.take_run(&dir, req.run.as_deref()).ok_or_else(|| {
             (
                 REVIEW_ERROR,
                 format!("proofs of `{}` are already running", agent.id),

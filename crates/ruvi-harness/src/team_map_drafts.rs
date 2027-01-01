@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 
 use crate::agents_map_cards::{DEFAULT, MUTED, OK, WARN, count, span};
 use crate::team_list::{Draft, Goal, Gone, Task};
-use crate::team_map_cards::{Card, action, labelled};
+use crate::team_map_cards::{action, labelled};
 
 /// What the cards send for each thing they can do.
 pub const PLAN: &str = "plan";
@@ -48,7 +48,7 @@ pub fn draft_lines(task: &Task) -> Vec<Vec<Value>> {
     lines
 }
 
-/// The word at the right end of a draft's task, and its style.
+/// What the list of a plan's tasks says of one, and its style.
 pub const fn draft_word(task: &Task) -> (&'static str, &'static str) {
     if task.read {
         ("✓ read", OK)
@@ -59,7 +59,7 @@ pub const fn draft_word(task: &Task) -> (&'static str, &'static str) {
     }
 }
 
-/// What the plan in the middle of its map says, below the number of tasks.
+/// What the card of a plan says on the board, below the number of tasks.
 pub fn draft_goal_lines(goal: &Goal) -> Vec<Vec<Value>> {
     let changed = goal.tasks.iter().filter(|t| t.changed && !t.read).count();
     let read = match goal.unread() {
@@ -87,22 +87,13 @@ pub fn draft_actions(draft: &Draft, keys: &KeysConfig) -> Vec<Value> {
     actions
 }
 
-/// What stands where a task was that the last change took away.
-pub fn gone_card(gone: &Gone) -> Card {
+/// What the last change took away, for the list of the plan's tasks.
+pub fn gone_step(gone: &Gone) -> String {
     let where_to = gone.into.as_ref().map_or_else(
         || "Not in the plan any more".to_owned(),
         |into| format!("Now in {into}"),
     );
-    Card {
-        title: gone.id.clone(),
-        label: "GONE",
-        border: "none",
-        style: MUTED,
-        status: None,
-        waits: false,
-        lines: vec![vec![span(&where_to, WARN)]],
-        actions: Vec::new(),
-    }
+    format!("gone: {}. {where_to}", gone.id)
 }
 
 #[cfg(test)]

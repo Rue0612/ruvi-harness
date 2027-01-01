@@ -14,12 +14,12 @@ Daemon, three zones, quotas, worktrees, driver agents, tool permission dialog, `
 - [ ] Benchmark: one agent, uncoordinated agents, a queue and one orchestrator in charge; each role
 - [ ] C. Direct talk in fixed forms; accepted work reaches running agents. Done: both. Missing: the *settle* form for two agents that disagree. In a small comparison (eight conflicts) the fixed rule was enough: the owner of the function in the plan goes first. So it needs no judge
 - [ ] D. Several teams: queue for busy files, background joins, limits, roles, an orchestrator on call for each. Benchmark with and without it. Done: goals take turns on the same code, a warning when two goals fail together, a token limit per goal, teams for areas of the code, stopping a goal. The orchestrator is the project's chat: it plans teams and proposes a fix for a stuck task. Missing: the tester role (drawn, not approved), the reviewer role and the benchmark
-- [ ] E. Teams across two projects: both new versions tested together, provider merges first. On the map such a team has a folder of its own. How it works is not approved yet
+- [ ] E. Teams across two projects, one half in each and the provider first ([decision 0153](./docs/decisions/0153-a-team-of-two-projects.md)). Done: a team keeps its other project. Missing: the screen that sets it, the goal for the other half, the team on the map in a folder of its own, and both new versions tested together
 - [ ] After the Collective: send a message to an agent in the middle of its turn. Until then it waits for the turn to finish ([decision 0027](./docs/decisions/0027-messages-wait-for-the-turn.md))
 
 **Approved since, now**
 - [ ] A chat's next accepted review goes on the same pull request (Ruvi `T8.1`)
-- [ ] "Just make the pull request": a tool for the agent, and the secret check on what would be pushed (Ruvi `T8.3`)
+- [x] "Just make the pull request": a tool for the agent, and the secret check on what would be pushed (Ruvi `T8.3`, [decision 0155](./docs/decisions/0155-a-pull-request-before-the-review.md))
 - [ ] The chat shows the number and address of the pull request (Ruvi `T8.2`)
 - [x] Each new chat is told your own rules and the project's `AGENTS.md` ([decision 0090](./docs/decisions/0090-every-conversation-starts-with-the-rules.md))
 - [x] Your own rules in a separate file, named in `config.toml` (Ruvi `T8.7`)
@@ -27,8 +27,7 @@ Daemon, three zones, quotas, worktrees, driver agents, tool permission dialog, `
 - [x] The daily limit counts tokens read again from the cache apart ([decision 0094](./docs/decisions/0094-cached-tokens-count-only-in-the-cost.md))
 - [ ] The Antigravity driver, brought forward from 3.2. Its pull request 10 has the install and the sign-in, tried only against a stand-in of Google. The real `agy` was never tried
 - [ ] Sign in with a pasted code, when the browser's answer can't reach this computer. Then `paste_code = true` in each driver that takes a code. Started in #353
-- [ ] The Claude driver keeps a chat's context when its first turn failed, without creating the conversation twice. Look first at whether starting a lost conversation again already covers it. Started in pull request 44 of the driver
-- [ ] A page for every screen and each choice on it (Ruvi `T8.5`). Missing: sign-in and the pages of a team's plan
+- [x] A page for every screen and each choice on it (Ruvi `T8.5`), in [`docs/screens/`](./docs/screens/README.md)
 
 - [ ] One chat per project: you talk in one place, it starts the agents and brings back their answers. Each new agent shows as one thin line under the reply. Approved. It includes the orchestrator of 1.C part D
   1. A capsule of each chat, written after every turn (1.4). Done
@@ -38,11 +37,11 @@ Daemon, three zones, quotas, worktrees, driver agents, tool permission dialog, `
   5. Team plans, and the orchestrator that wakes when one of its tasks gets stuck ([decision 0139](./docs/decisions/0139-the-projects-chat-plans-teams.md)). Done
   6. Notes
   7. Measuring
-- [ ] One screen with everything that waits for you in a project or a team: you mark each answer and send the marked ones together. Approved
+- [x] One screen with everything that waits for you in a project or a team: you mark each answer and send the marked ones together. Approved
   1. The agent's reason comes with its call ([decision 0131](./docs/decisions/0131-the-reason-of-a-call.md)). Done
   2. The screen, with the calls that wait ([decision 0137](./docs/decisions/0137-one-window-for-everything-that-waits.md)). Done
   3. Requests for access, with the command you write. Done
-  4. Questions of a chat that you opened
+  4. Questions of a chat that you opened. Done
 - [ ] Agents read the same code again less often, with a free measurement of where the tokens go that can be run again
 
 - [x] Plan mode shows the agent the editing tools and refuses each use, instead of leaving them out. Rule 10 of `AGENTS.md` says so ([decision 0104](./docs/decisions/0104-plan-mode-has-the-same-tools.md))
@@ -56,8 +55,8 @@ Daemon, three zones, quotas, worktrees, driver agents, tool permission dialog, `
 - [x] Explanations and their cache, in the daemon
 - [x] A call by a name that the standard library has too is not a sure link ([decision 0108](./docs/decisions/0108-a-common-name-proves-no-link.md))
 - [x] Links follow a module's `use`, and a path through a type uses the type ([decision 0109](./docs/decisions/0109-links-through-use-and-types.md))
-- [ ] The review map tells an unsure link from a sure one
-- [ ] Whose method a call is, from the types written in the code
+- [x] The review map tells an unsure link from a sure one ([decision 0150](./docs/decisions/0150-only-a-sure-link-is-drawn-in-a-review.md))
+- [x] Whose method a call is, from the types written in the code ([decision 0149](./docs/decisions/0149-the-types-written-say-whose-method-a-call-is.md))
 - [x] The code map, in this order. First, agents can ask it who uses something and what may break (`find_uses`)
 - [x] Then your own map: the parts of a program, by module and from above, with what changed since your last look ([decision 0115](./docs/decisions/0115-the-code-map-opens-on-what-changed.md))
 - [ ] Code map: the level of the programs. Whether it is worth it is decided after some use of the parts
@@ -89,7 +88,7 @@ Daemon, three zones, quotas, worktrees, driver agents, tool permission dialog, `
 - [x] A screen of all notes, to read, change and delete them
 - [ ] Surprise of a test outside the blast radius of an edit, once the code graph resolves more links
 - [x] A note with a command that worked, or a name that doesn't match the code, can pass to other tasks, each only after your yes. No note when the code map already answers
-- [ ] Quarantine and purge
+- [x] Quarantine and purge ([decision 0154](./docs/decisions/0154-notes-of-a-stopped-agent.md))
 - [x] Stable first-prompt block
 - [ ] Export notes, and read committed ones as `repo`
 - [ ] `:harnessstats`
@@ -115,7 +114,7 @@ Daemon, three zones, quotas, worktrees, driver agents, tool permission dialog, `
 
 - [ ] 3.1 Opt-in remote access (Tailscale, SSH or mTLS, no TCP port by default) and a queue that survives restarts
 - [ ] 3.2 Choosing a model by task, local models, more drivers (Antigravity moved to v1), and an optional native mode
-- [ ] 3.3 CI attack suite: null byte in a host, symlink escape, CVE-2026-25725, UDP and DNS from Zone C, canary, quotas across projects
+- [x] 3.3 CI attack suite (`attacks_zone.rs` in `ruvi-harnessd`): null byte in a host, symlink escape, CVE-2026-25725, UDP and DNS from Zone C, canary, quotas across projects
 - [ ] 3.3 CI token benchmarks, and a decision on moving `collective` to its own repository
 - [ ] README and demo GIF for v3
 
@@ -127,17 +126,17 @@ No version yet.
 - [ ] A/B Duel: two models on the same task
 - [ ] `:harnessteach`: skip what you already know
 - [ ] Tool plugins, like the agent ones: engines, tools and others, for example to test in a browser or take screenshots of what an agent is testing in its sandbox. Needs its own proposal first. The proposal starts with letting agents test terminal programs. Plugins speak MCP, and the terminal tool comes first, in five pull requests: two in Ruvi, two here and one in a new repository. Approved to start on 2026-12-29; the two in Ruvi are merged. The harness can already take tools you add ([decision 0114](./docs/decisions/0114-tools-you-add-speak-mcp.md)); the terminal tool is written, in its own repository, `ruvi-terminal`. Missing: a picture that looks like your own terminal, then short recordings, and its first release. Watching the agent opens a new terminal window. A live picture-in-picture inside Ruvi is for the graphical version only
-- [ ] Open Ruvis tell each other their teams and goals, together with the screen that uses it: several projects on one map. Started in #435
+- [x] Open Ruvis tell each other their teams and goals, and the project's tab has every open project as a folder ([decision 0144](./docs/decisions/0144-open-projects-are-folders-of-one-map.md))
 - [ ] Test a program together with the agent, smallest version, after the terminal tool: the agent takes it up to the point you ask, in a shared terminal; you use it; you give it back with a note
 - [ ] History mode of the team map: finished goals, search in them, ask the AI about them, and let the AI build a map from old ones. How long they are kept is decided then
 - [ ] The map of the plan, next to the architecture map. The plan lives in the harness: drawn by code from the plan, with no AI, so it costs no tokens and updates by itself. The first screens are done (`:Harness project`, [screen](./docs/screens/project.md)): the teams, a board and a timeline of the same work, with what each agent is doing. A `NEW` card can be kept as a task. The board is approved: a columns layout of Ruvi's map (Ruvi `T8.20`, done). A task can carry an optional source and its id in an outside service. The plan is already saved for each project and can take the tasks of `TASKS.md`. The service lists the project's decisions, and a task can have the number of one ([decision 0129](./docs/decisions/0129-decisions-beside-the-plan.md)), which the timeline shows in a folder
 - [ ] One connection plugin for each outside service, Jira first: it brings its tasks to the board and, if you allow it, sends the state back
 - [ ] A warning for text that is not real English, as one more layer against prompt injection. No design yet
-- [ ] Read a whole note in its own window, with its full title. Started in #424
-- [ ] Smaller release files: `lto = "fat"`, `opt-level = "z"` for the small programs, and a local copy of the few ACP messages in place of its crate. Measure again first. Started in #164, #166 and #167
+- [x] Read a whole note in its own window, with its full title
+- [x] Smaller release files: `lto = "fat"`, and `opt-level = "z"` for the small programs
+- [ ] A local copy of the few ACP messages in place of their crate, which brings many others. Measure again first. Started in #166
 - [ ] Clean the harness's own Git repository of a project ([decision 0084](./docs/decisions/0084-a-repository-of-the-harness.md)), which only grows today
 - [ ] Two agents that changed the same line, and a change of only a file's permissions, without copying by hand
 - [ ] Reviews follow the path of the code: what starts it, what it calls, where it ends, then tests and help. Comes after Ruvi's `T8.25`
 - [ ] A researcher agent that reads the web for the others, and a session without internet that stays open between commands, for tests that need a server
 - [ ] A cache for builds and tests, much later. An agent must not be able to change what a review reads from it
-- [ ] A review's tests stop when the last Ruvi of the project closes. Today they go on, and their result, kept only in memory, is lost. [Decision 0121](./docs/decisions/0121-a-review-is-tested-only-for-someone.md) says that a run stops when nobody waits for it, but only `review/proofs_stop` stops one. The daemon should do it when it sees the last Ruvi leave

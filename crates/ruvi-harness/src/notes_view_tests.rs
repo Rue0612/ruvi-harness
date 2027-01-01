@@ -10,11 +10,14 @@ use crate::test_daemon::{Ruvi, serve};
 
 const VIEW: u64 = 5;
 const REVIEW: u64 = 7;
+/// The window of a whole note.
+const WHOLE: u64 = 9;
 
 fn note(id: &str, title: &str, agent: Option<&str>) -> Value {
     json!({
         "id": id, "title": title, "text": format!("Text of {id}."), "at": ["src/a.rs open"],
-        "agent": agent, "atMs": now() * 1000, "quarantined": false,
+        "agent": agent, "chat": agent.map(|name| format!("chat-{name}")),
+        "atMs": now() * 1000, "quarantined": false, "goesIn": null,
     })
 }
 
@@ -155,7 +158,7 @@ async fn a_note_goes_only_after_a_yes() {
     rig.open().await;
     rig.key(DELETE, 0);
     let asked = rig.ruvi.take(methods::UI_CONFIRM, &json!({})).await;
-    assert_eq!(asked["defaultId"], KEEP);
+    assert_eq!(asked["defaultId"], "keep");
     assert!(asked["message"].as_str().unwrap().contains("The picker"));
     rig.drawn().await;
     assert_eq!(rig.calls.lock().unwrap().len(), 1, "no answer is a no");
@@ -306,4 +309,139 @@ async fn a_note_of_the_harness_or_a_stopped_agent_does_not_open() {
         assert_eq!(told["message"], why);
         rig.drawn().await;
     }
+}
+
+/// The text of each line of a window.
+fn lines(page: &Value) -> Vec<String> {
+    let text = |line: &Value| {
+        let spans = line.as_array().unwrap().iter();
+        spans.map(|span| span["text"].as_str().unwrap()).collect()
+    };
+    page["lines"].as_array().unwrap().iter().map(text).collect()
+}
+
+impl Rig {
+    /// Presses the key of `action` on `line` of the window `view`, which
+    /// gives its place to another one. Returns what that one shows.
+    async fn turn(&mut self, (view, next): (u64, u64), action: &str, line: usize) -> Value {
+        let key = json!({ "view": view, "action": action, "line": line });
+        assert!(self.view.key(&self.ruvi.host, &key));
+        let answer = json!({ "view": next });
+        let shown = self.ruvi.take(methods::UI_OPEN, &answer).await;
+        let closed = self.ruvi.take(methods::UI_CLOSE, &Value::Null).await;
+        assert_eq!(closed["view"], view);
+        shown
+    }
+}
+
+#[tokio::test]
+async fn a_note_is_read_whole() {
+    let long = "A title that is too long for the line it has in the list\u{7}";
+    let mut notes = three();
+    notes["notes"][0]["title"] = json!(long);
+    notes["notes"][0]["text"] = json!("One.\n\nTwo.");
+    let mut rig = Rig::new(&[("memory/notes", notes)]);
+    let page = rig.open().await;
+    assert_eq!(page["keys"][0]["key"], "<CR>");
+    assert_eq!(page["keys"][0]["action"], READ);
+    rig.view.resized(
+        &rig.ruvi.host,
+        &json!({ "view": VIEW, "cols": 40, "rows": 20 }),
+    );
+    let narrow = rig.drawn().await;
+    assert!(has_text(&narrow, "…"), "{narrow}");
+
+    let whole = rig.turn((VIEW, WHOLE), READ, 0).await;
+    assert_ne!(whole["list"], true);
+    let shown = lines(&whole);
+    assert_eq!(shown[0], show_hidden(long));
+    assert!(shown[1].starts_with("claude-1   "), "{shown:?}");
+    assert_eq!(shown[2..], ["", "One.", "", "Two.", "", "at src/a.rs open"]);
+}
+
+#[tokio::test]
+async fn a_note_that_does_not_open_as_text_is_read_too() {
+    let mut notes = three();
+    notes["notes"][1]["at"] = json!([]);
+    let mut rig = Rig::new(&[("memory/notes", notes)]);
+    rig.open().await;
+    let own = lines(&rig.turn((VIEW, WHOLE), READ, 1).await);
+    assert!(own[1].starts_with("the harness   "), "{own:?}");
+    assert_eq!(own[2..], ["", "Text of n2."]);
+    rig.turn((WHOLE, VIEW), BACK, 0).await;
+    let bad = lines(&rig.turn((VIEW, WHOLE), READ, 2).await);
+    assert_eq!(bad[1..3], ["claude-2   not used", WHY]);
+}
+
+#[tokio::test]
+async fn after_reading_the_list_is_as_it_was() {
+    let mut rig = Rig::new(&[("memory/notes", three())]);
+    rig.open().await;
+    rig.key(FIND, 0);
+    rig.drawn().await;
+    let words = json!({ "view": VIEW, "text": "picker" });
+    assert!(rig.view.submitted(&rig.ruvi.host, &words));
+    rig.drawn().await;
+    // What was looked for and an empty line are above the title.
+    let whole = rig.turn((VIEW, WHOLE), READ, 2).await;
+    assert_eq!(whole["keys"][0]["key"], "<BS>");
+    // No key takes a line of the note for a title.
+    for action in [READ, EDIT, DELETE, FIND, ALL] {
+        let key = json!({ "view": WHOLE, "action": action, "line": 2 });
+        assert!(rig.view.key(&rig.ruvi.host, &key));
+    }
+    assert!(rig.ruvi.is_quiet());
+    let page = rig.turn((WHOLE, VIEW), BACK, 0).await;
+    assert_eq!(page["cursor"], 2);
+    assert_eq!(lines(&page)[0], "picker  1 of 3");
+}
+
+#[tokio::test]
+async fn closing_the_list_while_a_note_opens_closes_the_note_too() {
+    let mut rig = Rig::new(&[("memory/notes", three())]);
+    rig.open().await;
+    rig.key(READ, 0);
+    let asked = rig.ruvi.call().await;
+    assert_eq!(asked["method"], methods::UI_OPEN);
+    assert!(rig.view.closed(&json!({ "view": VIEW })));
+    rig.ruvi
+        .host
+        .complete(&json!({ "id": asked["id"], "result": { "view": WHOLE } }));
+    let closed = rig.ruvi.take(methods::UI_CLOSE, &Value::Null).await;
+    assert_eq!(closed["view"], WHOLE);
+}
+
+#[tokio::test]
+async fn a_line_without_a_note_opens_nothing() {
+    let mut rig = Rig::new(&[("memory/notes", three())]);
+    rig.open().await;
+    rig.key(READ, 3);
+    assert!(rig.ruvi.is_quiet());
+}
+
+/// Deletes the notes that the question was about, and no others.
+#[tokio::test]
+async fn the_notes_of_one_chat_go_together() {
+    let mut notes = three();
+    notes["notes"][0]["chat"] = json!("chat-claude-2");
+    notes["notes"][2]["goesIn"] = json!(3);
+    let left = json!({ "notes": [note("n2", "A test failed", None)] });
+    let mut rig = Rig::new(&[
+        ("memory/notes", notes),
+        ("memory/forget", json!({ "forgotten": ["n3", "n1"] })),
+        ("memory/notes", left),
+    ]);
+    let page = rig.open().await;
+    let why = page["details"][2]["lines"][1][0]["text"].as_str().unwrap();
+    assert!(why.contains("deleted after 3 more days"), "{why}");
+    rig.key(DELETE_SEVERAL, 2);
+    let yes = json!({ "choice": "chat" });
+    rig.ruvi.take(methods::UI_CONFIRM, &yes).await;
+    let page = rig.drawn().await;
+    assert_eq!(lines(&page).len(), 1);
+    let forgot = rig.calls.lock().unwrap()[1].clone();
+    assert_eq!(forgot["params"]["ids"], json!(["n3", "n1"]));
+    rig.key(DELETE_SEVERAL, 0);
+    let told = rig.ruvi.take(methods::UI_NOTIFY, &Value::Null).await;
+    assert_eq!(told["message"], NO_AGENTS);
 }

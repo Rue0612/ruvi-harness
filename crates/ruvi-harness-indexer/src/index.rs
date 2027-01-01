@@ -55,6 +55,7 @@ fn classify_with(bytes: &[u8], may_cut: bool) -> Result<(Vec<SymbolRecord>, File
     let refs = FileRefs {
         refs: whole.refs,
         imports: whole.imports,
+        written: whole.written,
     };
     validate_refs(&refs, whole.symbols.len()).map_err(|_| SkipReason::InvalidSymbols)?;
     Ok((whole.symbols, refs))

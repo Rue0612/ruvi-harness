@@ -15,9 +15,12 @@ use serde_json::{Value, json};
 
 use crate::chat::Target;
 use crate::outcome::Outcomes;
+use crate::review::{Review, Work};
 use crate::review_accepted::Accepted;
 use crate::review_again::Tests;
 use crate::review_checks::Checks;
+use crate::review_proofs::OpenedReview;
+use crate::review_pull_text::Pull;
 use crate::review_sent::{Sent, went_to_pull_request};
 use crate::review_share::Shared;
 
@@ -84,6 +87,22 @@ impl Reviews {
     pub(crate) fn since(&self, target: &Target) -> Option<String> {
         let agents = lock(&self.agents);
         agents.get(&agent_of(target)).map(|p| p.head.clone())
+    }
+
+    /// Ruvi opened `review`, which proposes `files` of `work`. It has no map
+    /// yet.
+    pub(crate) fn opened(&self, review: u64, (work, files): (Arc<Work>, Review), pull: Pull) {
+        self.tests.opened(OpenedReview {
+            work,
+            review,
+            files,
+            raw_nodes: Vec::new(),
+            nodes: Vec::new(),
+            accepted: self.accepted.clone(),
+            outcomes: self.outcomes.clone(),
+            checks: self.checks.clone(),
+            pull,
+        });
     }
 
     /// `target`'s work up to `head` needs no review from the user.

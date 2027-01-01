@@ -72,7 +72,7 @@ impl History {
     }
 
     /// The days with activity after that of `since_ms`.
-    fn active_days_after(&self, since_ms: u64) -> usize {
+    pub(super) fn active_days_after(&self, since_ms: u64) -> usize {
         self.days.range(since_ms / DAY_MS + 1..).count()
     }
 
@@ -167,7 +167,7 @@ impl Memory {
     }
 
     /// Deletes the notes that faded, never the user's own, and returns their
-    /// ids.
+    /// ids. A quarantined one waits for an answer instead.
     ///
     /// # Errors
     /// A note can't be deleted. Those before it are.
@@ -175,6 +175,7 @@ impl Memory {
         let faded: Vec<String> = self
             .notes()
             .filter(|note| !matches!(note.frontmatter.provenance, Provenance::User {}))
+            .filter(|note| !note.status.quarantined)
             .filter(|note| {
                 should_prune(self.strength(note))
                     || self.history.active_days_after(self.last_use(note)) > MAX_DORMANT_DAYS

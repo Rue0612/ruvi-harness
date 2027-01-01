@@ -4,14 +4,12 @@
 //! Every word and number comes from the daemon or from what waits for the
 //! user in this Ruvi; nothing is guessed.
 
-use std::iter;
-
 use ruvi_harnessd::backend::permission::cut_chars;
 use ruvi_harnessd::config::KeysConfig;
 use serde_json::{Value, json};
 
 use crate::agents_map_cards::{DEFAULT, INFO, MAX_TEXT, MUTED, OK, SEPARATOR, WARN, count, span};
-use crate::roadmap_cards::{IMPORT, Plan, Status};
+use crate::roadmap_cards::IMPORT;
 use crate::team_list::{Area, Goal, GoalState, Task, TaskState};
 use crate::team_map_clashes::clash_line;
 use crate::team_map_drafts::{PLAN, draft_actions, draft_goal_lines};
@@ -39,13 +37,32 @@ pub const DECIDE: &str = "decide";
 pub const READ: &str = "read";
 pub const READ_ALL: &str = "read_all";
 pub const ALL_TEAMS: &str = "all_teams";
+/// Opens the project's chat about a goal.
+pub const TALK: &str = "talk";
+/// Shows what each task of a goal does.
+pub const STEPS: &str = "steps";
 
 /// Most agents that a goal's card names.
 const NAMES: usize = 2;
 /// The shape of a team's card: a folder, with its label on the tab.
 pub const FOLDER: &str = "folder";
+/// A folder that fills the tab, with the other cards of its map inside, and a
+/// line over some of them (Ruvi decision `0140`).
+pub const OPEN_FOLDER: &str = "open-folder";
+pub const HEADING: &str = "heading";
 /// The most lines Ruvi takes in a card.
 pub const MAX_LINES: usize = 4;
+
+/// Where a card is.
+#[derive(Clone, Copy, Default)]
+pub struct Spot<'a> {
+    /// The map it is on. None is the outer one.
+    pub map: Option<&'a str>,
+    /// The id of the line it stands under, in a folder.
+    pub under: Option<&'a str>,
+    /// The map it opens.
+    pub opens: Option<&'a str>,
+}
 
 /// A card before it has a place.
 pub struct Card {
@@ -94,37 +111,41 @@ pub fn labelled(label: &str, text: &str, style: &str) -> Vec<Value> {
     vec![span(label, MUTED), span(text, style)]
 }
 
-/// The project in the middle of its map, or beside this Ruvi's own.
-pub fn project_card(
-    name: &str,
-    goals: &[&Goal],
-    plan: Option<&Plan>,
-    agents: usize,
-    needs: usize,
-) -> Card {
-    let (done, all) = goals.iter().fold((0, 0), |(done, all), goal| {
-        (done + goal.done, all + goal.total())
-    });
-    let mut running = match agents {
-        0 => "no agents yet".to_owned(),
-        agents => count(agents, "agent"),
+/// What a project has now, for the few words that its folder says closed.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Holds {
+    /// The teams with something to do.
+    pub teams: usize,
+    pub agents: usize,
+    /// How many things in it wait for the user.
+    pub needs: usize,
+    /// Whether one of its agents works now.
+    pub at_work: bool,
+}
+
+/// The folder of a project. Its lines show while it is closed, in one row as
+/// long as there is room: what matters most is short and comes first.
+pub fn project_card(name: &str, holds: Holds) -> Card {
+    let inside = match holds {
+        Holds { teams: 1.., .. } => count(holds.teams, "team"),
+        Holds { agents: 0, .. } => "no agents yet".to_owned(),
+        Holds { agents, .. } => count(agents, "agent"),
     };
-    if !goals.is_empty() {
-        running = format!("{}{SEPARATOR}{running}", count(goals.len(), "goal"));
-    }
-    let mut lines = vec![vec![span(&running, MUTED)]];
-    if let Some(plan) = plan {
-        lines.push(tasks_bar(plan.count(Status::Done), plan.rows().len()));
-    } else if all > 0 {
-        lines.push(vec![span(&format!("{done} of {all} tasks done"), MUTED)]);
-    }
-    if needs > 0 {
-        lines.push(vec![span(&need_you(needs), WARN)]);
+    let mut lines = vec![vec![span(&inside, MUTED)]];
+    if holds.needs > 0 {
+        let words = need_you(holds.needs);
+        let number = holds.needs.to_string();
+        lines.push(vec![
+            span(&format!("▲ {number}"), WARN),
+            span(&words[number.len()..], WARN),
+        ]);
+    } else if holds.at_work {
+        lines.push(vec![span("● working", MUTED)]);
     }
     Card {
         title: name.to_owned(),
         label: "PROJECT",
-        border: "double",
+        border: FOLDER,
         style: INFO,
         status: None,
         waits: false,
@@ -162,99 +183,140 @@ pub fn working_in(goal: &Goal, area: Option<&str>) -> usize {
     goal.working().filter(here).count()
 }
 
-/// Which map a team's card is on.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum On {
-    /// Its own, in the middle.
-    Own,
-    /// The project's or another team's: its agents are at the right end of
-    /// its name.
-    Beside,
-    /// Where the card is narrow, as beyond a goal: its name has its row.
-    Narrow,
-}
-
-/// A team with something to do: a folder.
-pub fn team_card(area: &Area, goals: &[&Goal], besides: &Besides, on: On) -> Card {
+/// A team with something to do, closed: a folder.
+pub fn team_card(area: &Area, goals: &[&Goal], besides: &Besides) -> Card {
     let agents: usize = goals.iter().map(|g| working_in(g, Some(&area.id))).sum();
     let agents = agents + besides.agents;
     let needs: usize = goals.iter().map(|goal| goal.needs()).sum();
-    let needs = needs + besides.needs;
-    let number = match (goals.len(), besides.tasks) {
-        (goals, 0) => count(goals, "goal"),
-        (0, tasks) => count(tasks, "task"),
-        (goals, tasks) => format!(
+    let holds = [goals.len(), besides.tasks];
+    team_folder(&area.name, holds, agents, needs + besides.needs)
+}
+
+/// The closed folder of a team, which `holds` so many goals and other tasks.
+pub fn team_folder(name: &str, holds: [usize; 2], agents: usize, needs: usize) -> Card {
+    let number = match holds {
+        [goals, 0] => count(goals, "goal"),
+        [0, tasks] => count(tasks, "task"),
+        [goals, tasks] => format!(
             "{}{SEPARATOR}{}",
             count(goals, "goal"),
             count(tasks, "task")
         ),
     };
-    let mut lines = Vec::new();
-    let mut status = None;
-    if on == On::Own {
-        let agents = count(agents, "agent");
-        lines.push(vec![span(&format!("{number}{SEPARATOR}{agents}"), MUTED)]);
-        if let Some(path) = area.paths.first() {
-            let more = match area.paths.len() {
-                1 => String::new(),
-                all => format!(" +{}", all - 1),
-            };
-            lines.push(labelled("Area: ", &format!("{path}{more}"), DEFAULT));
-        }
-    } else {
-        lines.push(vec![span(&number, MUTED)]);
-        let agents = (agents > 0).then(|| span(&count(agents, "agent"), MUTED));
-        if on == On::Narrow {
-            lines.extend(agents.map(|agents| vec![agents]));
-        } else {
-            status = agents;
-        }
-    }
+    let mut lines = vec![vec![span(&number, MUTED)]];
     if needs > 0 {
         lines.push(vec![span(&need_you(needs), WARN)]);
     }
     // The room below the last line, as the folder has when it is not full.
-    // A narrow card has its blank row above, for a long name.
-    if on != On::Narrow && lines.len() < MAX_LINES {
-        lines.push(Vec::new());
-    }
+    lines.push(Vec::new());
     Card {
-        title: area.name.clone(),
+        title: name.to_owned(),
         label: "TEAM",
         border: FOLDER,
         // Ruvi gives a folder of no style the theme's colour for teams.
         style: DEFAULT,
-        status,
+        status: (agents > 0).then(|| span(&count(agents, "agent"), MUTED)),
         waits: false,
         lines,
         actions: Vec::new(),
     }
 }
 
-/// Where a goal is, in a few words.
-pub fn goal_words(goal: &Goal, area: Option<&str>) -> Value {
-    let needs = goal.needs();
-    match goal.state {
-        GoalState::Draft => span("plan needs you", WARN),
-        GoalState::Done => span("● done, not read", OK),
-        GoalState::Stopped => span("stopped, not read", MUTED),
-        // Said first: nothing goes on until the user says so.
-        GoalState::Paused if needs > 0 => {
-            span(&format!("paused{SEPARATOR}{}", need_you(needs)), WARN)
-        }
-        _ if needs > 0 => span(&need_you(needs), WARN),
-        GoalState::Paused => {
-            let why = goal.paused.as_deref().unwrap_or("paused");
-            span(why, WARN)
-        }
-        GoalState::Running => {
-            let shared = area.filter(|_| goal.areas.len() > 1);
-            let here = if shared.is_some() { " here" } else { "" };
-            let agents = count(working_in(goal, shared), "agent");
-            span(&format!("{agents}{here}"), INFO)
-        }
-        GoalState::Waiting | GoalState::Other => span("waiting", MUTED),
+/// A line over some cards of a folder, with nothing to do on it.
+pub fn heading(title: &str) -> Card {
+    Card {
+        title: title.to_owned(),
+        label: "",
+        border: HEADING,
+        style: MUTED,
+        status: None,
+        waits: false,
+        lines: Vec::new(),
+        actions: Vec::new(),
     }
+}
+
+/// How far a goal is, of this project or of another Ruvi's.
+pub struct Pace {
+    pub state: GoalState,
+    pub done: usize,
+    /// How many tasks have not started.
+    pub next: usize,
+    /// How many it has, without those that the user left out.
+    pub total: usize,
+    /// How many things in it wait for the user.
+    pub needs: usize,
+}
+
+impl Pace {
+    fn of(goal: &Goal) -> Self {
+        Self {
+            state: goal.state,
+            done: goal.done,
+            next: goal.tasks.iter().filter(|task| task.is_next()).count(),
+            total: goal.total(),
+            needs: goal.needs(),
+        }
+    }
+
+    pub const fn style(&self) -> &'static str {
+        match self.state {
+            GoalState::Done => OK,
+            GoalState::Draft | GoalState::Running => ACCENT,
+            _ if self.needs > 0 => ACCENT,
+            _ => MUTED,
+        }
+    }
+
+    /// Where it is, in a few words, and `paused` says why it is. None while it
+    /// runs: then its agents say that.
+    pub fn words(&self, paused: Option<&str>) -> Option<Value> {
+        Some(match self.state {
+            GoalState::Running => return None,
+            GoalState::Draft => span("▲ plan needs you", WARN),
+            GoalState::Done => span("● done, not read", OK),
+            GoalState::Stopped => span("stopped, not read", MUTED),
+            // Said first: nothing goes on until the user says so.
+            GoalState::Paused if self.needs > 0 => {
+                span(&format!("paused{SEPARATOR}{}", need_you(self.needs)), WARN)
+            }
+            _ if self.needs > 0 => span(&need_you(self.needs), WARN),
+            GoalState::Paused => span(paused.unwrap_or("paused"), WARN),
+            GoalState::Waiting | GoalState::Other => span("waiting", MUTED),
+        })
+    }
+
+    /// For its line in a folder: `also` are the other teams that work on it.
+    pub fn bar(&self, also: &[&str]) -> Value {
+        let mut words = if self.state == GoalState::Draft {
+            count(self.total, "task")
+        } else {
+            format!(" {} of {}", self.done, self.total)
+        };
+        if self.next > 0 {
+            words = format!("{words}  {} next", self.next);
+        }
+        if !also.is_empty() {
+            words = format!("{words}{SEPARATOR}also in {}", also.join(", "));
+        }
+        let mut said = span(&words, MUTED);
+        if self.state != GoalState::Draft {
+            said["progress"] = json!({ "done": self.done, "total": self.total });
+        }
+        said
+    }
+}
+
+/// What the agents of a goal that runs do, in the team `area` or in all.
+fn at_work(goal: &Goal, area: Option<&str>) -> Value {
+    let needs = goal.needs();
+    if needs > 0 {
+        return span(&need_you(needs), WARN);
+    }
+    let shared = area.filter(|_| goal.areas.len() > 1);
+    let here = if shared.is_some() { " here" } else { "" };
+    let agents = count(working_in(goal, shared), "agent");
+    span(&format!("{agents}{here}"), INFO)
 }
 
 /// The agents of a goal that work or wait for the user, in the team `area` or
@@ -282,62 +344,35 @@ fn names(goal: &Goal, area: Option<&str>) -> Vec<Value> {
     line
 }
 
-/// A goal on the map of `area` or of the project, or in the `middle` of its
-/// own.
-pub fn goal_card(goal: &Goal, area: Option<&str>, middle: bool, keys: &KeysConfig) -> Card {
-    let all = goal.total();
-    let mut first = if goal.state == GoalState::Draft {
-        vec![span(&count(all, "task"), MUTED)]
-    } else {
-        let mut bar = span(&format!(" {} of {all}", goal.done), MUTED);
-        bar["progress"] = json!({ "done": goal.done, "total": all });
-        vec![bar]
-    };
-    if goal.areas.len() > 1 && !middle {
-        first.push(span(SEPARATOR, MUTED));
-        first.push(span(&format!("{} teams", goal.areas.len()), MUTED));
-    }
-    let draft = goal.state == GoalState::Draft;
-    let mut lines = vec![first];
-    if middle && draft {
+/// A goal in the folder of `area` or of the project: a line that shows only
+/// the first of its `lines`. The board shows them all.
+pub fn goal_card(goal: &Goal, area: Option<&str>, also: &[&str], keys: &KeysConfig) -> Card {
+    let pace = Pace::of(goal);
+    let mut lines = vec![vec![pace.bar(also)]];
+    let is_running = matches!(goal.state, GoalState::Running);
+    if goal.state == GoalState::Draft {
         lines.extend(draft_goal_lines(goal));
     } else {
-        lines.push(vec![goal_words(goal, area)]);
+        if is_running {
+            lines.push(vec![at_work(goal, area)]);
+        }
+        lines.extend(clash_line(&goal.tasks));
+        lines.extend(Some(names(goal, area)).filter(|names| !names.is_empty()));
     }
-    lines.extend(clash_line(&goal.tasks));
-    if draft {
-        // Nobody works on it.
-    } else if middle && goal.tokens > 0 {
-        let limit = goal.max_tokens.map(|max| format!(" of {}", tokens(max)));
-        let spent = tokens(goal.tokens) + &limit.unwrap_or_default() + " tokens";
-        lines.push(vec![span(&spent, MUTED)]);
-    } else {
-        lines.push(names(goal, area));
-    }
+    lines.truncate(MAX_LINES);
+    let see = [
+        action(PLAN, "Read the plan", &keys.goal_plan),
+        action(STEPS, "See all of its tasks", &keys.goal_tasks),
+    ];
     Card {
         title: goal.name.clone(),
         label: "GOAL",
-        border: if goal.state == GoalState::Draft {
-            "dashed"
-        } else {
-            "square"
-        },
-        style: goal_style(goal),
-        status: None,
+        border: HEADING,
+        style: pace.style(),
+        status: pace.words(goal.paused.as_deref()),
         waits: false,
         lines,
-        actions: iter::once(action(PLAN, "Read the plan", ""))
-            .chain(goal_actions(goal, keys))
-            .collect(),
-    }
-}
-
-fn goal_style(goal: &Goal) -> &'static str {
-    match goal.state {
-        GoalState::Done => OK,
-        GoalState::Draft | GoalState::Running => ACCENT,
-        _ if goal.needs() > 0 => ACCENT,
-        _ => MUTED,
+        actions: see.into_iter().chain(goal_actions(goal, keys)).collect(),
     }
 }
 
@@ -372,15 +407,8 @@ pub fn goal_actions(goal: &Goal, keys: &KeysConfig) -> Vec<Value> {
 }
 
 impl Card {
-    /// The node Ruvi draws, on `map` at `slot`. `<CR>` enters the map
-    /// `opens`.
-    pub fn node(
-        self,
-        id: &str,
-        map: Option<&str>,
-        (column, row): (i16, i16),
-        opens: Option<&str>,
-    ) -> Value {
+    /// The node Ruvi draws at `spot`.
+    pub fn node(self, id: &str, spot: Spot<'_>) -> Value {
         json!({
             "id": id,
             "title": cut_chars(&self.title, MAX_TEXT),
@@ -392,9 +420,9 @@ impl Card {
                 "status": self.status,
                 "waits": self.waits,
                 "lines": self.lines,
-                "map": map,
-                "place": { "column": column, "row": row },
-                "opens": opens,
+                "map": spot.map,
+                "under": spot.under,
+                "opens": spot.opens,
             },
         })
     }
