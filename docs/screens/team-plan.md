@@ -30,7 +30,7 @@ The goal is in the middle, with how many pages you did not read. Around it is a 
 
 ### 4. The page of a task
 
-`<CR>` on a task, or the next page. It has the task's goal, the files that it may change, and the test that judges it, which its agent never sees. A page counts as read once it opens, until its text changes.
+`<CR>` on a task, or the next page. It has the task's goal, the files that it may change, and the test that judges it, which its agent never sees. A page counts as read after all of it was on the screen: one that is longer than the window only after you scrolled to its end ([0152](../decisions/0152-a-page-is-read-after-all-of-it-was-on-the-screen.md)). When its text changes, you have to read it again.
 
 ![The page of a task](https://raw.githubusercontent.com/Rue0612/ruvi-media/10a843f5f6d1a116cac819b113e30a551a286d8a/ruvi-harness/team-plan-page/page2.png)
 
