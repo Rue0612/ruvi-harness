@@ -7,7 +7,7 @@ use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
 
-use super::{Git, GitError};
+use super::{Git, GitError, repo_root_and_common_dir};
 use crate::git_run::{LIMITS, Late, Limits};
 use crate::test_agent::git;
 
@@ -92,4 +92,32 @@ fn the_error_says_what_was_wrong() {
     assert_eq!(late(Late::Still), still);
     let long = "git add was stopped: it did not end in 60 minutes";
     assert_eq!(late(Late::Long), long);
+}
+
+#[test]
+fn repo_root_and_common_dir_distinguishes_normal_bare_and_non_repos() {
+    let dir = project();
+    let subdir = dir.path().join("nested");
+    fs::create_dir(&subdir).unwrap();
+    let canon_root = dir.path().canonicalize().unwrap();
+    let canon_common = canon_root.join(".git");
+
+    let (root_canon, common_canon) = repo_root_and_common_dir(&subdir, true).unwrap().unwrap();
+    assert_eq!(root_canon, canon_root);
+    assert_eq!(common_canon, canon_common);
+
+    let (root_raw, common_raw) = repo_root_and_common_dir(&subdir, false).unwrap().unwrap();
+    assert_eq!(root_raw.canonicalize().unwrap(), canon_root);
+    assert_eq!(common_raw.canonicalize().unwrap(), canon_common);
+
+    let bare = tempfile::tempdir().unwrap();
+    git(bare.path(), &["init", "--quiet", "--bare"]);
+    assert_eq!(repo_root_and_common_dir(bare.path(), false).unwrap(), None);
+    assert_eq!(repo_root_and_common_dir(bare.path(), true).unwrap(), None);
+
+    let not_repo = tempfile::tempdir().unwrap();
+    assert!(matches!(
+        repo_root_and_common_dir(not_repo.path(), false),
+        Err(GitError::Failed { .. })
+    ));
 }

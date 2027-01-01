@@ -9,7 +9,8 @@
 //! file inside a worktree is written by the agent, so it is never trusted to
 //! say where the repository is.
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
+use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -59,6 +60,8 @@ pub(crate) const INDEX_ENV: &str = "GIT_INDEX_FILE";
 /// Start of a path given to `git check-ignore`, so that it never reads one
 /// as a pattern.
 const HERE: &str = "./";
+/// Required directory name of a non-bare repository's shared git directory.
+const DOT_GIT: &str = ".git";
 
 /// A failed git call.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -317,6 +320,40 @@ impl Git {
             }
         }
     }
+}
+
+/// Resolves the `(repo_root, common_dir)` of the non-bare Git repository
+/// containing `path`.
+///
+/// Runs `git rev-parse --path-format=absolute --git-common-dir` and returns
+/// `Ok(None)` when the common directory is not named `.git` (for example, a
+/// bare repository). When `canonicalize` is `true`, both `common_dir` (before
+/// checking `.git`) and `repo_root` are canonicalized with fallback to their
+/// raw paths.
+pub(crate) fn repo_root_and_common_dir(
+    path: &Path,
+    canonicalize: bool,
+) -> Result<Option<(PathBuf, PathBuf)>, GitError> {
+    let common =
+        Git::in_dir(path).run(&["rev-parse", "--path-format=absolute", "--git-common-dir"])?;
+    let common_path = PathBuf::from(common);
+    let common_dir = if canonicalize {
+        fs::canonicalize(&common_path).unwrap_or(common_path)
+    } else {
+        common_path
+    };
+    let Some(raw_root) = (match common_dir.file_name() {
+        Some(name) if name == OsStr::new(DOT_GIT) => common_dir.parent().map(Path::to_path_buf),
+        _ => None,
+    }) else {
+        return Ok(None);
+    };
+    let repo_root = if canonicalize {
+        fs::canonicalize(&raw_root).unwrap_or(raw_root)
+    } else {
+        raw_root
+    };
+    Ok(Some((repo_root, common_dir)))
 }
 
 /// Runs `command`, a git with `args`, to its end, with `input` as its

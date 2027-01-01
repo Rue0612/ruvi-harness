@@ -8,25 +8,26 @@
 //! outside repositories explicitly attached to their task.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::ffi::OsStr;
-use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use collective::capsule::{AttachedRepo, CapsuleError, validate_task_id};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 
-use crate::git::{Git, GitError};
+use crate::git::{GitError, repo_root_and_common_dir};
 use crate::git_config::ProgramSetting;
+#[cfg(test)]
 use crate::worktrees::MAX_FILE_NAME_BYTES;
+use crate::worktrees::path_key;
 
 /// Number of leading SHA-256 digest bytes encoded in canonical `repo_id`s.
 const REPO_ID_HASH_BYTES: usize = 8;
 /// Most characters of a repository's name in its `repo_id`, which also names
 /// a directory: `-` and the hash in hex fit after it.
+#[cfg(test)]
 const MAX_REPO_ID_NAME: usize = MAX_FILE_NAME_BYTES - 1 - 2 * REPO_ID_HASH_BYTES;
 /// Required directory name of a non-bare repository's shared git directory.
+#[cfg(test)]
 const DOT_GIT: &str = ".git";
 
 /// Canonical identity of one non-bare Git repository.
@@ -47,21 +48,13 @@ impl RepoIdentity {
     /// Resolves the canonical repository identity containing `path` (whether
     /// `path` is the main checkout, a subdirectory, or an agent worktree).
     pub fn resolve(path: &Path) -> Result<Self, RegistryError> {
-        let common = Git::in_dir(path)
-            .run(&["rev-parse", "--path-format=absolute", "--git-common-dir"])
+        let (repo_root, common_dir) = repo_root_and_common_dir(path, true)
             .map_err(|err| match err {
                 GitError::Failed { .. } => RegistryError::NotAGitRepo(path.to_path_buf()),
                 GitError::Refused(setting) => RegistryError::Refused(setting),
                 late @ GitError::Late { .. } => RegistryError::Late(late),
-            })?;
-        let common_path = PathBuf::from(common);
-        let common_dir = fs::canonicalize(&common_path).unwrap_or(common_path);
-        let raw_root = match common_dir.file_name() {
-            Some(name) if name == OsStr::new(DOT_GIT) => common_dir.parent().map(Path::to_path_buf),
-            _ => None,
-        }
-        .ok_or_else(|| RegistryError::NotAGitRepo(path.to_path_buf()))?;
-        let repo_root = fs::canonicalize(&raw_root).unwrap_or(raw_root);
+            })?
+            .ok_or_else(|| RegistryError::NotAGitRepo(path.to_path_buf()))?;
         let repo_id = canonical_repo_id(&repo_root, &common_dir);
         Ok(Self {
             repo_id,
@@ -72,26 +65,7 @@ impl RepoIdentity {
 }
 
 fn canonical_repo_id(repo_root: &Path, common_dir: &Path) -> String {
-    let name: String = repo_root
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default()
-        .chars()
-        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
-        .take(MAX_REPO_ID_NAME)
-        .collect();
-    let digest = Sha256::digest(common_dir.as_os_str().as_encoded_bytes());
-    let hash = digest[..REPO_ID_HASH_BYTES]
-        .iter()
-        .fold(String::new(), |mut hex, b| {
-            let _ = write!(hex, "{b:02x}");
-            hex
-        });
-    if name.is_empty() {
-        hash
-    } else {
-        format!("{name}-{hash}")
-    }
+    path_key(repo_root, common_dir, REPO_ID_HASH_BYTES)
 }
 
 /// Shared repository coordinator entry keyed by canonical `repo_id`.
