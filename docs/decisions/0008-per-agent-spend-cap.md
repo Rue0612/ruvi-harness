@@ -9,7 +9,7 @@ Accepted, 2026-12-16. Decision 0017 stops ACP agents from starting, so the ACP r
 - At the cap, the turn finishes with a warning. After that the agent keeps its worktree but refuses prompts, and other agents go on. `on_quota_exhausted` isn't used. To continue, start another agent, or raise the cap and restart the daemon.
 - A capped agent that ends a turn without the capped number refuses more prompts. An agent without a cap keeps running, with a warning that the global cap doesn't count it.
 - ACP agents report cost only when it's in USD, and no tokens, so `max_session_tokens` on one is a config error.
-- `:Harness stats` would list spend next to the caps. Not built.
+- `:Harness stats` shows each chat's tokens ([the screen](../screens/stats.md)). Spend next to the caps is in the window of limits.
 
 **Why:** a budget must stop spending, never move it to another paid agent. A cap you wrote must never be silently ignored.
 

@@ -195,6 +195,16 @@ pub fn untested_node(held: &[(String, String)]) -> Value {
     })
 }
 
+/// That every gate of `results` passed, in a sentence.
+fn all_passed(results: &[(Gate, GateResult)]) -> String {
+    let names: Vec<_> = results.iter().map(|(gate, _)| gate.name).collect();
+    match names.split_last() {
+        Some((last, [])) => format!("The {last} passed."),
+        Some((last, first)) => format!("The {} and {last} all passed.", first.join(", ")),
+        None => String::new(),
+    }
+}
+
 /// The node with one badge per gate, in [`super::GATES`] order.
 #[must_use]
 pub fn gate_node(results: &[(Gate, GateResult)]) -> Value {
@@ -212,6 +222,11 @@ pub fn gate_node(results: &[(Gate, GateResult)]) -> Value {
             format!("{}: {word}.", gate.name)
         })
         .collect();
+    let body = if failed {
+        body.join(" ")
+    } else {
+        all_passed(results)
+    };
     let mut tags = vec![PROOFS_TAG];
     if failed {
         tags.push(RISK_TAG);
@@ -219,7 +234,7 @@ pub fn gate_node(results: &[(Gate, GateResult)]) -> Value {
     json!({
         "id": GATES_NODE_ID,
         "title": GATES_TITLE,
-        "body": body.join(" "),
+        "body": body,
         "kind": if failed { "risk" } else { "tip" },
         "card": if failed {
             card("a check did not pass", "risk")

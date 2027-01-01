@@ -4,6 +4,7 @@ use ruvi_harnessd::agent_memory_kept::KeptNote;
 use ruvi_harnessd::hidden_chars::show_hidden;
 use ruvi_plugin_sdk::protocol::{Span, Style, ViewDetail};
 
+use crate::chat_output::name;
 use crate::chats_view::age;
 use crate::fit;
 use crate::mode::span;
@@ -32,7 +33,7 @@ pub(crate) fn has(note: &KeptNote, asked: &str) -> bool {
 }
 
 fn who(note: &KeptNote) -> String {
-    show_hidden(note.agent.as_deref().unwrap_or(HARNESS))
+    show_hidden(note.agent.as_deref().map_or(HARNESS, name))
 }
 
 /// How long before `now` it was written, or that no agent gets it.

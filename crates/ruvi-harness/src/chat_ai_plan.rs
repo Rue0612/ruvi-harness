@@ -221,9 +221,9 @@ impl Chats {
                 () = changed(&target.socket, &plan, Some(seen)) => continue,
                 chosen = choose(host, feed.tab(), block, &plan) => chosen,
             };
-            if let Some(over) = self
-                .apply_choice(host, (target, feed, input), &plan, chosen.as_deref())
-                .await
+            if let Some(over) =
+                Box::pin(self.apply_choice(host, (target, feed, input), &plan, chosen.as_deref()))
+                    .await
             {
                 break over;
             }

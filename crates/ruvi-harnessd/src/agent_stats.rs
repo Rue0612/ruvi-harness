@@ -1,6 +1,6 @@
 //! The flight recorder's daemon side (flight recorder design §3, step 2):
 //! each agent's turns and the tool calls its user refused go to the task's
-//! stats log, `<data-dir>/stats/<task_id>.jsonl`.
+//! stats log, `stats/<id>.jsonl` in the directory of its chat.
 //!
 //! A turn's counts are the driver's own `usage` events. They are recorded as
 //! `driver` only when every event of the turn gave both token figures;
@@ -16,12 +16,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use collective::stats::log::{StatsLog, StatsRecord};
+use collective::stats::log::{InjectedKind, StatsLog, StatsRecord};
 use collective::stats::{TokenSource, WastedReason};
 
 use serde_json::Value;
 
-use crate::agent_stats_calls::{SeenCalls, call_record};
+use crate::agent_output_read::TOOL_OUTPUT_READ;
+use crate::agent_stats_calls::{SeenCalls, call_record, text_of};
 use crate::agent_turn_facts::TurnFacts;
 use crate::backend::permission::{PermissionDecision, PermissionRequest};
 use crate::backend::{AgentEvent, TurnHooks};
@@ -39,11 +40,11 @@ pub struct AgentStats {
 }
 
 impl AgentStats {
-    /// Opens the log of `task_id` under `data_dir` and marks a new session
+    /// Opens the log of `task_id` under `home` and marks a new session
     /// with a `start` line.
     #[must_use]
-    pub fn open(data_dir: &Path, task_id: &str) -> Self {
-        let log = match StatsLog::open(data_dir, task_id) {
+    pub fn open(home: &Path, task_id: &str) -> Self {
+        let log = match StatsLog::open(home, task_id) {
             Ok(log) => Some(log),
             Err(err) => {
                 eprintln!("ruvi-harnessd: no stats log for task {task_id}: {err}");
@@ -85,8 +86,9 @@ impl AgentStats {
         std::mem::take(&mut *facts)
     }
 
-    /// Records one call an MCP tool of this agent answered, when it was
-    /// refused, gave no result, failed its tests or repeated an earlier one.
+    /// Records what one call an MCP tool of this agent answered put into its
+    /// context, and the call itself when it was refused, gave no result,
+    /// failed its tests or repeated an earlier one.
     /// Notes its facts for [`Self::take_facts`], also without a log.
     pub fn record_call(&self, tool: &str, arguments: &Value, result: &Value) {
         let mut facts = self.facts.lock().unwrap_or_else(PoisonError::into_inner);
@@ -94,10 +96,32 @@ impl AgentStats {
         drop(facts);
         let turn = self.turn.load(Ordering::Relaxed);
         let mut seen = self.seen.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(record) = call_record(&self.agent, turn, tool, arguments, result, &mut seen) {
-            drop(seen);
-            self.record(vec![record]);
-        }
+        let wasted = call_record(&self.agent, turn, tool, arguments, result, &mut seen);
+        drop(seen);
+        let what = if tool == TOOL_OUTPUT_READ {
+            InjectedKind::OutputRead
+        } else {
+            InjectedKind::ToolResult
+        };
+        let injected = self.injected(text_of(result).len(), what);
+        self.record(injected.into_iter().chain(wasted).collect());
+    }
+
+    /// Records what the harness put before the message of the turn in
+    /// progress: `sent` bytes went to the agent, of which `message` were the
+    /// message.
+    pub fn record_sent(&self, sent: usize, message: usize) {
+        let added = self.injected(sent.saturating_sub(message), InjectedKind::PushBlock);
+        self.record(added.into_iter().collect());
+    }
+
+    fn injected(&self, bytes: usize, what: InjectedKind) -> Option<StatsRecord> {
+        (bytes > 0).then(|| StatsRecord::Injected {
+            agent: self.agent.clone(),
+            turn: self.turn.load(Ordering::Relaxed),
+            bytes: bytes as u64,
+            what,
+        })
     }
 
     /// Appends `records` in order. After a write fails the log is dropped,

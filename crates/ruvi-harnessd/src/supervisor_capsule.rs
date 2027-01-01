@@ -9,6 +9,7 @@ use collective::store::StoreError;
 
 use crate::agents::AgentSlot;
 use crate::backend::TurnReport;
+use crate::chats::ChatKey;
 use crate::git_reader::ObjectId;
 use crate::supervisor::{INTERNAL_ERROR, RpcError, Supervisor, WORKTREE_ERROR, err_code};
 use crate::supervisor_project_chat::is_project_chat;
@@ -59,6 +60,7 @@ impl Supervisor {
             provider_session_id: Some(slot.session()),
             touched_symbols: facts.symbols,
             checks: facts.checks,
+            notes: slot.notes.as_ref().and_then(|notes| notes.written()),
             changed_files: files.as_ref().map(|(_, work)| work.changed.clone()),
             updated_at_epoch_secs: now,
             ..TurnUpdate::default()
@@ -78,6 +80,18 @@ impl Supervisor {
                 capsule.freeze_for_quota(&out.reason, now);
             }
         });
+    }
+
+    /// The task of the chat has the notes `ids` now that the user answered.
+    pub(crate) fn capsule_has_notes(&self, key: &ChatKey, ids: Vec<String>) {
+        let Some(TaskCapsule { goal, .. }) = self.chats.capsule(key) else {
+            return;
+        };
+        let on_disk = self.config.saved_chats_days > 0;
+        let change = |capsule: &mut TaskCapsule| capsule.set_notes(ids);
+        if let Err(err) = self.chats.change_capsule(key, &goal, on_disk, change) {
+            eprintln!("ruvi-harnessd: capsule of `{}`: {err}", key.id());
+        }
     }
 
     /// The commit and the tree that the work of agent `id` is on, and that

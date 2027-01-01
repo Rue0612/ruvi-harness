@@ -48,9 +48,11 @@ The project is an open folder ([0136](../decisions/0136-the-project-and-its-team
 
 ### 3. The board
 
-A column for each status: `Waits`, `Can start`, `Working`, `Needs you` and `Done`, each in the color of its status. A narrow window has the last ones at the side, counted on the first line. An agent that ended its turn stays in `Working` until its task is done.
+A column for each status: `Waits`, `Can start`, `Working`, `Needs you` and `Done`, each in the color of its status. A narrow window has the last ones at the side, counted on the first line. An agent that ended its turn stays in `Working` until its task is done. The last line of a goal has its agents: `●` works, `▲` needs you.
 
 ![The board](https://raw.githubusercontent.com/Rue0612/ruvi-media/e0ee052a6d7fd40a95f2137c10ddc5eed39da858/ruvi-harness/project-tab-3/board.png)
+
+![A goal with an agent that needs you and one that works](https://raw.githubusercontent.com/Rue0612/ruvi-media/2da8e10542d8120b752d3090b7c4bb1f9c4ca367/ruvi-harness/stitch-january/marks.png)
 
 ### 4. The timeline
 

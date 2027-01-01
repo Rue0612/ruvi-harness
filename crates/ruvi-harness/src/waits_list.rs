@@ -6,12 +6,14 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use ruvi_harnessd::hidden_chars::show_hidden;
+use ruvi_plugin_sdk::protocol::UiPendingItem;
 use serde_json::{Value, json};
 
 use crate::access_waits::InChat;
 use crate::agents_map_cards::SEPARATOR;
 use crate::chat::{AGENT_ALLOW, TEAM_ALLOW, one_line};
 use crate::chat_opened::OpenedAgent;
+use crate::chat_output::name;
 use crate::chat_questions::{About, Question};
 use crate::outcome::Agent;
 use crate::review_waits::ToReview;
@@ -24,6 +26,7 @@ const PLAN: &str = "Plan";
 const STUCK: &str = "Stuck";
 const LIMIT: &str = "Limit";
 const CHAT: &str = "Chat";
+const TEAM: &str = "Team";
 
 /// What the window is about.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -112,6 +115,17 @@ impl Everything {
         self.requests.len() + self.opens.len()
     }
 
+    /// Puts the teams that other projects share after the rest.
+    pub fn add_offers(&mut self, items: Vec<UiPendingItem>) {
+        self.opens.extend(items.into_iter().map(|item| Opens {
+            id: item.id,
+            label: TEAM,
+            text: shown(&item.text),
+            place: shown(&item.place),
+            goes: Goes::Pending,
+        }));
+    }
+
     pub fn request(&self, id: &str) -> Option<&Request> {
         self.requests.iter().find(|one| one.id == id)
     }
@@ -162,7 +176,7 @@ fn place(teams: &Teams, agent: &Agent) -> String {
     let of_team = teams.task_of(agent);
     let team = of_team.and_then(|(goal, task)| teams.team_of(goal, Some(task)));
     let task = of_team.map(|(_, task)| &*task.id);
-    let steps = [team, Some(&*agent.1), task].into_iter().flatten();
+    let steps = [team, Some(name(&agent.1)), task].into_iter().flatten();
     let steps: Vec<String> = steps.map(shown).collect();
     steps.join(SEPARATOR)
 }

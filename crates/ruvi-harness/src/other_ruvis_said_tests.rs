@@ -8,7 +8,8 @@ use super::*;
 fn message() -> Value {
     json!({
         "version": VERSION, "slot": 3, "project": "/p/words",
-        "teams": [{ "id": "area-1", "name": "Servers" }],
+        "teams": [{ "id": "area-1", "name": "Servers",
+            "with": { "project": "ruvi-00ff", "team": "area-2" } }],
         "goals": [goal("goal-1")],
         "agents": [{ "id": "c-1", "state": "working", "task": "Do it", "now": null,
             "goal": "goal-1", "team": "area-1" }],
@@ -269,4 +270,24 @@ fn an_id_is_only_ever_a_name() {
     assert_eq!(ids, ["c-1"]);
     assert_eq!(said.pending[0].agent, None);
     assert_eq!((said.teams, said.goals), (Vec::new(), Vec::new()));
+}
+
+#[test]
+fn the_other_project_of_a_team_is_only_ever_a_name() {
+    let with = |with: Value| {
+        let mut message = message();
+        message["teams"][0]["with"] = with;
+        read(&message).map(|mut said| said.teams.remove(0).with)
+    };
+    let told = with(json!({ "project": "ruvi-00ff", "team": null })).unwrap();
+    assert_eq!(told.unwrap().project, "ruvi-00ff");
+    for bad in [
+        json!({ "project": "../ruvi", "team": null }),
+        json!({ "project": "say\u{202e}this", "team": null }),
+        json!({ "project": "ruvi-00ff", "team": "Servers" }),
+    ] {
+        assert_eq!(with(bad.clone()), Some(None), "{bad}");
+    }
+    let asks = json!({ "project": "ruvi-00ff", "team": null, "path": "/p" });
+    assert_eq!(with(asks), None, "nothing more is read");
 }

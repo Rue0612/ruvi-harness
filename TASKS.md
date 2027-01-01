@@ -14,7 +14,7 @@ Daemon, three zones, quotas, worktrees, driver agents, tool permission dialog, `
 - [ ] Benchmark: one agent, uncoordinated agents, a queue and one orchestrator in charge; each role
 - [ ] C. Direct talk in fixed forms; accepted work reaches running agents. Done: both. Missing: the *settle* form for two agents that disagree. In a small comparison (eight conflicts) the fixed rule was enough: the owner of the function in the plan goes first. So it needs no judge
 - [ ] D. Several teams: queue for busy files, background joins, limits, roles, an orchestrator on call for each. Benchmark with and without it. Done: goals take turns on the same code, a warning when two goals fail together, a token limit per goal, teams for areas of the code, stopping a goal. The orchestrator is the project's chat: it plans teams and proposes a fix for a stuck task. Missing: the tester role (drawn, not approved), the reviewer role and the benchmark
-- [ ] E. Teams across two projects, one half in each and the provider first ([decision 0153](./docs/decisions/0153-a-team-of-two-projects.md)). Done: a team keeps its other project. Missing: the screen that sets it, the goal for the other half, the team on the map in a folder of its own, and both new versions tested together
+- [ ] E. Teams across two projects, one half in each and the provider first ([decision 0153](./docs/decisions/0153-a-team-of-two-projects.md)). Done: a team keeps its other project, which you choose on the screen of the teams and join in the other Ruvi. Missing: the goal for the other half, the team on the map in a folder of its own, and both new versions tested together
 - [ ] After the Collective: send a message to an agent in the middle of its turn. Until then it waits for the turn to finish ([decision 0027](./docs/decisions/0027-messages-wait-for-the-turn.md))
 
 **Approved since, now**
@@ -35,7 +35,7 @@ Daemon, three zones, quotas, worktrees, driver agents, tool permission dialog, `
   3. Agents opened from it, one line each ([decision 0117](./docs/decisions/0117-the-projects-chat-opens-agents.md)). Done
   4. Their questions in the chat ([decision 0118](./docs/decisions/0118-an-opened-agent-waits-for-your-yes.md)). Done
   5. Team plans, and the orchestrator that wakes when one of its tasks gets stuck ([decision 0139](./docs/decisions/0139-the-projects-chat-plans-teams.md)). Done
-  6. Notes
+  6. Notes, and their titles at the start of each conversation ([decision 0157](./docs/decisions/0157-notes-in-the-projects-chat.md)). Done
   7. Measuring
 - [x] One screen with everything that waits for you in a project or a team: you mark each answer and send the marked ones together. Approved
   1. The agent's reason comes with its call ([decision 0131](./docs/decisions/0131-the-reason-of-a-call.md)). Done
@@ -91,7 +91,7 @@ Daemon, three zones, quotas, worktrees, driver agents, tool permission dialog, `
 - [x] Quarantine and purge ([decision 0154](./docs/decisions/0154-notes-of-a-stopped-agent.md))
 - [x] Stable first-prompt block
 - [ ] Export notes, and read committed ones as `repo`
-- [ ] `:harnessstats`
+- [x] `:HarnessStats`: what the agents used and wasted
 - [ ] Benchmark gates (§8 of the design)
 
 **1.4 MCP**

@@ -99,7 +99,7 @@ impl Doing {
     pub(super) async fn show_pages(&self, plan: Plan, about: (String, Option<&str>)) {
         let keys = self.config.keys.clone();
         let pages = &self.map.plans;
-        pages.show(&self.host, &self.chats, plan, about, keys).await;
+        pages.show(&self.host, plan, about, keys).await;
     }
 
     /// Opens the text of the plan in a tab, on the line of the card's task.
