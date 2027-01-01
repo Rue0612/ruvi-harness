@@ -88,7 +88,7 @@ impl Plugin {
 
     /// Takes a `ui/closed`, of whichever list or window it was.
     pub(super) fn view_closed(&self, params: &Value) {
-        self.map.plans.closed(params);
+        self.map.plans.closed(&self.chats, params);
         self.chats.access.closed(params);
         self.saved.closed(params);
         self.home.sign_ins.closed(params);
