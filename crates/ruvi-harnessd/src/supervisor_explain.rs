@@ -186,6 +186,7 @@ impl Supervisor {
                 goal: None,
             },
             None,
+            false,
         );
         drop(pending);
         let turn = turn?;

@@ -13,7 +13,6 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::agent_confirm::ConfirmContext;
-use crate::agent_images;
 use crate::agent_output::TurnRelay;
 use crate::agent_stats::Recorded;
 use crate::agent_stop::cancel_turn;
@@ -28,7 +27,7 @@ use crate::supervisor::{
     WORKTREE_ERROR, err_code, parse_params,
 };
 pub(crate) use crate::supervisor_agent_prompt::AgentPromptParams;
-use crate::supervisor_images::copies_of;
+use crate::supervisor_images::{copies_of, image_snapshot, new_images};
 use crate::supervisor_open_agent::tell_opened;
 use crate::supervisor_project_chat::is_project_chat;
 use crate::worktrees::WorktreeStore;
@@ -77,6 +76,7 @@ impl Supervisor {
         slot: &AgentSlot,
         req: AgentPromptParams,
         peer: Option<&mut dyn PeerAsk>,
+        collect_images: bool,
     ) -> Result<TurnOutcome, RpcError> {
         let mode = req.mode.unwrap_or(ExecutionMode::Build);
         let ctx = ConfirmContext {
@@ -119,7 +119,7 @@ impl Supervisor {
         let accepted = slot.accepted.before_turn();
         // In Plan mode the agent could not put its change back.
         let newest = (mode == ExecutionMode::Build).then(|| self.bring_newest(slot));
-        self.make_ready(slot, &mut **backend)?;
+        let store = self.make_ready(slot, &mut **backend)?;
         let subject = req.message.as_ref().and_then(|m| m.subject.clone());
         let news = accepted.into_iter().chain(newest.flatten());
         let news = news.chain(self.answers(slot));
@@ -153,7 +153,8 @@ impl Supervisor {
             images,
             extra_usage: paid.agreed(),
         };
-        let before = self.images_of(slot);
+        let before =
+            (collect_images && mode == ExecutionMode::Build).then(|| image_snapshot(&store, slot));
         // The agent's tools ask from their own threads while the turn runs.
         let result = thread::scope(|scope| {
             let (_open, incoming) = slot.asks.open();
@@ -184,7 +185,7 @@ impl Supervisor {
         let quota_problem = self.turn_quota_problem(agent_problem);
         let plan_is_out = self.note_plan(&slot.info.backend, &report, &paid);
         Ok(TurnOutcome {
-            images: agent_images::made(&before, self.images_of(slot)),
+            images: before.map_or_else(Vec::new, |seen| new_images(&store, slot, &seen)),
             report,
             usage,
             quota_problem,
@@ -194,12 +195,19 @@ impl Supervisor {
 
     /// Gives the agent the model chosen for it, and shows it the checkpoints
     /// made since its last turn.
-    fn make_ready(&self, slot: &AgentSlot, backend: &mut dyn AgentBackend) -> Result<(), RpcError> {
+    fn make_ready(
+        &self,
+        slot: &AgentSlot,
+        backend: &mut dyn AgentBackend,
+    ) -> Result<WorktreeStore, RpcError> {
         self.switch_model(slot, backend)?;
         let info = &slot.info;
-        WorktreeStore::open(&info.repo_root, self.collective.data_dir())
-            .and_then(|store| store.sync_agent_git(&info.worktree, &info.branch, &slot.git))
-            .map_err(err_code(WORKTREE_ERROR))
+        let store = WorktreeStore::open(&info.repo_root, self.collective.data_dir())
+            .map_err(err_code(WORKTREE_ERROR))?;
+        store
+            .sync_agent_git(&info.worktree, &info.branch, &slot.git)
+            .map_err(err_code(WORKTREE_ERROR))?;
+        Ok(store)
     }
 
     pub(crate) fn handle_agent_cancel(&self, params: Value) -> RpcResult {

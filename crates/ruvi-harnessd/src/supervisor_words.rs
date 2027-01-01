@@ -160,6 +160,7 @@ impl Supervisor {
                 images: Vec::new(),
             },
             None,
+            false,
         )?;
         self.refuse_cut(slot, &turn)?;
         Ok(turn)

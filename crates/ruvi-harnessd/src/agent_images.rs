@@ -10,7 +10,7 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use ruvi_harness_sandbox::plain_file::{LastLink, open_plain, read_small};
+use ruvi_harness_sandbox::plain_file::{LastLink, open_plain_with_metadata, read_small};
 use ruvi_harness_sandbox::private_fs::ensure_private_dir;
 
 use crate::backend::BackendCapabilities;
@@ -88,33 +88,86 @@ pub(crate) fn copy_in(dir: &Path, sources: &[PathBuf]) -> io::Result<Vec<PathBuf
     Ok(copies)
 }
 
-/// An image file as it was at one moment.
+/// A plain file as it was at one moment.
 pub(crate) type Seen = (PathBuf, SystemTime, u64);
 
-/// The image files among `changed`, paths relative to `root`. A link is left
-/// out: it can point anywhere.
-pub(crate) fn images_among(root: &Path, changed: &[String]) -> BTreeSet<Seen> {
+#[cfg(test)]
+pub(crate) mod open_trace {
+    use std::cell::Cell;
+
+    thread_local! {
+        static COUNT: Cell<Option<usize>> = const { Cell::new(None) };
+    }
+
+    pub(super) fn record() {
+        COUNT.with(|count| {
+            if let Some(n) = count.get() {
+                count.set(Some(n + 1));
+            }
+        });
+    }
+
+    pub(crate) fn capture<T>(run: impl FnOnce() -> T) -> (T, usize) {
+        let prev = COUNT.with(|count| count.replace(Some(0)));
+        let result = run();
+        let opens = COUNT.with(|count| count.replace(prev)).unwrap_or(0);
+        (result, opens)
+    }
+}
+
+/// Metadata-only snapshot of plain files up to [`MAX_IMAGE_BYTES`] among
+/// `changed`, paths relative to `root`. Does not open or read any file bytes;
+/// symlinks and non-plain files are skipped.
+pub(crate) fn snapshot(root: &Path, changed: &[String]) -> BTreeSet<Seen> {
     changed
         .iter()
         .filter_map(|relative| {
             let path = root.join(relative);
-            let mut file = open_plain(&path, LastLink::Refuse).ok()?;
-            let meta = file.metadata().ok()?;
-            if meta.len() > MAX_IMAGE_BYTES as u64 {
+            let meta = fs::symlink_metadata(&path).ok()?;
+            if !meta.file_type().is_file() || meta.len() > MAX_IMAGE_BYTES as u64 {
                 return None;
             }
-            let mut head = [0; MAGIC_BYTES];
-            let read = file.read(&mut head).ok()?;
-            extension_of(head.get(..read)?)?;
             Some((path, meta.modified().ok()?, meta.len()))
         })
         .collect()
 }
 
-/// The images that are new or changed in `after`.
-pub(crate) fn made(before: &BTreeSet<Seen>, after: BTreeSet<Seen>) -> Vec<PathBuf> {
-    let new = after.into_iter().filter(|seen| !before.contains(seen));
-    new.map(|(path, ..)| path).take(MAX_IMAGES).collect()
+/// The image files among `changed` (relative to `root`) that are new or
+/// modified compared to `before`, capped at [`MAX_IMAGES`]. Unchanged files
+/// are skipped via `symlink_metadata` without opening them.
+pub(crate) fn made_among(root: &Path, before: &BTreeSet<Seen>, changed: &[String]) -> Vec<PathBuf> {
+    let mut paths: Vec<&str> = changed.iter().map(String::as_str).collect();
+    paths.sort_unstable();
+    paths.dedup();
+    paths
+        .into_iter()
+        .filter_map(|relative| {
+            let path = root.join(relative);
+            let stat = fs::symlink_metadata(&path).ok()?;
+            if !stat.file_type().is_file() || stat.len() > MAX_IMAGE_BYTES as u64 {
+                return None;
+            }
+            let pre = (path.clone(), stat.modified().ok()?, stat.len());
+            if before.contains(&pre) {
+                return None;
+            }
+            #[cfg(test)]
+            open_trace::record();
+            let (mut file, meta) = open_plain_with_metadata(&path, LastLink::Refuse).ok()?;
+            if meta.len() > MAX_IMAGE_BYTES as u64 {
+                return None;
+            }
+            let seen = (path, meta.modified().ok()?, meta.len());
+            if before.contains(&seen) {
+                return None;
+            }
+            let mut head = [0; MAGIC_BYTES];
+            let read = file.read(&mut head).ok()?;
+            extension_of(head.get(..read)?)?;
+            Some(seen.0)
+        })
+        .take(MAX_IMAGES)
+        .collect()
 }
 
 #[cfg(test)]

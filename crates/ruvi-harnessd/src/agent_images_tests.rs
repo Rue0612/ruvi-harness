@@ -31,13 +31,57 @@ fn a_new_or_changed_image_was_made_and_a_link_was_not() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     fs::write(root.join("old.png"), PNG).unwrap();
-    let before = images_among(root, &["old.png".to_owned()]);
+    let (before, snapshot_opens) = open_trace::capture(|| snapshot(root, &["old.png".to_owned()]));
+    assert_eq!(snapshot_opens, 0, "snapshot must not open any files");
     fs::write(root.join("new.png"), PNG).unwrap();
     fs::write(root.join("note.txt"), "text").unwrap();
     std::os::unix::fs::symlink(root.join("new.png"), root.join("link.png")).unwrap();
     let names = ["old.png", "new.png", "note.txt", "link.png"].map(str::to_owned);
-    let after = images_among(root, &names);
-    assert_eq!(made(&before, after), [root.join("new.png")]);
+    let (made, post_opens) = open_trace::capture(|| made_among(root, &before, &names));
+    assert_eq!(made, [root.join("new.png")]);
+    // Only `new.png` and `note.txt` are new regular files; `old.png` and `link.png` are skipped.
+    assert_eq!(post_opens, 2);
+}
+
+#[test]
+fn unchanged_dirty_files_are_not_opened_and_extensionless_png_is_detected() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let mut changed = Vec::new();
+    for i in 0..20 {
+        let name = format!("dirty_{i}.rs");
+        fs::write(root.join(&name), format!("fn f{i}() {{}}\n")).unwrap();
+        changed.push(name);
+    }
+    let (before, pre_opens) = open_trace::capture(|| snapshot(root, &changed));
+    assert_eq!(pre_opens, 0);
+
+    // No new files: 0 opens.
+    let (none, zero_opens) = open_trace::capture(|| made_among(root, &before, &changed));
+    assert_eq!(none, [] as [PathBuf; 0]);
+    assert_eq!(zero_opens, 0);
+
+    // One newly created extensionless PNG: only that file is opened.
+    fs::write(root.join("chart"), PNG).unwrap();
+    changed.push("chart".to_owned());
+    let (found, opens) = open_trace::capture(|| made_among(root, &before, &changed));
+    assert_eq!(found, [root.join("chart")]);
+    assert_eq!(opens, 1);
+}
+
+#[test]
+fn stops_opening_after_max_images_are_found() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let mut names = Vec::new();
+    for i in 0..12 {
+        let name = format!("img_{i:02}.png");
+        fs::write(root.join(&name), PNG).unwrap();
+        names.push(name);
+    }
+    let (found, opens) = open_trace::capture(|| made_among(root, &BTreeSet::new(), &names));
+    assert_eq!(found.len(), MAX_IMAGES);
+    assert_eq!(opens, MAX_IMAGES);
 }
 
 /// The agent can still write in its worktree while its images are looked for.
@@ -68,8 +112,9 @@ fn an_image_swapped_for_a_pipe_never_makes_the_turn_wait() {
     });
     let (tx, looked) = mpsc::channel();
     std::thread::spawn(move || {
+        let before = BTreeSet::new();
         for _ in 0..LOOKS {
-            images_among(&root, &["a.png".to_owned()]);
+            let _ = made_among(&root, &before, &["a.png".to_owned()]);
         }
         tx.send(())
     });

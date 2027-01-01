@@ -217,6 +217,7 @@ impl Supervisor {
                     images: Vec::new(),
                 },
                 None,
+                false,
             )?;
             self.refuse_cut(slot, &turn)?;
             match folders_of(&turn_text(&turn.report), parts) {
