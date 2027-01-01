@@ -95,7 +95,7 @@ impl Plugin {
         self.windows.models.closed(params);
         self.windows.limits.closed(params);
         self.windows.notices.closed(params);
-        self.windows.waits.closed(params);
+        self.windows.waits.closed(&self.host, params);
         self.windows.keep.closed(params);
         self.commands_closed(params);
         self.teams.view_closed(params);

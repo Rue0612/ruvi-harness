@@ -28,6 +28,10 @@ pub const WRITE: &str = "write";
 pub const CHANGE: &str = "change";
 pub const SEND: &str = "send";
 pub const OPEN: &str = "open";
+/// Confirms dropping unsent marks to open an item or switch scopes.
+pub const CONFIRM: &str = "confirm_discard";
+/// Cancels the pending discard warning and keeps unsent marks.
+pub const CANCEL: &str = "cancel_discard";
 const OPEN_KEY: &str = "<CR>";
 
 /// Size of the window, in percent of the screen: it covers the map.
@@ -69,6 +73,15 @@ pub enum Answer {
 /// The answers, by the id of the request. One that is not here has none.
 pub type Answers = HashMap<String, Answer>;
 
+/// What waits for confirmation before unsent marks are discarded.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Discard<'a> {
+    /// Opening an item from the window.
+    Open,
+    /// Switching the window to another project or team.
+    Scope(&'a str),
+}
+
 /// What the window shows.
 pub struct Shown<'a> {
     /// The project or team that it is about.
@@ -78,6 +91,8 @@ pub struct Shown<'a> {
     /// The columns of the window, when Ruvi says them.
     pub cols: Option<usize>,
     pub keys: &'a KeysConfig,
+    /// Inline discard warning currently shown, if any.
+    pub discard: Option<Discard<'a>>,
 }
 
 /// Whether all of `ask` can be shown: the same limit as in a chat.
@@ -150,15 +165,59 @@ fn keys(shown: &Shown<'_>) -> Vec<ViewKey> {
             &format!("send {marked}"),
         ));
     }
-    if shown.all.len() > 0 {
-        keys.push(view_key(OPEN_KEY, OPEN, "open it"));
+    if let Some(discard) = shown.discard.filter(|_| marked > 0) {
+        let confirm = match discard {
+            Discard::Open => "discard marks and open",
+            Discard::Scope(_) => "discard marks and switch",
+        };
+        keys.push(view_key(OPEN_KEY, CONFIRM, confirm));
+        keys.push(view_key(&shown.keys.back, CANCEL, "keep marks"));
+    } else if shown.all.len() > 0 {
+        let open_desc = if marked > 0 {
+            "open (drops marks)"
+        } else {
+            "open it"
+        };
+        keys.push(view_key(OPEN_KEY, OPEN, open_desc));
     }
     keys
+}
+
+/// Inline warning banner shown when an action would drop unsent marks.
+fn discard_banner(discard: Discard<'_>, marked: usize, keys: &KeysConfig) -> Vec<Vec<Span>> {
+    let marks = if marked == 1 {
+        "1 unsent mark".to_owned()
+    } else {
+        format!("{marked} unsent marks")
+    };
+    let (question, confirm) = match discard {
+        Discard::Open => (
+            format!("Discard {marks} and open this item?"),
+            "Discard and open",
+        ),
+        Discard::Scope(name) => (
+            format!("Discard {marks} and switch to {}?", show_hidden(name)),
+            "Discard and switch",
+        ),
+    };
+    let hints = vec![
+        span(format!("{OPEN_KEY} "), Style::Key),
+        span(format!("{confirm}   "), Style::Normal),
+        span(format!("{} ", keys.back), Style::Key),
+        span("Keep marks   ", Style::Normal),
+        span(format!("{} ", keys.send_answers), Style::Key),
+        span(format!("Send {marked}"), Style::Normal),
+    ];
+    vec![vec![span(question, Style::Warn)], hints, Vec::new()]
 }
 
 fn lines(shown: &Shown<'_>) -> (Vec<Vec<Span>>, Vec<ViewCard>) {
     let Everything { requests, opens } = shown.all;
     let (mut lines, mut cards) = (Vec::new(), Vec::new());
+    let marked_count = marked(shown);
+    if let Some(discard) = shown.discard.filter(|_| marked_count > 0) {
+        lines.extend(discard_banner(discard, marked_count, shown.keys));
+    }
     let mut add = |lines: &mut Vec<Vec<Span>>, id: &str, waits: bool, card: Vec<Vec<Span>>| {
         let first = lines.len();
         lines.extend(card);
@@ -190,21 +249,36 @@ fn lines(shown: &Shown<'_>) -> (Vec<Vec<Span>>, Vec<ViewCard>) {
     (lines, cards)
 }
 
-/// How many of the requests that still wait have an answer.
+/// How many of the requests that still wait have an answer, and send status.
 fn heading_line(shown: &Shown<'_>) -> Vec<Span> {
-    let is_gone = |one: &&Request| {
-        let answer = shown.answers.get(&one.id);
-        matches!(answer, Some(Answer::Sending(_) | Answer::Sent(_)))
+    let (mut marked, mut sending, mut sent) = (0usize, 0usize, 0usize);
+    for one in &shown.all.requests {
+        match shown.answers.get(&one.id) {
+            Some(Answer::Marked(_)) => marked += 1,
+            Some(Answer::Sending(_)) => sending += 1,
+            Some(Answer::Sent(_)) => sent += 1,
+            None | Some(Answer::Failed(_)) => {}
+        }
+    }
+    let left = shown.all.requests.len() - sending - sent;
+    let status = if sending == 0 && sent == 0 {
+        format!("  {marked} of {left} answered, nothing sent yet")
+    } else {
+        let mut parts = Vec::new();
+        if left > 0 {
+            parts.push(format!("{marked} of {left} answered"));
+        }
+        if sending > 0 {
+            parts.push(format!("{sending} sending"));
+        }
+        if sent > 0 {
+            parts.push(format!("{sent} sent"));
+        }
+        format!("  {}", parts.join(", "))
     };
-    let requests = &shown.all.requests;
-    let left = requests.len() - requests.iter().filter(is_gone).count();
-    let marked = marked(shown);
     vec![
         span("Answer here", Style::Title),
-        span(
-            format!("  {marked} of {left} answered, nothing sent yet"),
-            Style::Muted,
-        ),
+        span(status, Style::Muted),
     ]
 }
 

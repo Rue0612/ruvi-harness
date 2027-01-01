@@ -31,7 +31,7 @@ struct Rig {
     waits: TeamWaits,
     calls: Arc<Mutex<Vec<Value>>>,
     drawn: Value,
-    _dir: tempfile::TempDir,
+    dir: tempfile::TempDir,
 }
 
 impl Rig {
@@ -69,7 +69,7 @@ impl Rig {
             waits,
             calls,
             drawn,
-            _dir: dir,
+            dir,
         }
     }
 
@@ -206,8 +206,149 @@ async fn closing_it_forgets_the_marks_and_sends_nothing() {
     let mut rig = Rig::new(&[("c-1", "h1")], &[("team/allow", json!({}))]).await;
     rig.press(ALLOW, &rig.id(0));
     rig.until(|text| text.contains("1 of 1")).await;
-    rig.view.closed(&json!({ "view": VIEW }));
+    rig.view.closed(&rig.ruvi.host, &json!({ "view": VIEW }));
+    let notice = rig.ruvi.take(methods::UI_NOTIFY, &Value::Null).await;
+    assert!(
+        notice["message"]
+            .as_str()
+            .unwrap()
+            .contains("1 unsent mark"),
+        "{notice}"
+    );
     assert!(rig.press(SEND, &rig.id(0)).is_none());
+    assert_eq!(rig.sent(), [] as [Value; 0]);
+}
+
+#[tokio::test]
+async fn closing_with_no_marks_posts_no_notice() {
+    let rig = Rig::new(&[("c-1", "h1")], &[]).await;
+    rig.view.closed(&rig.ruvi.host, &json!({ "view": VIEW }));
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    assert!(rig.ruvi.is_quiet());
+}
+
+#[tokio::test]
+async fn enter_with_marks_prompts_inline_before_opening() {
+    let mut rig = Rig::new(
+        &[("c-1", "h1"), ("c-2", "h2")],
+        &[("team/allow", json!({}))],
+    )
+    .await;
+    let id0 = rig.id(0);
+    let id1 = rig.id(1);
+    rig.press(ALLOW, &id0);
+    rig.until(|text| text.contains("1 of 2")).await;
+
+    // First <CR> stays open and shows inline warning.
+    assert_eq!(rig.press(OPEN, &id1), Some(Pressed::Handled));
+    let warned = rig
+        .until(|text| text.contains("Discard 1 unsent mark and open this item?"))
+        .await;
+    assert!(warned["keys"].to_string().contains(CONFIRM));
+
+    // Cancel clears the warning and keeps the mark.
+    assert_eq!(rig.press(CANCEL, &id1), Some(Pressed::Handled));
+    let kept = rig
+        .until(|text| !text.contains("Discard 1 unsent mark") && text.contains("1 of 2"))
+        .await;
+    assert!(kept["keys"].to_string().contains("open (drops marks)"));
+
+    // Press <CR> again, then confirm: closes window, forgets marks, sends nothing.
+    assert_eq!(rig.press(OPEN, &id1), Some(Pressed::Handled));
+    rig.until(|text| text.contains("Discard 1 unsent mark"))
+        .await;
+    let goes = rig.press(CONFIRM, &id1);
+    assert_eq!(goes, Some(Pressed::Open(id1, Goes::Pending)));
+    let closed = rig.ruvi.take(methods::UI_CLOSE, &Value::Null).await;
+    assert_eq!(closed["view"], VIEW);
+    assert_eq!(rig.sent(), [] as [Value; 0]);
+}
+
+#[tokio::test]
+async fn marking_unmarking_or_sending_clears_pending_confirmation() {
+    let mut rig = Rig::new(
+        &[("c-1", "h1"), ("c-2", "h2")],
+        &[
+            ("team/allow", json!({})),
+            ("agent/list", listed(&[("c-2", "h2")])),
+        ],
+    )
+    .await;
+    let id0 = rig.id(0);
+    let id1 = rig.id(1);
+    rig.press(ALLOW, &id0);
+    rig.until(|text| text.contains("1 of 2")).await;
+
+    // Marking another card clears the pending open warning.
+    rig.press(OPEN, &id1);
+    rig.until(|text| text.contains("Discard 1 unsent mark"))
+        .await;
+    rig.press(DENY, &id1);
+    rig.until(|text| !text.contains("Discard") && text.contains("2 of 2"))
+        .await;
+
+    // Unmarking clears the pending warning.
+    rig.press(OPEN, &id1);
+    rig.until(|text| text.contains("Discard 2 unsent marks"))
+        .await;
+    rig.press(DENY, &id1);
+    rig.until(|text| !text.contains("Discard") && text.contains("1 of 2"))
+        .await;
+
+    // Sending clears the pending warning and dispatches the marked answer.
+    rig.press(OPEN, &id1);
+    rig.until(|text| text.contains("Discard 1 unsent mark"))
+        .await;
+    rig.press(SEND, &id0);
+    rig.until(|text| !text.contains("Discard") && text.contains("0 of 1"))
+        .await;
+    assert_eq!(rig.sent().len(), 1);
+}
+
+#[tokio::test]
+async fn switching_scope_with_marks_prompts_inline_before_replacing() {
+    let mut rig = Rig::new(&[("c-1", "h1")], &[]).await;
+    let id0 = rig.id(0);
+    rig.press(ALLOW, &id0);
+    rig.until(|text| text.contains("1 of 1")).await;
+
+    let other_about = About {
+        scope: Scope {
+            root: "/p".into(),
+            team: Some("core".to_owned()),
+        },
+        name: "Core".to_owned(),
+        keys: KeysConfig::default(),
+        waits: rig.waits.clone(),
+        chats: Chats::default(),
+        socket: rig.dir.path().join(DEFAULT_SOCKET_NAME).into(),
+    };
+    let (view, host, first_about) = (rig.view.clone(), rig.ruvi.host.clone(), other_about.clone());
+    let switching = tokio::spawn(async move { view.show(&host, first_about).await });
+    let warned = rig
+        .until(|text| text.contains("Discard 1 unsent mark and switch to Core?"))
+        .await;
+    switching.await.unwrap();
+    assert_eq!(warned["title"], "p: 1 needs you");
+
+    // Canceling keeps the current scope and marks.
+    assert_eq!(rig.press(CANCEL, &id0), Some(Pressed::Handled));
+    let kept = rig
+        .until(|text| !text.contains("Discard 1 unsent mark") && text.contains("1 of 1"))
+        .await;
+    assert_eq!(kept["title"], "p: 1 needs you");
+
+    // Switching again and confirming drops the marks and switches scope.
+    let (view, host) = (rig.view.clone(), rig.ruvi.host.clone());
+    let switching = tokio::spawn(async move { view.show(&host, other_about).await });
+    rig.until(|text| text.contains("Discard 1 unsent mark and switch to Core?"))
+        .await;
+    switching.await.unwrap();
+    assert_eq!(rig.press(CONFIRM, &id0), Some(Pressed::Handled));
+    let switched = rig
+        .until(|text| text.contains("Nothing waits for you here."))
+        .await;
+    assert_eq!(switched["title"], "Core");
     assert_eq!(rig.sent(), [] as [Value; 0]);
 }
 

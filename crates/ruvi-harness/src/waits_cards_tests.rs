@@ -44,6 +44,15 @@ fn all(asks: Vec<Ask>) -> Everything {
 }
 
 fn draw(all: &Everything, answers: &Answers, cols: Option<usize>) -> View {
+    draw_with(all, answers, cols, None)
+}
+
+fn draw_with(
+    all: &Everything,
+    answers: &Answers,
+    cols: Option<usize>,
+    discard: Option<Discard<'_>>,
+) -> View {
     let keys = KeysConfig::default();
     view(&Shown {
         name: "ruvi",
@@ -51,6 +60,7 @@ fn draw(all: &Everything, answers: &Answers, cols: Option<usize>) -> View {
         answers,
         cols,
         keys: &keys,
+        discard,
     })
 }
 
@@ -113,6 +123,7 @@ fn an_answer_is_a_mark_until_it_is_sent() {
     let waits: Vec<_> = shown.cards.iter().map(|card| card.waits).collect();
     assert_eq!(waits, [false, false, true, true]);
     assert_eq!(key(&shown, SEND).unwrap().desc, "send 2");
+    assert_eq!(key(&shown, OPEN).unwrap().desc, "open (drops marks)");
 
     answers.insert("0".to_owned(), Answer::Sending(Choice::Allow));
     answers.insert("1".to_owned(), Answer::Sent(Choice::Deny));
@@ -120,7 +131,7 @@ fn an_answer_is_a_mark_until_it_is_sent() {
     answers.insert("2".to_owned(), Answer::Failed(why));
     let shown = draw(&all, &answers, Some(COLS));
     let lines = text(&shown);
-    assert_eq!(lines[0], "Answer here  0 of 1 answered, nothing sent yet");
+    assert_eq!(lines[0], "Answer here  0 of 1 answered, 1 sending, 1 sent");
     assert_eq!(lines[5], "Sending: Allow once");
     assert_eq!(lines[11], "Sent: Deny");
     assert_eq!(
@@ -130,6 +141,7 @@ fn an_answer_is_a_mark_until_it_is_sent() {
     assert_eq!(lines[18], "Your answer:  y Allow once   d Deny");
     assert!(shown.cards[2].waits);
     assert_eq!(key(&shown, SEND), None);
+    assert_eq!(key(&shown, OPEN).unwrap().desc, "open it");
 }
 
 #[test]
@@ -270,4 +282,95 @@ fn a_command_that_changed_is_a_card_that_opens_the_change() {
     assert!(lines.contains(&"Your answer:  s See the change   d Deny".to_owned()));
     assert_eq!(key(&view, CHANGE).unwrap().key, "s");
     assert!(key(&view, WRITE).is_none() && key(&view, ALLOW).is_none());
+}
+
+#[test]
+fn heading_line_reports_truthful_counts_across_send_states() {
+    let all = all(vec![ask(&json!({})), ask(&json!({}))]);
+
+    // All sending: no "nothing sent yet" and no "0 of 0".
+    let sending = Answers::from([
+        ("0".to_owned(), Answer::Sending(Choice::Allow)),
+        ("1".to_owned(), Answer::Sending(Choice::Deny)),
+    ]);
+    assert_eq!(
+        text(&draw(&all, &sending, Some(COLS)))[0],
+        "Answer here  2 sending"
+    );
+
+    // Mixed sending and sent with none left.
+    let mixed = Answers::from([
+        ("0".to_owned(), Answer::Sending(Choice::Allow)),
+        ("1".to_owned(), Answer::Sent(Choice::Deny)),
+    ]);
+    assert_eq!(
+        text(&draw(&all, &mixed, Some(COLS)))[0],
+        "Answer here  1 sending, 1 sent"
+    );
+
+    // All sent.
+    let sent = Answers::from([
+        ("0".to_owned(), Answer::Sent(Choice::Allow)),
+        ("1".to_owned(), Answer::Sent(Choice::Deny)),
+    ]);
+    assert_eq!(
+        text(&draw(&all, &sent, Some(COLS)))[0],
+        "Answer here  2 sent"
+    );
+
+    // One marked left, one already sent.
+    let partial = Answers::from([
+        ("0".to_owned(), Answer::Marked(Choice::Allow)),
+        ("1".to_owned(), Answer::Sent(Choice::Deny)),
+    ]);
+    assert_eq!(
+        text(&draw(&all, &partial, Some(COLS)))[0],
+        "Answer here  1 of 1 answered, 1 sent"
+    );
+
+    // Only failed: nothing is sending or sent.
+    let failed = Answers::from([("0".to_owned(), Answer::Failed("timeout".to_owned()))]);
+    assert_eq!(
+        text(&draw(&all, &failed, Some(COLS)))[0],
+        "Answer here  0 of 2 answered, nothing sent yet"
+    );
+}
+
+#[test]
+fn discard_banner_and_confirm_cancel_keys_render_when_marks_exist() {
+    let all = all(vec![ask(&json!({})), ask(&json!({}))]);
+    let one_mark = Answers::from([("0".to_owned(), Answer::Marked(Choice::Allow))]);
+    let open_prompt = draw_with(&all, &one_mark, Some(COLS), Some(Discard::Open));
+    let lines = text(&open_prompt);
+    assert_eq!(lines[0], "Discard 1 unsent mark and open this item?");
+    assert_eq!(
+        lines[1],
+        "<CR> Discard and open   <BS> Keep marks   S Send 1"
+    );
+    assert_eq!(open_prompt.lines[0][0].style, Style::Warn);
+    assert_eq!(lines[3], "Answer here  1 of 2 answered, nothing sent yet");
+    assert_eq!(open_prompt.cards[0].first, 4);
+    assert!(key(&open_prompt, OPEN).is_none());
+    assert_eq!(
+        key(&open_prompt, CONFIRM).unwrap().desc,
+        "discard marks and open"
+    );
+    assert_eq!(key(&open_prompt, CANCEL).unwrap().desc, "keep marks");
+
+    let two_marks = Answers::from([
+        ("0".to_owned(), Answer::Marked(Choice::Allow)),
+        ("1".to_owned(), Answer::Marked(Choice::Deny)),
+    ]);
+    let scope_prompt = draw_with(&all, &two_marks, Some(COLS), Some(Discard::Scope("Core")));
+    let lines = text(&scope_prompt);
+    assert_eq!(lines[0], "Discard 2 unsent marks and switch to Core?");
+    assert_eq!(
+        lines[1],
+        "<CR> Discard and switch   <BS> Keep marks   S Send 2"
+    );
+    assert_eq!(
+        key(&scope_prompt, CONFIRM).unwrap().desc,
+        "discard marks and switch"
+    );
+    assert_eq!(key(&scope_prompt, CANCEL).unwrap().desc, "keep marks");
 }
