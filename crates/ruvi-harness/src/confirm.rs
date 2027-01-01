@@ -2,7 +2,7 @@
 //! harness ADR `0004`): Deny or Allow once, never "always". A chat asks in
 //! its own block instead (harness ADR `0026`).
 
-use std::sync::mpsc::RecvTimeoutError;
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::{Duration, Instant};
 
 use ruvi_harnessd::agent_confirm::DIALOG_MESSAGE_LIMIT;
@@ -12,6 +12,8 @@ use ruvi_plugin_sdk::protocol::{
 };
 use serde_json::Value;
 
+use crate::chat_questions::{Listed, Questions};
+use crate::outcome::Agent;
 use ruvi_plugin_sdk::tokio::host::Host;
 
 /// Choice id that lets the tool run once.
@@ -42,6 +44,23 @@ pub(crate) enum AskOutcome {
     TooLong,
     /// Reaching Ruvi's UI host failed.
     RpcError(String),
+}
+
+/// An answer on its way to who waits for it.
+pub(crate) enum Heard {
+    /// Of the question that Ruvi shows.
+    Shown(Result<UiConfirmResult, String>),
+    /// A yes or a no that the user gave in another window.
+    Elsewhere(bool),
+}
+
+/// The chat that asks.
+pub(crate) struct InChat<'a> {
+    /// The question's block.
+    pub at: ChatBlockRef,
+    pub agent: Agent,
+    /// Where the question can be answered too, while it waits.
+    pub questions: &'a Questions,
 }
 
 impl AskOutcome {
@@ -164,20 +183,31 @@ pub fn allowed(result: &UiConfirmResult) -> bool {
     result.choice.as_deref() == Some(ALLOW)
 }
 
-/// Asks you whether an agent may run a tool: in block `chat` of its chat, or
-/// in Ruvi's choice dialog. Runs on a blocking thread; cancels the question
+/// Asks you whether an agent may run a tool: in its `chat`, or in Ruvi's
+/// choice dialog. Runs on a blocking thread; cancels the question
 /// if no answer arrives in time.
 pub(crate) fn ask_user(
     runtime: &tokio::runtime::Handle,
     host: &Host,
     ask: &Value,
-    chat: Option<ChatBlockRef>,
+    chat: Option<InChat<'_>>,
 ) -> AskOutcome {
-    let Some(dialog) = chat.map_or_else(|| dialog(ask), |at| card(ask, at)) else {
+    let shown = match &chat {
+        Some(chat) => card(ask, chat.at),
+        None => dialog(ask),
+    };
+    let Some(dialog) = shown else {
         eprintln!("ruvi-harness: a tool's question is too long for the dialog");
         return AskOutcome::TooLong;
     };
-    match choose(runtime, host, &dialog, wait(ask)) {
+    let (wait, (tx, answers)) = (wait(ask), channel());
+    let listed = chat.map(
+        |InChat {
+             agent, questions, ..
+         }| { questions.call(agent, ask, Instant::now() + wait, tx.clone()) },
+    );
+    let line = (tx, answers, listed.as_ref());
+    match choose_on(line, runtime, host, &dialog, wait, || true) {
         Ok(result) if allowed(&result) => AskOutcome::Allowed,
         Ok(_) => AskOutcome::Denied,
         Err(problem) => problem,
@@ -201,12 +231,25 @@ pub(crate) fn choose_while(
     host: &Host,
     question: &UiConfirmParams,
     wait: Duration,
+    waits: impl FnMut() -> bool,
+) -> Result<UiConfirmResult, AskOutcome> {
+    let (tx, answers) = channel();
+    choose_on((tx, answers, None), runtime, host, question, wait, waits)
+}
+
+/// Like [`choose_while`], and takes what comes first of the answers, which
+/// can also come from where the question is `listed`.
+fn choose_on(
+    (tx, answers, listed): (Sender<Heard>, Receiver<Heard>, Option<&Listed>),
+    runtime: &tokio::runtime::Handle,
+    host: &Host,
+    question: &UiConfirmParams,
+    wait: Duration,
     mut waits: impl FnMut() -> bool,
 ) -> Result<UiConfirmResult, AskOutcome> {
     let (id, rx) = host
         .start_request(methods::UI_CONFIRM, question)
         .map_err(|err| AskOutcome::RpcError(err.message))?;
-    let (tx, done) = std::sync::mpsc::channel();
     runtime.spawn(async move {
         let answer = match rx.await {
             Ok(Ok(val)) => serde_json::from_value::<UiConfirmResult>(val)
@@ -214,12 +257,12 @@ pub(crate) fn choose_while(
             Ok(Err(err)) => Err(err.message),
             Err(_) => Err("Ruvi is gone".to_owned()),
         };
-        let _ = tx.send(answer);
+        let _ = tx.send(Heard::Shown(answer));
     });
     let asked = Instant::now();
     let answer = loop {
         let left = wait.saturating_sub(asked.elapsed());
-        match done.recv_timeout(left.min(LOOK_EVERY)) {
+        match answers.recv_timeout(left.min(LOOK_EVERY)) {
             Err(RecvTimeoutError::Timeout) if asked.elapsed() < wait => {
                 if !waits() {
                     host.cancel(id);
@@ -229,9 +272,21 @@ pub(crate) fn choose_while(
             answer => break answer,
         }
     };
+    if let Some(listed) = listed {
+        listed.close();
+    }
+    // One that was taken elsewhere at the last moment still counts.
+    let answer = answer.or_else(|end| answers.try_recv().map_err(|_| end));
     match answer {
-        Ok(Ok(res)) => Ok(res),
-        Ok(Err(msg)) => {
+        Ok(Heard::Shown(Ok(res))) => Ok(res),
+        Ok(Heard::Elsewhere(allow)) => {
+            host.cancel(id);
+            let choice = if allow { ALLOW } else { DENY };
+            Ok(UiConfirmResult {
+                choice: Some(choice.to_owned()),
+            })
+        }
+        Ok(Heard::Shown(Err(msg))) => {
             eprintln!("ruvi-harness: cannot ask the user: {msg}");
             Err(AskOutcome::RpcError(msg))
         }
