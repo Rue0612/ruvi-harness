@@ -258,8 +258,10 @@ fn run_merge_command(
             detail: err.to_string(),
         });
     }
-    let code = finished.status.and_then(|status| status.code());
-    classify_exit_code(code, output, &stderr)
+    let status = finished.status.map_err(|err| JoinError::MergeFailed {
+        detail: err.to_string(),
+    })?;
+    classify_exit_code(status.code(), output, &stderr)
 }
 
 /// Maps `git merge-file -p -q` exit status, stdout, and stderr into a

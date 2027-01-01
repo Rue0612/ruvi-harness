@@ -7,6 +7,7 @@
 //! child; [`Watchdog::finish`] waits for it to exit (still under the
 //! deadline) and answers its status.
 
+use std::io;
 use std::process::ExitStatus;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
@@ -48,10 +49,11 @@ impl Shared {
 }
 
 /// How a finished child ended.
-#[derive(Clone, Copy, Debug)]
+#[derive(Debug)]
 pub struct Finished {
-    /// Its exit status, `None` when it could not be waited for.
-    pub status: Option<ExitStatus>,
+    /// Its exit status, or why there is none: it never started, or it could
+    /// not be waited for.
+    pub status: io::Result<ExitStatus>,
     /// Whether it was killed for passing its deadline.
     pub expired: bool,
 }
@@ -59,7 +61,7 @@ pub struct Finished {
 /// Owns one child process and kills it at its deadline.
 pub struct Watchdog {
     shared: Arc<Shared>,
-    thread: Option<JoinHandle<Option<ExitStatus>>>,
+    thread: Option<JoinHandle<io::Result<ExitStatus>>>,
 }
 
 impl Watchdog {
@@ -91,16 +93,16 @@ impl Watchdog {
 
     /// Waits for the child to exit (killing it at the armed deadline).
     pub fn finish(mut self) -> Finished {
-        let status = self.stop(Stop::Wait);
+        let status = self.stop(Stop::Wait).unwrap_or_else(no_status);
         Finished {
             status,
             expired: self.expired(),
         }
     }
 
-    fn stop(&mut self, how: Stop) -> Option<ExitStatus> {
+    fn stop(&mut self, how: Stop) -> Option<io::Result<ExitStatus>> {
         self.update(|state| state.stop = how);
-        self.thread.take()?.join().ok().flatten()
+        self.thread.take()?.join().ok()
     }
 
     fn update(&self, change: impl FnOnce(&mut State)) {
@@ -115,7 +117,12 @@ impl Drop for Watchdog {
     }
 }
 
-fn watch(shared: &Shared, mut child: Running) -> Option<ExitStatus> {
+/// The answer when the thread that watches is gone.
+fn no_status() -> io::Result<ExitStatus> {
+    Err(io::Error::other("nobody waited for it"))
+}
+
+fn watch(shared: &Shared, mut child: Running) -> io::Result<ExitStatus> {
     let mut guard = shared.lock();
     loop {
         let state = &mut *guard;
@@ -127,7 +134,7 @@ fn watch(shared: &Shared, mut child: Running) -> Option<ExitStatus> {
         match state.stop {
             Stop::Kill => break,
             Stop::Wait => match child.try_wait() {
-                Ok(Some(status)) => return Some(status),
+                Ok(Some(status)) => return Ok(status),
                 Ok(None) => guard = wait(shared, guard, Some(EXIT_POLL)),
                 Err(_) => break,
             },
@@ -139,7 +146,7 @@ fn watch(shared: &Shared, mut child: Running) -> Option<ExitStatus> {
     }
     drop(guard);
     let _ = child.kill();
-    child.wait().ok()
+    child.wait()
 }
 
 fn wait<'a>(
