@@ -27,7 +27,6 @@ Daemon, three zones, quotas, worktrees, driver agents, tool permission dialog, `
 - [x] The daily limit counts tokens read again from the cache apart ([decision 0094](./docs/decisions/0094-cached-tokens-count-only-in-the-cost.md))
 - [ ] The Antigravity driver, brought forward from 3.2. Its pull request 10 has the install and the sign-in, tried only against a stand-in of Google. The real `agy` was never tried
 - [ ] Sign in with a pasted code, when the browser's answer can't reach this computer. Then `paste_code = true` in each driver that takes a code. Started in #353
-- [ ] The Claude driver keeps a chat's context when its first turn failed, without creating the conversation twice. Look first at whether starting a lost conversation again already covers it. Started in pull request 44 of the driver
 - [ ] A page for every screen and each choice on it (Ruvi `T8.5`). Missing: sign-in and the pages of a team's plan
 
 - [ ] One chat per project: you talk in one place, it starts the agents and brings back their answers. Each new agent shows as one thin line under the reply. Approved. It includes the orchestrator of 1.C part D
@@ -140,4 +139,3 @@ No version yet.
 - [ ] Reviews follow the path of the code: what starts it, what it calls, where it ends, then tests and help. Comes after Ruvi's `T8.25`
 - [ ] A researcher agent that reads the web for the others, and a session without internet that stays open between commands, for tests that need a server
 - [ ] A cache for builds and tests, much later. An agent must not be able to change what a review reads from it
-- [ ] A review's tests stop when the last Ruvi of the project closes. Today they go on, and their result, kept only in memory, is lost. [Decision 0121](./docs/decisions/0121-a-review-is-tested-only-for-someone.md) says that a run stops when nobody waits for it, but only `review/proofs_stop` stops one. The daemon should do it when it sees the last Ruvi leave

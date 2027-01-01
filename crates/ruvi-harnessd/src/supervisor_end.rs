@@ -77,6 +77,25 @@ fn kind_of(method: &str) -> Kind {
     }
 }
 
+/// A Ruvi is open until this is dropped. With the last one goes everybody who
+/// waits for the tests of a review (decision `0121`).
+#[must_use]
+#[derive(Debug)]
+pub(crate) struct OpenRuvi {
+    attached: Option<Attached>,
+    daemon: Supervisor,
+}
+
+impl Drop for OpenRuvi {
+    fn drop(&mut self) {
+        // First, so that a run that starts just now sees it.
+        drop(self.attached.take());
+        if self.daemon.life.left_alone() {
+            self.daemon.stop_all_runs();
+        }
+    }
+}
+
 impl Teams for Supervisor {
     fn can_go_on(&self) -> bool {
         self.goals.can_go_on(self.quotas.may_get_a_place())
@@ -103,9 +122,13 @@ impl Supervisor {
     ///
     /// # Errors
     /// [`RESTARTING`] when the daemon leaves.
-    pub(crate) fn attach(&self) -> Result<(Attached, Value), RpcError> {
+    pub(crate) fn attach(&self) -> Result<(OpenRuvi, Value), RpcError> {
         let attached = self.life.attach().ok_or_else(restarting)?;
-        Ok((attached, json!({ "version": env!("CARGO_PKG_VERSION") })))
+        let ruvi = OpenRuvi {
+            attached: Some(attached),
+            daemon: self.clone(),
+        };
+        Ok((ruvi, json!({ "version": env!("CARGO_PKG_VERSION") })))
     }
 
     /// The user asks for something with `method`: the first one of a day
