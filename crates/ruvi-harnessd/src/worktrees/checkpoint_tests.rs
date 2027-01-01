@@ -429,3 +429,21 @@ fn the_lock_of_another_git_is_respected() {
     fs::remove_file(&lock).unwrap();
     save(&store, &agent);
 }
+
+/// A look that locks the index makes a checkpoint at that moment fail.
+#[test]
+fn a_look_at_the_worktree_never_writes_its_index() {
+    let f = fixture();
+    let store = open(&f);
+    let agent = start(&f, &store);
+    let index = store.git_dir_of(&agent).unwrap().join("index");
+    let tracked = run_git(&agent.path, &["ls-files"]);
+    let tracked = agent.path.join(tracked.lines().next().unwrap());
+    // The same text with another time, which Git would note in the index.
+    let past = SystemTime::now() - Duration::from_secs(60);
+    let file = fs::File::options().append(true).open(&tracked).unwrap();
+    file.set_modified(past).unwrap();
+    let before = fs::read(&index).unwrap();
+    assert!(!store.is_dirty(&agent).unwrap());
+    assert!(before == fs::read(&index).unwrap(), "the index was written");
+}
