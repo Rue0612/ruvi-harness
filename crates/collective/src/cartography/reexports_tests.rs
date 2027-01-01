@@ -30,9 +30,17 @@ fn graph(refs: Vec<SymbolRef>, imports: Vec<Import>, reexports: Vec<Import>) -> 
     let ui_refs = FileRefs {
         refs: Vec::new(),
         imports: reexports,
+        written: Vec::new(),
     };
     build(&[
-        (run, FileRefs { refs, imports }),
+        (
+            run,
+            FileRefs {
+                refs,
+                imports,
+                written: Vec::new(),
+            },
+        ),
         (ui, ui_refs),
         (dialog, FileRefs::default()),
         (other, FileRefs::default()),

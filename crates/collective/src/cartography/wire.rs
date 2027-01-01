@@ -43,7 +43,7 @@ pub const CONTRACTS_FLAG: &str = "--contracts";
 
 /// Version of this framing and of the JSON messages. Any incompatible change
 /// bumps it.
-pub const WIRE_VERSION: u32 = 3;
+pub const WIRE_VERSION: u32 = 4;
 
 /// Bytes of the little-endian length that starts every frame.
 pub const FRAME_LEN_BYTES: usize = 4;

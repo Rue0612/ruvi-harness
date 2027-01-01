@@ -24,7 +24,11 @@ mod refs;
 mod run;
 mod split;
 mod stubs;
+mod types;
+mod values;
 
+#[cfg(test)]
+mod calls_tests;
 #[cfg(test)]
 mod contracts_tests;
 #[cfg(test)]

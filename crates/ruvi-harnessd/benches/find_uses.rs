@@ -277,6 +277,7 @@ fn build_file_index(path: &str, c: usize, f: usize, tag: &str) -> FileIndex {
                 from,
                 kind: RefKind::Calls,
                 path: vec![format!("fn_{c}_{f}_{}", s - 1)],
+                on: None,
             });
         }
         if s + 2 < FUNS_PER_FILE {
@@ -284,6 +285,7 @@ fn build_file_index(path: &str, c: usize, f: usize, tag: &str) -> FileIndex {
                 from,
                 kind: RefKind::ReferencesType,
                 path: vec![format!("fn_{c}_{f}_{}", s + 2)],
+                on: None,
             });
         }
     }
@@ -296,6 +298,7 @@ fn build_file_index(path: &str, c: usize, f: usize, tag: &str) -> FileIndex {
         from: u32::try_from(FUNS_PER_FILE).expect("test index"),
         kind: RefKind::Calls,
         path: vec![format!("fn_{c}_{f}_{}", FUNS_PER_FILE - 1)],
+        on: None,
     });
     refs.sort();
     FileIndex::Symbols {
@@ -303,6 +306,7 @@ fn build_file_index(path: &str, c: usize, f: usize, tag: &str) -> FileIndex {
         refs: FileRefs {
             refs,
             imports: Vec::new(),
+            written: Vec::new(),
         },
     }
 }
