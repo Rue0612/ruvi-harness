@@ -21,9 +21,10 @@ Daemon, three zones, quotas, worktrees, driver agents, tool permission dialog, `
 - [ ] After the Collective: send a message to an agent in the middle of its turn. Until then it waits for the turn to finish ([decision 0027](./docs/decisions/0027-messages-wait-for-the-turn.md))
 
 **Approved since, now**
-- [ ] A chat's next accepted review goes on the same pull request (Ruvi `T8.1`)
+- [x] A chat's next accepted review goes on the same pull request (Ruvi `T8.1`)
 - [x] "Just make the pull request": a tool for the agent, and the secret check on what would be pushed (Ruvi `T8.3`, [decision 0155](./docs/decisions/0155-a-pull-request-before-the-review.md))
-- [ ] The chat shows the number and address of the pull request (Ruvi `T8.2`)
+- [x] The chat shows the number and address of the pull request (Ruvi `T8.2`)
+- [ ] When you accept only a part of a function, the pull request explains only that part. To choose: it needs a new optional field in Ruvi's plugin protocol ([decision 0147](./docs/decisions/0147-a-chat-goes-on-the-same-pull-request.md), limits)
 - [x] Each new chat is told your own rules and the project's `AGENTS.md` ([decision 0090](./docs/decisions/0090-every-conversation-starts-with-the-rules.md))
 - [x] Your own rules in a separate file, named in `config.toml` (Ruvi `T8.7`)
 - [x] Agents answer how to use Ruvi ([decision 0078](./docs/decisions/0078-an-agent-asks-ruvis-help.md))
