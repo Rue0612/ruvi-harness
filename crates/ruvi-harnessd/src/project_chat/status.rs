@@ -10,6 +10,7 @@ use collective::compact::clean_line;
 use serde_json::Value;
 
 use crate::agent_activity::AgentState;
+use crate::agent_memory_search::TOOL_MEMORY_SEARCH;
 use crate::agents::ListedAgent;
 use crate::backend::permission::cut_chars;
 use crate::chats::{Chat, ChatKey};
@@ -134,7 +135,29 @@ impl Supervisor {
         let key = ChatKey::new(root, id).map_err(|_| format!("`{}` is no agent", words(id)))?;
         let capsule = self.chats.capsule(&key).filter(|_| id != PROJECT_CHAT);
         let capsule = capsule.ok_or_else(|| format!("nothing is known of an agent `{id}`"))?;
-        Ok(work(id, &capsule))
+        let mut text = work(id, &capsule);
+        let notes = self.kept_notes(root, &capsule.notes);
+        if !notes.is_empty() {
+            let notes = notes.join(", ");
+            let _ = writeln!(text, "its notes that `{TOOL_MEMORY_SEARCH}` reads: {notes}");
+        }
+        Ok(text)
+    }
+
+    /// Those of the notes `ids` that the user kept, so every agent may read
+    /// them.
+    fn kept_notes(&self, root: &Path, ids: &[String]) -> Vec<String> {
+        let memory = self.memories.of(root, &self.config.memory);
+        let kept = memory.filter(|_| !ids.is_empty()).and_then(|memory| {
+            memory.with(|memory| {
+                let is_kept = |id: &&String| {
+                    let status = memory.note(id).map(|note| note.status);
+                    status.is_some_and(|status| status.promoted && !status.quarantined)
+                };
+                Ok(ids.iter().filter(is_kept).cloned().collect())
+            })
+        });
+        kept.unwrap_or_default()
     }
 }
 

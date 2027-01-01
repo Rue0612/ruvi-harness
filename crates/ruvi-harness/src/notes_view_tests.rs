@@ -3,10 +3,10 @@
 use std::fs;
 use std::path::Path;
 
-use ruvi_harnessd::socket::DEFAULT_SOCKET_NAME;
+use ruvi_harnessd::project_chat::PROJECT_CHAT;
 
 use super::*;
-use crate::test_daemon::{Ruvi, serve};
+use crate::test_daemon::{Ruvi, fake_calls_in_turn};
 
 const VIEW: u64 = 5;
 const REVIEW: u64 = 7;
@@ -28,26 +28,6 @@ fn three() -> Value {
     json!({ "notes": [good, note("n2", "A test failed", None), bad] })
 }
 
-/// A daemon in `dir` that gives the answers of each method in turn, and the
-/// last one from then on. Returns what it was asked.
-fn daemon(dir: &Path, answers: &[(&'static str, Value)]) -> Arc<Mutex<Vec<Value>>> {
-    let calls = Arc::new(Mutex::new(Vec::new()));
-    let (asked, answers) = (Arc::clone(&calls), Mutex::new(answers.to_vec()));
-    serve(dir.join(DEFAULT_SOCKET_NAME), move |request| {
-        asked.lock().unwrap().push(request.clone());
-        let mut answers = answers.lock().unwrap();
-        let its = |(method, _): &(&str, Value)| request["method"] == *method;
-        let at = answers.iter().position(its).unwrap();
-        let more = answers[at + 1..].iter().any(its);
-        let answer = answers[at].1.clone();
-        if more {
-            answers.remove(at);
-        }
-        Some(json!({ "id": request["id"], "result": answer }))
-    });
-    calls
-}
-
 struct Rig {
     dir: tempfile::TempDir,
     ruvi: Ruvi,
@@ -58,7 +38,7 @@ struct Rig {
 impl Rig {
     fn new(answers: &[(&'static str, Value)]) -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let calls = daemon(dir.path(), answers);
+        let calls = fake_calls_in_turn(dir.path(), answers);
         let view = NotesView::default();
         view.files.keep_in(dir.path());
         Self {
@@ -417,6 +397,16 @@ async fn a_line_without_a_note_opens_nothing() {
     rig.open().await;
     rig.key(READ, 3);
     assert!(rig.ruvi.is_quiet());
+}
+
+/// The user knows it by its title, not by its id.
+#[tokio::test]
+async fn a_note_of_the_projects_chat_says_so() {
+    let of_chat = note("n1", "A place", Some(PROJECT_CHAT));
+    let mut rig = Rig::new(&[("memory/notes", json!({ "notes": [of_chat] }))]);
+    let page = rig.open().await;
+    assert!(has_text(&page, "Project chat"), "{page}");
+    assert!(!page.to_string().contains(PROJECT_CHAT), "{page}");
 }
 
 /// Deletes the notes that the question was about, and no others.

@@ -5,6 +5,7 @@ use ruvi_harnessd::agent_confirm::DIALOG_MESSAGE_LIMIT;
 use ruvi_harnessd::agent_memory_kept::KeptNote;
 use ruvi_harnessd::backend::permission::cut_chars;
 use ruvi_harnessd::hidden_chars::show_hidden;
+use ruvi_harnessd::project_chat::PROJECT_CHAT;
 use ruvi_plugin_sdk::protocol::{
     ConfirmChoice, ConfirmKind, UiConfirmParams, UiConfirmResult, methods,
 };
@@ -66,10 +67,14 @@ impl Question {
         let mut message = String::new();
         let mut choices = Vec::new();
         if let Some(agent) = note.agent.as_deref().filter(|_| !of_chat.is_empty()) {
-            let agent = show_hidden(agent);
+            let from = if agent == PROJECT_CHAT {
+                "the project's chat".to_owned()
+            } else {
+                format!("the same chat of {}", show_hidden(agent))
+            };
             let titles = of_chat.iter().map(|note| show_hidden(&note.note.title));
             let titles: Vec<String> = titles.map(|title| format!("- {title}")).collect();
-            message = format!("From the same chat of {agent}:\n{}", titles.join("\n"));
+            message = format!("From {from}:\n{}", titles.join("\n"));
             choices.push(Choice {
                 id: OF_CHAT,
                 label: format!("Delete {} of this chat", count(of_chat.len())),

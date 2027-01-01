@@ -32,6 +32,18 @@ impl Memory {
         waiting
     }
 
+    /// The ids of every note of agents of `task`, oldest first.
+    #[must_use]
+    pub fn written_in(&self, task: &str) -> Vec<String> {
+        let its = self.notes().map(|note| &note.frontmatter).filter(|front| {
+            matches!(front.provenance, Provenance::Agent { .. })
+                && front.task.as_deref() == Some(task)
+        });
+        let mut its: Vec<_> = its.map(|front| (front.created_seq, &front.id)).collect();
+        its.sort_unstable();
+        its.into_iter().map(|(_, id)| id.clone()).collect()
+    }
+
     /// The user's yes to note `id` of `task`, which waits: it reaches every
     /// task from now on. With `edited`, what the user made of it takes its
     /// place. It stays the agent's note: the user read it, and that is all

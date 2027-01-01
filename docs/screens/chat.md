@@ -191,6 +191,18 @@ When its agents give up on a task, the chat answers once by itself. A notice say
 
 `<CR>` on that line asks [what to do with the task](stuck-task.md).
 
+#### The notes it writes
+
+What the AI finds out it can write down, as any agent ([Notes of the agent](#9-notes-of-the-agent)), and a line at the end of the chat counts what waits for you ([0157](../decisions/0157-notes-in-the-projects-chat.md)). This chat never ends, so the line moves to the end when more notes come, and the place where it was says `More notes wait further down`.
+
+![Three notes wait in the line at the end](https://raw.githubusercontent.com/Rue0612/ruvi-media/7dca2505cf7d8fc89935369fc20528163b248b32/ruvi-harness/notes-in-project-chat/1-line-at-the-end.png)
+
+`<CR>` opens all of them as text, in the tab `Notes Project chat`.
+
+![Two notes kept and one left out](https://raw.githubusercontent.com/Rue0612/ruvi-media/7dca2505cf7d8fc89935369fc20528163b248b32/ruvi-harness/notes-in-project-chat/2-as-text.png)
+
+![What came of them, in the place of the line](https://raw.githubusercontent.com/Rue0612/ruvi-media/7dca2505cf7d8fc89935369fc20528163b248b32/ruvi-harness/notes-in-project-chat/3-kept.png)
+
 ### 9. Notes of the agent
 
 An agent can write down a place or a command for the next ones. When it did, the turn ends with a line that waits, `2 notes to look at`. `<CR>` opens them as text, in a review of Ruvi that shows a list ([0103](../decisions/0103-memory-is-on-by-default.md)). Each note has its title, its text and the places it is about, which start with `at`. You change them as any text, and the keys of the review keep or leave out each one.
@@ -283,6 +295,7 @@ Cards (questions and reviews), panels for blocks, a text box, notices, a popup w
 | It plans teams, and answers once when a task of its plan gets stuck | [0139](../decisions/0139-the-projects-chat-plans-teams.md) |
 | Messages wait for the turn | [0027](../decisions/0027-messages-wait-for-the-turn.md) |
 | Notes open as text, to change before you keep them | [0103](../decisions/0103-memory-is-on-by-default.md) |
+| In the project's chat one line counts all notes that wait, and moves to the end | [0157](../decisions/0157-notes-in-the-projects-chat.md) |
 | Images | [Ruvi 0060](https://github.com/Rue0612/ruvi/blob/main/docs/decisions/0060-images-in-a-plugin-chat.md), [0065](../decisions/0065-images-go-to-the-agent.md) |
 
 Each record lists what was rejected and why.
