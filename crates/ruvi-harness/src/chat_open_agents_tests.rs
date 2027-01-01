@@ -99,6 +99,7 @@ fn chat_in(feed: Feed, target: Target) -> Chat {
         ai: None,
         keys: KeysConfig::default(),
         team: InTeam::new(false),
+        goals: std::collections::HashMap::new(),
         plan_wait: ai_plan::PlanWait::default(),
     }
 }

@@ -11,7 +11,6 @@ use crate::roadmap_cards::IMPORT;
 use crate::roadmap_keep::{KEEP, Worker};
 use crate::team_list::Teams;
 use crate::team_map::{Scene, cards};
-use crate::team_places::Places;
 
 const ROOT: &str = "/p/ruvi";
 
@@ -62,7 +61,7 @@ fn draw(plan: &Plan, teams: &Teams, agents: &[OnMap]) -> Cards {
         keys: &KeysConfig::default(),
         new: &json!({ "id": "new" }),
     };
-    cards(&scene, &mut Places::default())
+    cards(&scene)
 }
 
 fn titled<'a>(map: &'a Cards, title: &str) -> &'a Value {
@@ -140,6 +139,20 @@ fn work_outside_the_plan_is_new_only_when_there_is_a_plan() {
     assert!(offers(&map), "a plan to start from");
 }
 
+/// The board has only the first of them.
+#[test]
+fn a_goal_of_two_teams_has_the_same_name_in_both() {
+    let some = plan(&[task("T1", "free", json!({}))]);
+    let mut goals = teams(&[goal("a", "running", &["ui", "api"], Some("id-T1"))]);
+    let mut other = goals.areas[0].clone();
+    other.id = "api".to_owned();
+    goals.areas.push(other);
+    let map = draw(&some, &goals, &[]);
+    let lines = map.nodes.iter().filter(|node| node["title"] == "Goal a");
+    let labels: Vec<_> = lines.map(|node| &node["card"]["label"]).collect();
+    assert_eq!(labels, ["GOAL T1", "GOAL T1"]);
+}
+
 /// Also when its task left the plan.
 #[test]
 fn a_goal_is_one_piece_of_work_on_the_board() {
@@ -180,15 +193,21 @@ fn tasks_are_on_the_map_of_their_team() {
     assert_eq!([on("Do T3"), on("Do T4")], [(); 2].map(|()| rest.clone()));
     let team = words(titled(&map, "Interface"));
     assert!(team.iter().any(|line| line.contains("3 tasks")), "{team:?}");
-    let project = words(titled(&map, "ruvi"));
-    let waits = |line: &String| line == "2 need you";
-    assert!(project.iter().any(waits), "{project:?}");
-    assert!(
-        project.iter().any(|line| line.contains("1 of 5")),
-        "{project:?}"
-    );
+    let project = &titled(&map, "ruvi")["card"];
+    assert_eq!(project["status"]["text"], "1 of 5 tasks");
     let rest = words(titled(&map, "Other tasks"));
     assert_eq!(rest, [" 1 of 2", "1 can start"], "only those on its map");
+    let under = |title: &str| {
+        let line = titled(&map, title)["card"]["under"].clone();
+        let mut nodes = map.nodes.iter();
+        nodes
+            .find(|node| node["id"] == line)
+            .map(|n| n["title"].clone())
+    };
+    assert_eq!(under("Do T5"), None, "the team has no goal");
+    assert_eq!(under("Do T1"), Some(json!("Other tasks")));
+    assert_eq!(under("Do T4"), None);
+    assert_eq!(under("Do T3"), Some(json!("Done")));
     let first = map.first.as_deref();
     assert_eq!(first, titled(&map, "Interface")["id"].as_str());
 }
@@ -209,7 +228,7 @@ fn the_largest_plan_keeps_what_is_left_to_do() {
         .filter(|(at, _)| *at == "Can start")
         .count();
     assert_eq!(left, 500);
-    let said = map.summary.iter().any(|run| run["text"] == "91 not shown");
+    let said = map.summary.iter().any(|run| run["text"] == "92 not shown");
     assert!(said, "{:?}", map.summary);
 }
 

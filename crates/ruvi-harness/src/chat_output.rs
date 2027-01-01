@@ -73,6 +73,8 @@ pub enum TurnEnd {
 pub enum ChatOut {
     /// A new block.
     Block(ChatBlockKind, String),
+    /// The user's message about the goal with this name.
+    About { goal: String, text: String },
     /// A tool call: its line, and the words that may name a file.
     Tool { text: String, names: String },
     /// More of the agent's text, at the end of its open block (a new one

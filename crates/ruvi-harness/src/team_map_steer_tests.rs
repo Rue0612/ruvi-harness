@@ -1,28 +1,33 @@
 //! What the card of an agent offers, and says while it is paused.
 
-use super::tests::{agents, draw, goal, on, opens, task};
+use super::tests::{agents, draw, goal, lines, task};
 use super::*;
 use crate::team_map_cards::{GO_ON_AGENT, PAUSE_AGENT, REPLACE, STOP_AGENT, WRITE};
 
 /// The card of the task in `state`, in a goal of two that is `goal_state`:
-/// its lines, its word and its actions with their keys.
-fn card(goal_state: &str, state: &str, more: Value, runs: &[&str]) -> (Vec<String>, String, Value) {
+/// its lines, its word and its actions with their keys. A task that nobody
+/// works on may have none.
+fn shown(
+    goal_state: &str,
+    state: &str,
+    more: Value,
+    runs: &[&str],
+) -> Option<(Vec<String>, String, Value)> {
     let tasks = vec![
         task("lua", state, None, more),
-        // Cards are found by their name, and two "none yet" are one.
         task("go", "done", None, json!({ "agent": "c-9" })),
     ];
     let goal = goal("langs", goal_state, &[], tasks);
     let teams = serde_json::from_value(json!({ "goals": [goal], "areas": [] })).unwrap();
-    let map = draw(&teams, &agents(runs), &mut Places::default());
-    let project = on(&map, None);
-    let langs = on(&map, Some(opens(&project, "GOAL langs")));
-    let (_, lines, node) = langs
-        .values()
-        .find(|(_, lines, _)| lines.iter().any(|line| line == "Task: lua"))
-        .unwrap();
+    let map = draw(&teams, &agents(runs));
+    let mut nodes = map.nodes.iter();
+    let node = nodes.find(|node| lines(node).iter().any(|line| line == "Task: lua"))?;
     let word = node["card"]["status"]["text"].as_str().unwrap();
-    (lines.clone(), word.to_owned(), node["actions"].clone())
+    Some((lines(node), word.to_owned(), node["actions"].clone()))
+}
+
+fn card(goal_state: &str, state: &str, more: Value, runs: &[&str]) -> (Vec<String>, String, Value) {
+    shown(goal_state, state, more, runs).expect("the task has a card")
 }
 
 /// The key of the action `id`.
@@ -51,7 +56,8 @@ fn a_task_without_an_agent_at_work_has_none_of_it() {
         ("done", done),
         ("stuck", json!({})),
     ] {
-        let (_, _, actions) = card("running", state, more, &[]);
+        let its = shown("running", state, more, &[]);
+        let actions = its.map_or(json!([]), |(_, _, actions)| actions);
         for id in [PAUSE_AGENT, GO_ON_AGENT, STOP_AGENT, REPLACE] {
             assert_eq!(key(&actions, id), None, "{state} {id}");
         }

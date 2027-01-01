@@ -11,8 +11,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use ruvi_harnessd::backend::permission::cut_chars;
 use ruvi_harnessd::chats::messages::Block;
 use ruvi_plugin_sdk::protocol::{
-    ChatAppendParams, ChatBlock, ChatBlockKind, ChatPendingParams, ChatPlaceParams, ChatTask,
-    ChatUpdateParams, TabRef, methods,
+    ChatBlock, ChatBlockKind, ChatPendingParams, ChatPlaceParams, ChatTask, ChatUpdateParams,
+    TabRef, methods,
 };
 use ruvi_plugin_sdk::tokio::host::Host;
 use serde::Serialize;
@@ -25,6 +25,9 @@ use crate::chat_opened::OpenedHere;
 use crate::chat_output::{ChatOut, clean};
 use crate::news::News;
 
+#[path = "chat_feed_append.rs"]
+mod append;
+use append::over_message;
 #[path = "chat_feed_find.rs"]
 mod find;
 #[path = "chat_feed_stream.rs"]
@@ -62,14 +65,16 @@ pub enum Opens {
     PlanWait,
     /// The chat of an agent that this chat opened, by its id.
     Agent(String),
+    /// Nothing: the goal that a message was about, by its name.
+    Goal(String),
 }
 
 impl Opens {
     /// What the saved chat keeps of it: the words of a block that names a
-    /// file or an agent.
+    /// file, an agent or a goal.
     fn names(&self) -> Option<&str> {
         match self {
-            Self::File(names) | Self::Agent(names) => Some(names),
+            Self::File(names) | Self::Agent(names) | Self::Goal(names) => Some(names),
             _ => None,
         }
     }
@@ -166,18 +171,23 @@ impl Feed {
             state.origins.insert(id, (block.writer, block.block));
             let opens = block.names.map(|names| match kind {
                 ChatBlockKind::Task | ChatBlockKind::Subtask => Opens::Agent(names),
+                ChatBlockKind::User => Opens::Goal(names),
                 _ => Opens::File(names),
             });
             let task = self.task(kind, opens.as_ref());
             state.tasks.extend(task.clone().map(|task| (id, task)));
+            shown.push(ChatBlock {
+                id,
+                kind,
+                text,
+                task,
+                subject: opens.as_ref().and_then(over_message),
+            });
             state.opens.extend(opens.map(|opens| (id, opens)));
-            shown.push(plain(id, kind, text, task));
         }
         drop(state);
-        let tab = TabRef(self.tab);
         for blocks in shown.chunks(TOGETHER) {
-            let blocks = blocks.to_vec();
-            self.call(methods::CHAT_APPEND, &ChatAppendParams { tab, blocks });
+            self.send_new(blocks.to_vec());
         }
         self
     }
@@ -252,6 +262,9 @@ impl Feed {
             ChatOut::Stream(text) => self.stream(&text),
             ChatOut::Block(kind, text) => {
                 self.block(kind, &text, None, false);
+            }
+            ChatOut::About { goal, text } => {
+                self.block(ChatBlockKind::User, &text, Some(Opens::Goal(goal)), false);
             }
             ChatOut::Tool { text, names } => {
                 self.block(ChatBlockKind::Tool, &text, Some(Opens::File(names)), false);
@@ -441,47 +454,11 @@ impl Feed {
             Some(Place::Dropped) => return (NO_BLOCK, false),
             Some(Place::Nowhere) | None => {}
         }
-        let task = self.task(kind, opens);
-        let id = self.append(state, kind, cut_chars(text, BLOCK_CHARS), task);
+        let id = self.append(state, kind, cut_chars(text, BLOCK_CHARS), opens);
         if let Some(name) = name {
             state.origins.insert(id, name);
         }
         (id, true)
-    }
-
-    fn append(
-        &self,
-        state: &mut State,
-        kind: ChatBlockKind,
-        text: String,
-        task: Option<ChatTask>,
-    ) -> u64 {
-        state.last_id += 1;
-        let id = state.last_id;
-        // Ruvi refuses a list that names a block it dropped.
-        let oldest = (id + 1).saturating_sub(KEPT_BLOCKS);
-        state.shown = state.shown.split_off(&oldest);
-        state.opens = state.opens.split_off(&oldest);
-        state.waiting = state.waiting.split_off(&oldest);
-        state.origins = state.origins.split_off(&oldest);
-        state.tasks = state.tasks.split_off(&oldest);
-        state.shown.insert(id, (kind, text.clone()));
-        state.tasks.extend(task.clone().map(|task| (id, task)));
-        let blocks = vec![plain(id, kind, text, task)];
-        let tab = TabRef(self.tab);
-        self.call(methods::CHAT_APPEND, &ChatAppendParams { tab, blocks });
-        id
-    }
-}
-
-/// A block whose message is about nothing in particular.
-const fn plain(id: u64, kind: ChatBlockKind, text: String, task: Option<ChatTask>) -> ChatBlock {
-    ChatBlock {
-        id,
-        kind,
-        text,
-        task,
-        subject: None,
     }
 }
 

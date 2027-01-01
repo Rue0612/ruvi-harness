@@ -30,6 +30,7 @@ impl Chats {
             mode: chat.mode,
             marked: 0,
             marks: Vec::new(),
+            about: None,
         })
     }
 }
@@ -72,6 +73,7 @@ impl Chats {
             mode: chat.mode,
             marked: 0,
             marks: Vec::new(),
+            about: None,
         };
         if let Some(message) = chat.outbox.take(message, &chat.feed) {
             self.run(host, input, chat, message);

@@ -125,10 +125,10 @@ pub struct KeysConfig {
     pub send_answers: String,
     /// The map: puts the work of the card in the plan, or changes its task.
     pub keep_task: String,
-    /// The map: moves the few cards that make it read best.
-    pub tidy_map: String,
-    /// The map: puts back the cards of the last tidy-up.
-    pub untidy_map: String,
+    /// The map: opens the pages of the plan of the goal under the cursor.
+    pub goal_plan: String,
+    /// The map: shows what each task of the goal under the cursor does.
+    pub goal_tasks: String,
     /// The map: starts the plan of the card, after a question.
     pub start_plan: String,
     /// The map: drops the plan, after a question.
@@ -266,8 +266,8 @@ impl Default for KeysConfig {
             show_change: "s".to_owned(),
             send_answers: "S".to_owned(),
             keep_task: "K".to_owned(),
-            tidy_map: "T".to_owned(),
-            untidy_map: "U".to_owned(),
+            goal_plan: "o".to_owned(),
+            goal_tasks: "T".to_owned(),
             start_plan: "y".to_owned(),
             refuse_plan: "d".to_owned(),
             ask_plan: "i".to_owned(),

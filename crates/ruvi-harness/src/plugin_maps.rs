@@ -65,8 +65,6 @@ impl Plugin {
             None => self.chats.flow_action(&self.host, params),
             Some(Chosen::New) => self.open_home(About::Agent, false),
             Some(Chosen::Teams) => self.open_teams(true),
-            Some(Chosen::Tidy) => self.tidy_map(false),
-            Some(Chosen::Untidy) => self.tidy_map(true),
             Some(Chosen::Import) => self.copy_tasks(),
             Some(Chosen::Read(text)) => self.tell_user(Level::Info, &text),
             Some(Chosen::Waits(scope, name)) => self.show_waits(scope, name),
@@ -125,18 +123,6 @@ impl Plugin {
         tokio::spawn(async move {
             if let Err(problem) = picked.save(&socket).await {
                 show(&host, true, Level::Warn, problem).await;
-            }
-        });
-    }
-
-    /// Tidies the map, or puts it back.
-    fn tidy_map(&self, back: bool) {
-        let (map, host) = (self.map.clone(), self.host.clone());
-        tokio::spawn(async move {
-            if back {
-                map.untidy(&host).await;
-            } else {
-                map.tidy(&host).await;
             }
         });
     }
