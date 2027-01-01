@@ -322,21 +322,21 @@ fn at_work(goal: &Goal, area: Option<&str>) -> Value {
 /// The agents of a goal that work or wait for the user, in the team `area` or
 /// in all of them.
 fn names(goal: &Goal, area: Option<&str>) -> Vec<Value> {
-    let style = |task: &Task| match task.state {
-        TaskState::Working => Some(INFO),
-        TaskState::NeedsYes | TaskState::NeedsReview => Some(WARN),
+    let marker = |task: &Task| match task.state {
+        TaskState::Working => Some(("●", INFO)),
+        TaskState::NeedsYes | TaskState::NeedsReview => Some(("▲", WARN)),
         _ => None,
     };
     let named: Vec<_> = goal
         .tasks
         .iter()
         .filter(|task| area.is_none() || task.area.as_deref() == area)
-        .filter_map(|task| Some((task.agent.as_deref()?, style(task)?)))
+        .filter_map(|task| Some((task.agent.as_deref()?, marker(task)?)))
         .collect();
     let mut line: Vec<Value> = named
         .iter()
         .take(NAMES)
-        .map(|(agent, style)| span(&format!("{agent} "), style))
+        .map(|(agent, (mark, style))| span(&format!("{mark} {agent} "), style))
         .collect();
     if let Some(more) = named.len().checked_sub(NAMES).filter(|more| *more > 0) {
         line.push(span(&format!("+{more}"), MUTED));
@@ -427,3 +427,7 @@ impl Card {
         })
     }
 }
+
+#[cfg(test)]
+#[path = "team_map_cards_tests.rs"]
+mod tests;
