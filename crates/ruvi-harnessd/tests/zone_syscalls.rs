@@ -10,8 +10,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use ruvi_harness_sandbox::{
-    DEFAULT_CONSOLE_TIMEOUT, DEFAULT_PROXY_SOCKET_NAME, ResourceLimits, Sandboxes, ZoneASpec,
-    ZoneCSpec, ZoneGit,
+    DEFAULT_CONSOLE_TIMEOUT, DEFAULT_PROXY_SOCKET_NAME, ResourceLimits, RunStop, Sandboxes,
+    ZoneASpec, ZoneCSpec, ZoneGit,
 };
 
 const DAEMON: &str = env!("CARGO_BIN_EXE_ruvi-harnessd");
@@ -84,7 +84,7 @@ fn run_in(zone: Zone, script: &str) -> Vec<String> {
                 extra_env: &[],
             };
             let outcome = sandboxes
-                .run_zone_c(&spec, OsStr::new(PYTHON), &args)
+                .run_zone_c_until(&spec, OsStr::new(PYTHON), &args, None, &RunStop::default())
                 .unwrap();
             (outcome.stdout, outcome.stderr)
         }

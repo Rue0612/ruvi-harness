@@ -811,6 +811,7 @@ dependencies = [
  "libc",
  "rustix",
  "ruvi-harness-sandbox",
+ "ruvi-harnessd",
  "ruvi-plugin-sdk",
  "serde",
  "serde_json",

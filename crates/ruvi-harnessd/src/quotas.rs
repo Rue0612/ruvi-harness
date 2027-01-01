@@ -299,16 +299,6 @@ impl QuotaEnforcer {
         kind.ok_or(QuotaError::UnknownLease(lease_id))
     }
 
-    /// Releases every active lease owned by `task_id`, returning how many were
-    /// freed.
-    pub fn release_for_task(&self, task_id: &str) -> usize {
-        let leases = &mut self.own().leases;
-        let before = leases.len();
-        leases.retain(|_, (_, owner, _)| owner != task_id);
-        self.line.look_again();
-        before.saturating_sub(leases.len())
-    }
-
     /// Whether a new worktree fits, now that the agents' files of this
     /// service take `own_bytes`. Agents that already run go on.
     pub fn check_disk(&self, own_bytes: u64) -> Result<(), QuotaError> {

@@ -167,13 +167,6 @@ impl ConfinedMergeFile {
         }
     }
 
-    /// Sets the maximum stdout byte cap accepted from `git merge-file`.
-    #[must_use]
-    pub fn with_max_bytes(mut self, max_bytes: usize) -> Self {
-        self.max_stdout_bytes = max_bytes;
-        self
-    }
-
     /// Sets the wall-clock deadline for one `git merge-file` invocation.
     #[must_use]
     pub fn with_timeout(mut self, timeout: Duration) -> Self {

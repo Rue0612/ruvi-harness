@@ -66,9 +66,7 @@ fn agent_and_command_concurrency_caps_hold_across_tasks() {
     assert_eq!(enforcer.release(c1), Ok(LeaseKind::Command));
 
     let a3 = enforcer.acquire_agent("task-c").unwrap();
-    let released = enforcer.release_for_task("task-b");
-    assert_eq!(released, 1);
-    assert_eq!(enforcer.release(a2), Err(QuotaError::UnknownLease(a2)));
+    assert_eq!(enforcer.release(a2), Ok(LeaseKind::Agent));
     assert_eq!(enforcer.release(a3), Ok(LeaseKind::Agent));
 
     let snap = enforcer.snapshot();

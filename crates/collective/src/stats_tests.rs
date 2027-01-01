@@ -36,7 +36,7 @@ fn aggregates_several_turns() {
     );
     // 40 + 30 + 75 = 145
     assert!((s.cost_weighted_input(ANTHROPIC_5M) - 145.0).abs() < 1e-9);
-    assert!(!s.has_unknown());
+    assert_eq!(s.unknown_turns(), 0);
 }
 
 /// Verifies unknown turns are surfaced, not silently counted as zero tokens.
@@ -46,7 +46,6 @@ fn unknown_turns_are_counted_separately() {
     s.record_turn(usage(10, 0, 0, 1, TokenSource::Proxy));
     s.record_turn(usage(999, 999, 999, 999, TokenSource::Unknown));
     assert_eq!(s.unknown_turns(), 1);
-    assert!(s.has_unknown());
     assert_eq!(s.input(), 10);
 }
 

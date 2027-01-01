@@ -107,7 +107,7 @@ pub struct TaskStats {
 
 impl TaskStats {
     /// Adds one turn. Turns with an `Unknown` source are counted separately
-    /// and contribute no tokens, so they stay visible via [`Self::has_unknown`].
+    /// and contribute no tokens, so they stay visible via [`Self::unknown_turns`].
     pub fn record_turn(&mut self, u: TurnUsage) {
         if u.source == TokenSource::Unknown {
             self.unknown_turns = self.unknown_turns.saturating_add(1);
@@ -192,12 +192,6 @@ impl TaskStats {
     #[must_use]
     pub fn unknown_turns(&self) -> u64 {
         self.unknown_turns
-    }
-
-    /// Whether any turn had an `Unknown` source, so totals are incomplete.
-    #[must_use]
-    pub fn has_unknown(&self) -> bool {
-        self.unknown_turns > 0
     }
 
     /// Test or check runs that finished with failures.

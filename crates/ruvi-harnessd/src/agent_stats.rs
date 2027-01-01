@@ -62,6 +62,7 @@ impl AgentStats {
     }
 
     /// A recorder that keeps nothing.
+    #[cfg(test)]
     #[must_use]
     pub fn disabled() -> Self {
         Self {

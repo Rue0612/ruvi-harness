@@ -280,19 +280,6 @@ impl TaskCapsule {
             self.updated_at_epoch_secs = now_epoch_secs;
         }
     }
-
-    /// Clears `paused_reason`, optionally switches `active_provider`, and
-    /// returns the matching provider session handle when resuming on a provider
-    /// already present in `provider_sessions` (preserving KV-cache eligibility).
-    pub fn resume_handoff(&mut self, next_provider: Option<&str>) -> Option<&str> {
-        self.paused_reason = None;
-        if let Some(provider) = next_provider {
-            self.active_provider = Some(provider.to_owned());
-        }
-        self.active_provider
-            .as_deref()
-            .and_then(|provider| self.provider_sessions.get(provider).map(String::as_str))
-    }
 }
 
 fn drop_oldest<T>(items: &mut Vec<T>, most: usize) {
@@ -400,14 +387,6 @@ mod tests {
             capsule.paused_reason.as_deref(),
             Some("HTTP 429 rate limit")
         );
-        assert_eq!(
-            capsule.resume_handoff(Some("claude")),
-            Some("sess-claude-1")
-        );
-        assert_eq!(capsule.paused_reason, None);
-
-        // Cross-provider handoff keeps old provider session saved but returns None for the new one.
-        assert_eq!(capsule.resume_handoff(Some("opencode")), None);
         assert_eq!(
             capsule.provider_sessions.get("claude").map(String::as_str),
             Some("sess-claude-1")

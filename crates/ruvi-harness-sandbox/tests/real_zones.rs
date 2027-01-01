@@ -22,8 +22,8 @@ mod linux {
 
     use ruvi_harness_sandbox::{
         CanaryRegistry, DEFAULT_CONSOLE_TIMEOUT, DEFAULT_PROXY_SOCKET_NAME, EgressPolicy,
-        EgressProxyServer, ResourceLimits, Sandboxes, ScanVerdict, SecretScanner, ZONE_RELAY_ARG,
-        ZoneASpec, ZoneCSpec, ZoneGit, write_canary_env_file,
+        EgressProxyServer, ResourceLimits, RunOutcome, RunStop, Sandboxes, ScanVerdict,
+        SecretScanner, ZONE_RELAY_ARG, ZoneASpec, ZoneCSpec, ZoneGit, write_canary_env_file,
     };
 
     const PROBE_NET_ARG: &str = "probe-net";
@@ -113,7 +113,7 @@ mod linux {
         let path_var = std::env::var_os("PATH");
         let spec = f.zone_c(path_var.as_deref(), None, DEFAULT_CONSOLE_TIMEOUT);
         let outcome = place
-            .run_zone_c(&spec, "true".as_ref(), &[])
+            .run_zone_c_until(&spec, "true".as_ref(), &[], None, &RunStop::default())
             .expect("preflight run");
         let stderr = String::from_utf8_lossy(&outcome.stderr);
         if outcome.exit_code != Some(0) {
@@ -147,7 +147,13 @@ mod linux {
             OsString::from(&udp_port),
         ];
         let outcome = place
-            .run_zone_c(&spec, place.own_program().as_os_str(), &probe_args)
+            .run_zone_c_until(
+                &spec,
+                place.own_program().as_os_str(),
+                &probe_args,
+                None,
+                &RunStop::default(),
+            )
             .unwrap();
         let stdout = String::from_utf8_lossy(&outcome.stdout);
         let stderr = String::from_utf8_lossy(&outcome.stderr);
@@ -166,6 +172,13 @@ mod linux {
         );
     }
 
+    fn run_sh(place: &Sandboxes, spec: &ZoneCSpec<'_>, script: &str) -> RunOutcome {
+        let args = [OsString::from("-c"), OsString::from(script)];
+        place
+            .run_zone_c_until(spec, "sh".as_ref(), &args, None, &RunStop::default())
+            .unwrap()
+    }
+
     fn zone_c_blocks_absent_config_creation_and_leaves_host_worktree_clean(place: &Sandboxes) {
         let f = Fixture::new();
         let path_var = std::env::var_os("PATH");
@@ -175,8 +188,7 @@ mod linux {
             "touch .mcp.json 2>&1; r2=$?; ",
             "test $r1 -ne 0 -a $r2 -ne 0"
         );
-        let args = [OsString::from("-c"), OsString::from(script)];
-        let outcome = place.run_zone_c(&spec, "sh".as_ref(), &args).unwrap();
+        let outcome = run_sh(place, &spec, script);
         let stdout = String::from_utf8_lossy(&outcome.stdout);
         let stderr = String::from_utf8_lossy(&outcome.stderr);
         assert_eq!(
@@ -213,8 +225,7 @@ mod linux {
             DEFAULT_CONSOLE_TIMEOUT,
         );
         let script = "cat .env && (echo OVERWRITE > .env 2>&1; test $? -ne 0)";
-        let args = [OsString::from("-c"), OsString::from(script)];
-        let outcome = place.run_zone_c(&spec, "sh".as_ref(), &args).unwrap();
+        let outcome = run_sh(place, &spec, script);
         let stdout = String::from_utf8_lossy(&outcome.stdout);
         let stderr = String::from_utf8_lossy(&outcome.stderr);
 
@@ -251,8 +262,7 @@ mod linux {
         let spec = f.zone_c(path_var.as_deref(), None, DEFAULT_CONSOLE_TIMEOUT);
         let script = "cat .envrc; cd services/api && cat .env .env.local .envrc .env.example; \
                       echo x > .env";
-        let args = [OsString::from("-c"), OsString::from(script)];
-        let outcome = place.run_zone_c(&spec, "sh".as_ref(), &args).unwrap();
+        let outcome = run_sh(place, &spec, script);
 
         assert_eq!(
             String::from_utf8_lossy(&outcome.stdout),
@@ -269,9 +279,8 @@ mod linux {
         let f = Fixture::new();
         let path_var = std::env::var_os("PATH");
         let spec = f.zone_c(path_var.as_deref(), None, Duration::from_millis(300));
-        let args = [OsString::from("-c"), OsString::from("sleep 30 & wait")];
         let started = Instant::now();
-        let outcome = place.run_zone_c(&spec, "sh".as_ref(), &args).unwrap();
+        let outcome = run_sh(place, &spec, "sleep 30 & wait");
         let elapsed = started.elapsed();
 
         assert!(outcome.timed_out, "{outcome:?}");

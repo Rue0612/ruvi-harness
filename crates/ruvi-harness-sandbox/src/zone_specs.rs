@@ -114,23 +114,10 @@ impl Sandboxes {
     }
 
     /// Runs a command in Zone C with a wall-clock timeout, which kills its
-    /// whole process tree.
-    ///
-    /// # Errors
-    /// The sandbox can't be made or started.
-    pub fn run_zone_c(
-        &self,
-        spec: &ZoneCSpec<'_>,
-        program: &OsStr,
-        args: &[OsString],
-    ) -> Result<RunOutcome, SandboxError> {
-        self.run_zone_c_until(spec, program, args, None, &RunStop::default())
-    }
-
-    /// Like [`Self::run_zone_c`], ended early by `stop`, and with `input` as
-    /// the program's standard input when given, for a program that writes a
-    /// file: the write stays confined to Zone C's writable paths, whatever
-    /// links the path goes through.
+    /// whole process tree, ended early by `stop`, and with `input` as the
+    /// program's standard input when given, for a program that writes a file:
+    /// the write stays confined to Zone C's writable paths, whatever links
+    /// the path goes through.
     ///
     /// # Errors
     /// The sandbox can't be made or started.
