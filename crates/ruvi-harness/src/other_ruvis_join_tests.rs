@@ -92,10 +92,9 @@ fn an_agent_of_another_ruvi_has_a_card_without_the_keys() {
         assert_eq!(actions(card(&map, "far")), [""; 0]);
         assert!(actions(card(&map, "c-1")).contains(&"model"));
         assert!(actions(card(&map, "own")).contains(&"new"));
-        let agent = &map.agents[far["id"].as_str().unwrap()];
-        let shown = Elsewhere::of(agent).unwrap().to_string();
+        let shown = map.there[far["id"].as_str().unwrap()].to_string();
         assert_eq!(shown, "d-1 waits in the Ruvi of `far`: answer it there");
-        assert_eq!(Elsewhere::of(&running.agents[0]), None);
+        assert_eq!(map.there.len(), 1, "not those of this Ruvi");
     }
 }
 
@@ -107,7 +106,7 @@ fn an_idle_project_of_another_ruvi_has_a_card() {
     let map = map(&running);
     let text = &card(&map, "far")["card"]["lines"][0][0]["text"];
     assert_eq!(text, "no agents yet");
-    assert_eq!(map.summary[0]["text"], "own");
+    assert_eq!(map.summary[0]["text"], "2 projects");
 }
 
 #[test]
@@ -259,6 +258,28 @@ fn a_ruvi_says_its_own_teams_and_goals() {
     assert_eq!(its("c-2"), (Some("goal-1"), None), "its goal has two teams");
     assert_eq!(its("c-3"), (Some("goal-2"), Some("area-2")));
     assert_eq!(its("c-4"), (None, None));
+}
+
+/// As on its own map: an agent that waits may have ended, and the first
+/// message to one of a team is the harness's, not the user's.
+#[test]
+fn a_ruvi_says_who_does_each_task_of_a_team() {
+    let own = Some(Path::new("/p/own"));
+    let mut running = with_teams();
+    running.agents.retain(|agent| agent.id != "c-2");
+    let text = "You are one agent of a team. Write src/secret.rs";
+    running.agents[0] = serde_json::from_value(json!({ "id": "c-1", "repoRoot": "/p/own",
+        "worktree": "/wt", "state": "working", "task": text, "now": null }))
+    .unwrap();
+    let (agents, teams) = (&running.agents, &running.teams);
+    let said = said(own, agents, teams, &HashMap::new(), Vec::new());
+    let of = |id: &str| {
+        let agent = said.agents.iter().find(|agent| agent.id == id).unwrap();
+        (agent.state, agent.task.as_deref(), agent.goal.as_deref())
+    };
+    assert_eq!(of("c-1"), (State::Working, Some("lua"), Some("goal-1")));
+    assert_eq!(of("c-2"), (State::Waiting, Some("c"), Some("goal-1")));
+    assert_eq!(said.agents.len(), 4, "each once");
 }
 
 /// What a project keeps for itself (harness decision `0143`).

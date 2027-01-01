@@ -5,6 +5,7 @@ use serde_json::json;
 use super::*;
 use crate::agents_map_cards::Running;
 use crate::other_ruvis::OtherRuvis;
+use crate::other_ruvis_said::{self, Kind};
 use crate::test_daemon::{Ruvi, fake};
 
 fn running() -> Value {

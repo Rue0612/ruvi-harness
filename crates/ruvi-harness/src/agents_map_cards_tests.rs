@@ -111,10 +111,13 @@ fn projects_come_with_their_agents_and_this_one_first() {
         .iter()
         .map(|n| n["title"].as_str().unwrap())
         .collect();
-    assert_eq!(titles, ["b", "a", "b", "d-1", "a", "c-1"]);
-    let (beside, own_map) = (&map.nodes[1]["card"], &map.nodes[5]["card"]["map"]);
-    assert_eq!(beside["opens"], *own_map, "another project opens its own");
-    assert_eq!(lines(&map.nodes[3])[0], "No message yet");
+    assert_eq!(titles, ["b", "d-1", "a", "c-1"]);
+    let folders = [&map.nodes[0]["id"], &map.nodes[2]["id"]];
+    assert_eq!(json!(map.map_folders), json!(folders));
+    let of = |at: usize| &map.nodes[at]["card"]["map"];
+    assert_eq!(of(2), of(3), "another project is a folder on its own map");
+    assert!(of(0).is_null() && !of(2).is_null());
+    assert_eq!(lines(&map.nodes[1])[0], "No message yet");
     let key = &map.nodes[0]["actions"][0]["key"];
     assert_eq!(*key, Value::Null, "Ruvi takes only a letter or digit");
 }

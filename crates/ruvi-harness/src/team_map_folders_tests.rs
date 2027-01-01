@@ -1,6 +1,6 @@
 //! The folders of the timeline.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::HashMap;
 use std::path::Path;
 
 use ruvi_harnessd::config::KeysConfig;
@@ -31,7 +31,7 @@ fn draw(plan: &Plan, agents: &[OnMap]) -> Cards {
         agents,
         teams: &Teams::default(),
         plan,
-        elsewhere: &BTreeSet::new(),
+        others: &std::collections::BTreeMap::new(),
         needs: &HashMap::new(),
         own: Some(Path::new(ROOT)),
         keys: &KeysConfig::default(),

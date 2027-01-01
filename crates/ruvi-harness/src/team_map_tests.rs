@@ -39,7 +39,7 @@ pub fn goal(id: &str, state: &str, areas: &[(&str, u32)], tasks: Vec<Value>) -> 
 }
 
 /// Two teams, a goal of one, one that both do, and a small one.
-fn teams() -> Teams {
+pub fn teams() -> Teams {
     let area = |id: &str, name: &str, place: u32| json!({ "repoRoot": ROOT, "id": id, "name": name, "paths": ["src"], "place": place });
     let agent = |id: &str| json!({ "agent": id });
     let goals = json!([
@@ -99,15 +99,15 @@ pub fn agents(ids: &[&str]) -> Vec<OnMap> {
 }
 
 pub fn draw(teams: &Teams, agents: &[OnMap]) -> Cards {
-    draw_beside(teams, agents, &BTreeSet::new())
+    draw_beside(teams, agents, &Others::new())
 }
 
-fn draw_beside(teams: &Teams, agents: &[OnMap], elsewhere: &BTreeSet<PathBuf>) -> Cards {
+pub fn draw_beside(teams: &Teams, agents: &[OnMap], others: &Others) -> Cards {
     let scene = Scene {
         agents,
         teams,
         plan: &Plan::default(),
-        elsewhere,
+        others,
         needs: &HashMap::from([(((ROOT.into()), "c-2".to_owned()), "review 1".to_owned())]),
         own: Some(Path::new(ROOT)),
         keys: &KeysConfig::default(),
@@ -123,7 +123,7 @@ fn name(node: &Value) -> String {
 }
 
 /// The cards on one map in their order, those under a line further in.
-fn on<'a>(map: &Cards, name_of: impl Into<Option<&'a str>>) -> Vec<String> {
+pub fn on<'a>(map: &Cards, name_of: impl Into<Option<&'a str>>) -> Vec<String> {
     let name_of = name_of.into();
     let nodes = map.nodes.iter();
     let here = nodes.filter(|n| n["card"]["map"] == json!(name_of));
@@ -139,7 +139,7 @@ fn on<'a>(map: &Cards, name_of: impl Into<Option<&'a str>>) -> Vec<String> {
 }
 
 /// The card called `named` on the map `on`.
-fn card<'a, 'b>(map: &'a Cards, on: impl Into<Option<&'b str>>, named: &str) -> &'a Value {
+pub fn card<'a, 'b>(map: &'a Cards, on: impl Into<Option<&'b str>>, named: &str) -> &'a Value {
     let on = on.into();
     let mut here = map.nodes.iter().filter(|n| n["card"]["map"] == json!(on));
     here.find(|node| name(node) == named)
@@ -249,8 +249,7 @@ fn a_goals_menu_shows_all_of_its_tasks() {
     assert_eq!(said.lines().collect::<Vec<_>>(), all);
 }
 
-/// `<CR>` on a goal opens the chat about it, but reads a plan that waits, and
-/// the chat of another project is in its own Ruvi.
+/// `<CR>` on a goal opens the chat about it, but reads a plan that waits.
 #[test]
 fn a_goals_first_action_is_the_chat_about_it() {
     let first = |map: &Cards| {
@@ -320,28 +319,6 @@ fn it_opens_on_what_needs_you() {
         "else on the first card"
     );
     assert_eq!(first(&Teams::default(), &[]), "PROJECT ruvi");
-}
-
-#[test]
-fn projects_of_other_ruvis_are_closed_folders_beside_it() {
-    let far = PathBuf::from("/p/other");
-    let mut agents = agents(&["c-3", "far"]);
-    agents[1].repo_root.clone_from(&far);
-    let map = draw_beside(&teams(), &agents, &BTreeSet::from([far.clone()]));
-    assert_eq!(on(&map, None), ["PROJECT ruvi", "PROJECT other"]);
-    let edge = &map.edges[0];
-    let ends = [&map.nodes[0]["id"], &map.nodes[1]["id"]];
-    assert_eq!([&edge["from"], &edge["to"]], ends);
-    let own = opens(&map, "PROJECT ruvi");
-    assert_eq!(on(&map, own)[..2], ["PROJECT ruvi", "TEAM Interface"]);
-    let there = opens(&map, "PROJECT other");
-    assert_eq!(on(&map, there), ["PROJECT other", " t"]);
-    let folder = card(&map, there, "PROJECT other");
-    assert_eq!(folder["actions"], json!([]), "only its own Ruvi changes it");
-    assert_eq!(json!(map.elsewhere[&far]), map.nodes[1]["id"]);
-    // It starts in this Ruvi's project.
-    let first = card(&map, own, "TEAM Interface");
-    assert_eq!(json!(map.first), first["id"]);
 }
 
 /// You learn where a card is, so another that comes or goes changes neither

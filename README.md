@@ -395,7 +395,7 @@ Data is in `~/.local/share/ruvi/plugin-data/ruvi-harness`. Only Ruvi can start t
 
 There is one daemon for each project, with its own folder. All of them share one folder with the spending limits, what was spent today, the chosen models and the agents' login, so every limit counts for all projects together ([decision 0081](./docs/decisions/0081-one-service-for-each-project.md)).
 
-The open Ruvis tell each other their teams and goals, what their agents do and what waits for you, over sockets in the plugin's data and only in memory. The map and the pending list show the agents and what waits. To answer an agent of another project, go to its Ruvi: `<CR>` says which one it is (decisions [0085](./docs/decisions/0085-open-ruvis-tell-each-other.md) and [0143](./docs/decisions/0143-open-ruvis-tell-their-teams.md)). This is what the `listen-local` permission is for.
+The open Ruvis tell each other their teams and goals, what their agents do and what waits for you, over sockets in the plugin's data and only in memory. The project's tab has each open project as a folder, with its teams, goals and agents, and the pending list has what waits in all of them. Ruvi's `map_folders_layout` puts the closed ones in tabs or at the side. To answer an agent of another project, go to its Ruvi: `<CR>` says which one it is (decisions [0085](./docs/decisions/0085-open-ruvis-tell-each-other.md), [0143](./docs/decisions/0143-open-ruvis-tell-their-teams.md) and [0144](./docs/decisions/0144-open-projects-are-folders-of-one-map.md)). This is what the `listen-local` permission is for.
 
 ## Docs
 

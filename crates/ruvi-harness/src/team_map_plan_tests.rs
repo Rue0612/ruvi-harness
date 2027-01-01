@@ -55,7 +55,7 @@ fn draw(plan: &Plan, teams: &Teams, agents: &[OnMap]) -> Cards {
         agents,
         teams,
         plan,
-        elsewhere: &BTreeSet::new(),
+        others: &std::collections::BTreeMap::new(),
         needs: &HashMap::new(),
         own: Some(Path::new(ROOT)),
         keys: &KeysConfig::default(),
@@ -184,7 +184,7 @@ fn tasks_are_on_the_map_of_their_team() {
     );
     let area = &teams(&[]).areas[0];
     let on = |title: &str| titled(&map, title)["card"]["map"].clone();
-    let own = json!(crate::team_map::team_map(area));
+    let own = json!(crate::team_map::team_map(&area.repo_root, &area.id));
     assert_eq!(
         [on("Do T1"), on("Do T2"), on("Do T5")],
         [(); 3].map(|()| own.clone())

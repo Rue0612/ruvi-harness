@@ -12,7 +12,7 @@ To see at a glance who works on what, what needs you, what can start now and wha
 
 | Part | What it shows |
 | --- | --- |
-| First line | The project. Ruvi adds `▲ N need you` and the names of the views |
+| First line | The project, or how many are open. Ruvi adds `▲ N need you` and the names of the views |
 | Project folder | Open, labelled `PROJECT`: its name and how many tasks of the plan are done. Inside are its teams, its agents of no team and `Other tasks` |
 | Team folder | Labelled `TEAM`. Closed: its goals, its tasks, its agents and what needs you. Open: a line for each goal over its agents, then `No goal`, `Other tasks` and the plans that wait for your yes |
 | `Other tasks` | A folder labelled `PLAN`: the tasks of no team, and the done ones |
@@ -22,7 +22,7 @@ To see at a glance who works on what, what needs you, what can start now and wha
 | Label of a task, a goal or an agent | The number of its task in the plan. `NEW` when it is not in the plan, once there is one |
 | Last line | The keys |
 
-A task that an agent or a goal works on has no other card. At most 512 cards; the rest are counted as `N not shown`, and done tasks are the first to go. Projects of another Ruvi are on the map too, and `<CR>` on them says in which Ruvi to answer ([0085](../decisions/0085-open-ruvis-tell-each-other.md)).
+A task that an agent or a goal works on has no other card. At most 512 cards; the rest are counted as `N not shown`, and done tasks are the first to go. Other open projects are folders beside this one ([state 8](#8-several-open-projects)).
 
 ## States
 
@@ -78,6 +78,28 @@ A column for each status: `Waits`, `Can start`, `Working`, `Needs you` and `Done
 
 ![The agents of a project without a plan, in the default theme](https://raw.githubusercontent.com/Rue0612/ruvi-media/e0ee052a6d7fd40a95f2137c10ddc5eed39da858/ruvi-harness/project-tab-3/no-plan.png)
 
+### 8. Several open projects
+
+Each project with a Ruvi open is a folder beside this one, which comes first ([0144](../decisions/0144-open-projects-are-folders-of-one-map.md)). `-` goes to the project's folder, `h` and `l` open another one, `j` goes in. A closed one says how many teams it has, or agents, and how many things need you there.
+
+![Three open projects](https://raw.githubusercontent.com/Rue0612/ruvi-media/b8671a30f21aad3d106427caacafe137a343a54f/ruvi-harness/open-projects/own.png)
+
+Its teams, goals and agents show as in its own Ruvi, but only to look at: `<CR>` on what waits says in which Ruvi to answer.
+
+![Another project](https://raw.githubusercontent.com/Rue0612/ruvi-media/b8671a30f21aad3d106427caacafe137a343a54f/ruvi-harness/open-projects/other.png)
+
+![A team of another project, and where to answer](https://raw.githubusercontent.com/Rue0612/ruvi-media/b8671a30f21aad3d106427caacafe137a343a54f/ruvi-harness/open-projects/team.png)
+
+![From this project to another, into a team and back](https://raw.githubusercontent.com/Rue0612/ruvi-media/b8671a30f21aad3d106427caacafe137a343a54f/ruvi-harness/open-projects/tour.gif)
+
+With Ruvi's `map_folders_layout = "side"` the closed ones are in a column.
+
+![The closed projects at the side](https://raw.githubusercontent.com/Rue0612/ruvi-media/b8671a30f21aad3d106427caacafe137a343a54f/ruvi-harness/open-projects/side.png)
+
+A project whose Ruvi closes leaves, and a message says so.
+
+![After the Ruvi of a project closed](https://raw.githubusercontent.com/Rue0612/ruvi-media/b8671a30f21aad3d106427caacafe137a343a54f/ruvi-harness/open-projects/closed.png)
+
 ## Actions
 
 | Action | Default key | Set in |
@@ -129,6 +151,7 @@ Cards (project, teams, goals, agents and tasks), a menu (the card's actions), a 
 | --- | --- |
 | One tab for teams, board and timeline | [0128](../decisions/0128-one-tab-for-the-project.md) |
 | Ruvi draws the map; only the daemon's memory keeps what agents do | [0023](../decisions/0023-map-of-agents.md), [Ruvi 0042](https://github.com/Rue0612/ruvi/blob/main/docs/decisions/0042-one-map-two-layouts.md) |
+| Every open project is a folder of one map | [0144](../decisions/0144-open-projects-are-folders-of-one-map.md), [Ruvi 0145](https://github.com/Rue0612/ruvi/blob/main/docs/decisions/0145-open-folders-stay-side-by-side.md) |
 | The project and each team are open folders | [0136](../decisions/0136-the-project-and-its-teams-are-open-folders.md), [Ruvi 0140](https://github.com/Rue0612/ruvi/blob/main/docs/decisions/0140-a-map-can-be-an-open-folder.md) |
 | The plan is on your computer, and no agent reads it | [0107](../decisions/0107-the-plan-of-a-project.md) |
 | What needs you is a card of its own color | [0126](../decisions/0126-what-needs-you-is-one-card.md) |

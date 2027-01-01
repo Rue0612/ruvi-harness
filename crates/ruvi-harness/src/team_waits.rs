@@ -19,8 +19,7 @@ use crate::chat::{Chats, one_line, team_place};
 use crate::home_facts::Place;
 use crate::news::News;
 use crate::notices::Told;
-use crate::other_ruvis_join::{Elsewhere, pending, said};
-use crate::other_ruvis_said::{self, Kind};
+use crate::other_ruvis_join::{Elsewhere, asked, pending, said};
 use crate::outcome::Agent;
 use crate::review_waits::{ReviewWaits, ToReview};
 use crate::team_asks::listed;
@@ -280,37 +279,12 @@ impl TeamWaits {
         chats: &Chats,
         place: &Place,
     ) {
-        let of_teams = all.iter().map(|waits| {
-            let task = waits.about.task.as_ref();
-            let agent = task.and_then(|task| task.agent.clone());
-            // A plan of an AI that ran out is about no goal alone.
-            let goal = waits.plan.is_none().then(|| waits.about.goal.clone());
-            (&waits.item, agent, goal)
-        });
-        let of_access = access
-            .iter()
-            .map(|(item, one)| (item, Some(one.agent.1.clone()), None));
-        let of_reviews = reviews
-            .iter()
-            .map(|item| (item, Some(item.place.clone()), None));
-        let pending =
-            of_teams
-                .chain(of_access)
-                .chain(of_reviews)
-                .filter_map(|(item, agent, goal)| {
-                    Some(other_ruvis_said::Waits {
-                        kind: Kind::named(&item.kind)?,
-                        text: item.text.clone(),
-                        place: item.place.clone(),
-                        agent,
-                        goal,
-                    })
-                });
+        let pending = asked(all, access, reviews);
         let (own, needs) = (place.root.as_deref(), chats.needs());
         let said = {
             let state = self.lock();
             let (agents, teams) = (&state.agents, &state.teams);
-            said(own, agents, teams, &needs, pending.collect())
+            said(own, agents, teams, &needs, pending)
         };
         place.others.say(said);
     }

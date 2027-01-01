@@ -114,6 +114,7 @@ fn changes(was: &Value, now: &Value) -> Value {
         "removeEdges": unlinked.collect::<Vec<_>>(),
         "summary": now["summary"],
         "folders": now["folders"],
+        "mapFolders": now["mapFolders"],
     })
 }
 
@@ -128,7 +129,7 @@ mod tests {
         let was = json!({ "flow": 1, "summary": [], "folders": [],
             "nodes": [node("a", "A"), node("b", "B"), node("c", "C")],
             "edges": [edge("b", "ok"), edge("c", "ok")] });
-        let now = json!({ "flow": 1, "summary": ["x"], "folders": ["a"],
+        let now = json!({ "flow": 1, "summary": ["x"], "folders": ["a"], "mapFolders": ["d"],
             "nodes": [node("a", "A"), node("b", "new"), node("d", "D")],
             "edges": [edge("b", "warn"), edge("d", "ok")] });
         let update = changes(&was, &now);
@@ -144,6 +145,7 @@ mod tests {
         assert_eq!(update["removeEdges"], json!([{ "from": "a", "to": "c" }]));
         assert_eq!(update["summary"], json!(["x"]));
         assert_eq!(update["folders"], json!(["a"]));
+        assert_eq!(update["mapFolders"], json!(["d"]));
     }
 
     /// A folder has its cards in the order of the map, and Ruvi puts a new

@@ -31,7 +31,7 @@ fn map(teams: &Teams) -> Cards {
         agents: &[],
         teams,
         plan: &crate::roadmap_cards::Plan::default(),
-        elsewhere: &std::collections::BTreeSet::new(),
+        others: &std::collections::BTreeMap::new(),
         needs: &HashMap::new(),
         own: Some(Path::new("/p")),
         keys: &KeysConfig::default(),

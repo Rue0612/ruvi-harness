@@ -143,7 +143,9 @@ async fn the_map_follows_the_daemon_until_it_closes() {
 
     let done = json!({ "result": null });
     let works = rig.take(methods::UI_FLOW_UPDATE, &done).await;
-    assert_eq!(works["upsertNodes"][0]["card"]["status"]["text"], "working");
+    let mut changed = works["upsertNodes"].as_array().unwrap().iter();
+    let card = changed.find(|node| node["id"] == *agent).unwrap();
+    assert_eq!(card["card"]["status"]["text"], "working");
     assert_eq!(works.get("active"), None, "the user's card stays selected");
 
     let action = |action: &str, flow: u64| json!({ "flow": flow, "node": agent, "action": action });

@@ -12,6 +12,7 @@ use ruvi_harnessd::worktrees::is_agent_id;
 use serde::{Deserialize, Serialize};
 
 use crate::agents_map_cards::{MAX_TEXT, State};
+use crate::team_list::GoalState;
 
 /// Grows with every change of [`Said`]. Another one is not read.
 const VERSION: u32 = 2;
@@ -62,6 +63,19 @@ pub enum GoalIs {
     Paused,
     Stopped,
     Done,
+}
+
+impl From<GoalIs> for GoalState {
+    fn from(state: GoalIs) -> Self {
+        match state {
+            GoalIs::Draft => Self::Draft,
+            GoalIs::Waiting => Self::Waiting,
+            GoalIs::Running => Self::Running,
+            GoalIs::Paused => Self::Paused,
+            GoalIs::Stopped => Self::Stopped,
+            GoalIs::Done => Self::Done,
+        }
+    }
 }
 
 /// A goal of the teams in the project of another Ruvi.
