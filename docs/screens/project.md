@@ -86,7 +86,7 @@ A column for each status: `Waits`, `Can start`, `Working`, `Needs you` and `Done
 | Back to the chat you were in | `m` | Ruvi |
 | Back or close | `-`, `q` | Ruvi |
 
-The keys of a goal and of a team's task are in the [README](../../README.md). The other keys of the map are in Ruvi's `:help map-cards`.
+The keys of a plan that waits are in [team-plan.md](team-plan.md). The ones of a goal and of a team's task are in the [README](../../README.md). The other keys of the map are in Ruvi's `:help map-cards`.
 
 ## Colors
 
@@ -125,4 +125,3 @@ Cards (project, teams, goals, agents and tasks), a menu (the card's actions), a 
 - Keeping a `NEW` card in the plan, and changing a task from here. Until then, the plan changes only with the copy.
 - Going from a chat to its card on any view.
 - A folder on the timeline for each version.
-- A page for the pages of a team's plan.
