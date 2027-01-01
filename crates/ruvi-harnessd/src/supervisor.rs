@@ -384,6 +384,7 @@ impl Supervisor {
             _ if method.starts_with(CODE_METHODS) => self.dispatch_code(method, params),
             _ if method.starts_with(ROADMAP_METHODS) => self.dispatch_roadmap(method, params),
             "backend/list" => Ok(self.handle_backend_list()),
+            "home/facts" => self.handle_home_facts(params),
             _ => Err((METHOD_NOT_FOUND, format!("unknown method `{method}`"))),
         }
     }

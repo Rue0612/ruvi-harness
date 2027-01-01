@@ -356,6 +356,24 @@ impl Chats {
         Ok(chats)
     }
 
+    /// Number of chats of `repo_root` that have something to show. Matches
+    /// `self.list(repo_root)?.len()` without sorting or retaining full [`Chat`]
+    /// records.
+    pub fn count(&self, repo_root: &Path) -> Result<usize, ChatError> {
+        let project = project_key(repo_root);
+        let ids = names(&self.root.join(&project))?;
+        let key = |id| ChatKey {
+            project: project.clone(),
+            id,
+        };
+        Ok(ids
+            .into_iter()
+            .filter(|id| !id.starts_with(DELETING_PREFIX) && id != ORGANIZER)
+            .filter_map(|id| self.load(&key(id)).ok())
+            .filter(|chat| chat.title.is_some() && chat.id != ORGANIZER)
+            .count())
+    }
+
     /// Deletes the chat, the agent's memory included, now.
     pub fn delete(&self, hold: &Hold) -> Result<(), ChatError> {
         let dir = self.dir(&hold.key);

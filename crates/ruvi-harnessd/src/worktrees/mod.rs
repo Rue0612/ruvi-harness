@@ -232,6 +232,28 @@ impl WorktreeStore {
         Ok(store)
     }
 
+    /// Reconstructs a store from a `repo_cache`-verified `(repo_root,
+    /// project_dir)` pair without spawning Git, provided the harness's own git
+    /// directory still exists on disk.
+    pub(crate) fn from_cached(
+        repo_root: PathBuf,
+        project_dir: PathBuf,
+        data_dir: &Path,
+    ) -> Option<Self> {
+        let common_dir = own::own_dir(data_dir, &repo_root);
+        if !common_dir.is_dir() {
+            return None;
+        }
+        let key = project_key(&repo_root);
+        Some(Self {
+            repo_root,
+            project_dir,
+            common_dir,
+            base: data_dir.join(WORKTREES_DIR).join(&key),
+            chats: data_dir.join(CHATS_DIR).join(key),
+        })
+    }
+
     /// The store of the repository at `root`, which the daemon made. It holds
     /// its own worktrees, and has no agents.
     fn alone(root: PathBuf, dir: &Path) -> Self {

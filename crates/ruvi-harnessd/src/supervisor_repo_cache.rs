@@ -159,6 +159,13 @@ impl RepoRootCache {
     /// Returns the cached `repo_root` for `repo_path` when `common_dir` still
     /// exists and all stamped config and `.git` metadata match.
     pub(crate) fn get(&self, repo_path: &Path) -> Option<PathBuf> {
+        self.get_with_project_dir(repo_path).map(|(root, _)| root)
+    }
+
+    /// Returns the cached `(repo_root, project_dir)` for `repo_path` when
+    /// `common_dir` still exists and all stamped config and `.git` metadata
+    /// match.
+    pub(crate) fn get_with_project_dir(&self, repo_path: &Path) -> Option<(PathBuf, PathBuf)> {
         let key = fs::canonicalize(repo_path).ok()?;
         let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
         let valid = inner
@@ -173,7 +180,7 @@ impl RepoRootCache {
         let clock = inner.clock;
         let entry = inner.entries.get_mut(&key)?;
         entry.last_used = clock;
-        Some(entry.repo_root.clone())
+        Some((entry.repo_root.clone(), entry.common_dir.clone()))
     }
 
     /// Inserts or refreshes a verified [`WorktreeStore`] resolution for
