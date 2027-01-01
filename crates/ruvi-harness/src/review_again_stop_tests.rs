@@ -9,7 +9,9 @@ impl Fixture {
             match self.calls.recv().await.unwrap() {
                 Call::Stop(params) => return params,
                 Call::Saved(_) | Call::Accepted => {}
-                Call::Proofs(_) | Call::Words(_) => panic!("nothing was stopped"),
+                Call::Proofs(_) | Call::Words(_) | Call::Secrets(..) => {
+                    panic!("nothing was stopped")
+                }
             }
         }
     }

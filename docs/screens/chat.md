@@ -114,6 +114,12 @@ A turn that changed files ends with a review block, and the review opens in tabs
 
 When it ends, the chat says what you kept. Your reject reasons go ahead of your next message. A rejection never starts a turn by itself.
 
+When you asked for the pull request itself, the block also says what comes of it: `For a pull request: Ruvi asks you when the tests end`, then `Checked for a pull request: no known secret is in it` under Ruvi's question, or why you have to read the review first. Code that you sent this way is `sent unread`, and not accepted ([0155](../decisions/0155-a-pull-request-before-the-review.md)).
+
+![Code that went out unread](https://raw.githubusercontent.com/Rue0612/ruvi-media/6ddfe1c5856b26197d03b85942f9878b97279f1e/ruvi-harness/direct-pull-request/2-sent.png)
+
+![A secret, so the review has to be read](https://raw.githubusercontent.com/Rue0612/ruvi-media/6ddfe1c5856b26197d03b85942f9878b97279f1e/ruvi-harness/direct-pull-request/3-secret.png)
+
 When the project's newest code changed the same places as the chat's pull request, GitHub can't merge it. Pull that code, then ask the chat to solve it. The new review says so, shows all that the pull request changes in the newest code, and goes to the same pull request:
 
 ![A review that solves the pull request](https://raw.githubusercontent.com/Rue0612/ruvi-media/510c67d6d1520aa45e47808bc6605e437d439a20/ruvi-harness/chat-solves-conflict/1-chat.png)
