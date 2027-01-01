@@ -52,7 +52,14 @@ pub fn show_hidden(text: &str) -> String {
     shown
 }
 
-/// The same, but the lines of `text` stay lines.
+/// `text` without its hidden characters. What separates words stays.
+#[must_use]
+pub fn without_hidden(text: &str) -> String {
+    let seen = |c: &char| c.is_whitespace() || !is_hidden(*c);
+    text.chars().filter(seen).collect()
+}
+
+/// [`show_hidden`], but the lines of `text` stay lines.
 #[must_use]
 pub fn show_hidden_lines(text: &str) -> String {
     let lines: Vec<String> = text.lines().map(show_hidden).collect();
@@ -63,7 +70,13 @@ pub fn show_hidden_lines(text: &str) -> String {
 mod tests {
     use serde_json::{Value, json};
 
-    use super::show_hidden;
+    use super::{show_hidden, without_hidden};
+
+    #[test]
+    fn only_what_can_be_read_stays() {
+        let text = "a\u{200b}b\n\tc \u{202e}d\u{e0041}";
+        assert_eq!(without_hidden(text), "ab\n\tc d");
+    }
 
     #[test]
     fn hidden_characters_are_shown_and_json_keeps_its_meaning() {

@@ -32,10 +32,10 @@ const GAP: usize = 2;
 const NOW: &str = "as now";
 const OPEN: &str = "open";
 const NOT_OPEN: &str = "not open";
-/// What sharing a team means, in lines that fit the window.
+/// What sharing a team does today, in lines that fit the window.
 const MEANS: [&str; 3] = [
-    "Its goals can then have a part here.",
-    "Each part waits for your yes in this Ruvi,",
+    "So far this only joins the two teams.",
+    "Each goal still stays in one project,",
     "and no agent sees the other project.",
 ];
 

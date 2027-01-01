@@ -21,7 +21,7 @@ Accepted, 2026-12-28 (Rue). Adds to [0147](./0147-a-chat-goes-on-the-same-pull-r
 **Cost:** about 100 tokens for the tool in each conversation.
 
 **Limits:**
-- The check finds no other password written in the code, and no secret that was split or disguised.
+- The check finds no other password written in the code, and no secret that was split or disguised. It reads a text as you see it.
 - An old line between two changes of a file counts as added. A secret there only means that you read the review.
 - A check that failed before the change too also leads to the review.
 - A project that the harness can't test goes out untested. The description lists only what ran.

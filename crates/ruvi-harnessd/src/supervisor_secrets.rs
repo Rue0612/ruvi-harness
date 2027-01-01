@@ -10,6 +10,7 @@ use ruvi_harness_sandbox::{CanaryRegistry, ScanVerdict, SecretScanner};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::hidden_chars::without_hidden;
 use crate::supervisor::{RpcResult, Supervisor, WORKTREE_ERROR, err_code, parse_params};
 use crate::worktrees::WorktreeStore;
 
@@ -57,8 +58,13 @@ impl Supervisor {
 /// The places of `req` with one of the `known` secrets, or the shape of one.
 fn found(req: &SecretsParams, known: &[CanaryRegistry]) -> Vec<String> {
     let has = |text: &str| {
+        // As it is written, and as it is read.
+        let seen = without_hidden(text);
         let mut all = known.iter().map(SecretScanner::new);
-        all.any(|scanner| scanner.scan_str(text) != ScanVerdict::Clean)
+        all.any(|scanner| {
+            let mut texts = [text, &seen].into_iter();
+            texts.any(|text| scanner.scan_str(text) != ScanVerdict::Clean)
+        })
     };
     let mut found = Vec::new();
     for file in &req.files {
