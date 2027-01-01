@@ -80,11 +80,9 @@ Teams are permanent areas of a project and cost nothing while idle ([decision 00
 
 **A team can span two projects,** such as a plugin and the editor it runs in:
 
-- **The plan** names the project of each piece. What one project promises the other is a contract, like any other.
-- **A piece belongs to one project,** and its agent changes nothing in the other meanwhile. Work that touches both is split in two pieces, one for each. The same agent may do one after the other: the only case where an agent takes a second piece.
-- **Each project keeps its own accepted line, reviews and merge,** so it is clear what you accept in each.
-- **Tests run on both new versions together,** besides each project's own.
-- **Merges can't happen at once.** The provider goes first, and each side must also pass with the other's old version. You merge, as always.
+- **Each project has one half,** with its own plan, agents, tokens, reviews and merge ([decision 0153](./decisions/0153-a-team-of-two-projects.md)). No agent or service sees the other project.
+- **The provider goes first.** What it promises the other is a contract, like any other. Only that and a sentence with the goal go to the other project, and you read them before.
+- **Tests on both new versions together** come later: they need the code of both in one sandbox. Each side should then also pass with the other's old version, since merges can't happen at once.
 
 ## 5. Avoiding conflicts
 
@@ -203,7 +201,7 @@ If orchestrators don't pay for themselves, they stay off.
 | 18 | Orchestrator on call | a refused contract gives a new plan, and nothing runs before your yes |
 | 19 | Benchmark, with and without orchestrators | section 9 |
 | | **E. Teams across two projects** | |
-| 20 | Plan with a project for each piece; contracts between projects | a piece can't change the other project; a plan without the join order is refused |
+| 20 | A half in each project; contracts between projects | no agent sees the other project; the second half waits for your yes |
 | 21 | Both new versions tested together, and each with the other's old one | a change that breaks the old version of the other side is held |
 
 Part A is useful alone, with two agents you start by hand, and PR 1 goes first. Only Rust has symbols and built-in tests today, so teams start with Rust only.

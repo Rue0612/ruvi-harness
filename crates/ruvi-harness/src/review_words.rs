@@ -11,6 +11,7 @@ use ruvi_harnessd::walkthrough::{MAX_NODE_BODY_CHARS, SUMMARY_NODE_ID, clip};
 use serde_json::{Value, json};
 
 use crate::chat_output::{clean, turn_spend};
+use crate::review_checks::add_to_line;
 use crate::review_proofs::OpenedReview;
 
 /// Daemon method that asks the agent.
@@ -21,6 +22,9 @@ const AGENT_SAYS: &str = "The agent says:";
 const CHECKED: &str = "Checked, not from the agent:";
 /// The same once another AI says something in the node too.
 const CHECKED_ALONE: &str = "Checked, not from an AI:";
+/// Marks the box of a part that nobody explained, on its second line.
+const NOT_EXPLAINED: &str = " · Not explained";
+const NOT_EXPLAINED_STYLE: &str = "warn";
 /// The review's block in the chat while the agent writes.
 pub(crate) const WRITING: &str = "The agent is explaining this work…";
 /// Least room worth using after a node's facts, in characters.
@@ -41,7 +45,8 @@ pub(crate) struct Words {
 /// what it wrote before. A failure is a note: the map has its facts anyway.
 pub(crate) async fn ask(opened: &OpenedReview, kept_only: bool) -> Words {
     let work = &opened.work;
-    let mut nodes = questions(&opened.raw_nodes);
+    let parts = questions(&opened.raw_nodes);
+    let mut nodes = parts.clone();
     if !work.of_team && !nodes.is_empty() {
         let extra = [PULL_TITLE_ID, PULL_TEXT_ID];
         nodes.extend(extra.map(|id| json!({ "id": id, "title": id })));
@@ -63,13 +68,10 @@ pub(crate) async fn ask(opened: &OpenedReview, kept_only: bool) -> Words {
     };
     let mut by_node: BTreeMap<String, String> =
         serde_json::from_value(answer["words"].clone()).unwrap_or_default();
+    let has_text = |node: &&Value| by_node.contains_key(node["id"].as_str().unwrap_or_default());
+    let explained = parts.iter().filter(has_text).count();
     let spend = turn_spend(&answer["turnUsage"]);
-    let note = match (by_node.is_empty(), spend) {
-        (true, None) => None,
-        (true, Some(spend)) => Some(format!("The agent explained nothing · {spend}")),
-        (false, None) => Some("Explained by the agent".to_owned()),
-        (false, Some(spend)) => Some(format!("Explained by the agent · {spend}")),
-    };
+    let note = note_of(explained, parts.len() - explained, spend);
     let mut pull = |id| by_node.remove(id).map(|text: String| one_line(&text));
     let (pull_title, pull_text) = (pull(PULL_TITLE_ID), pull(PULL_TEXT_ID));
     Words {
@@ -78,6 +80,22 @@ pub(crate) async fn ask(opened: &OpenedReview, kept_only: bool) -> Words {
         pull_title,
         pull_text,
     }
+}
+
+/// What the chat and the first box say once `explained` parts have a text and
+/// `missing` ones don't, for what `spend` says.
+fn note_of(explained: usize, missing: usize, spend: Option<String>) -> Option<String> {
+    let said = match (explained, missing) {
+        (0, _) if spend.is_none() => return None,
+        (0, _) => "The agent explained nothing".to_owned(),
+        (_, 0) => "Explained by the agent".to_owned(),
+        (_, 1) => "Explained by the agent, except 1 part".to_owned(),
+        _ => format!("Explained by the agent, except {missing} parts"),
+    };
+    Some(match spend {
+        Some(spend) => format!("{said} · {spend}"),
+        None => said,
+    })
 }
 
 fn no_words(why: &str) -> Words {
@@ -91,18 +109,25 @@ fn no_words(why: &str) -> Words {
 
 /// The nodes the agent can explain: its work, not the harness's proofs.
 fn questions(nodes: &[Value]) -> Vec<Value> {
-    let is_work = |node: &&Value| {
-        let tags = node["tags"].as_array().into_iter().flatten();
-        !tags.into_iter().any(|tag| tag == PROOFS_TAG)
-    };
     let question = |node: &Value| json!({ "id": node["id"], "title": node["title"], "path": node["target"]["file"] });
-    nodes.iter().filter(is_work).map(question).collect()
+    nodes
+        .iter()
+        .filter(|node| is_work(node))
+        .map(question)
+        .collect()
+}
+
+/// Whether `node` is work of the agent, and not a proof of the harness.
+fn is_work(node: &Value) -> bool {
+    let mut tags = node["tags"].as_array().into_iter().flatten();
+    !tags.any(|tag| tag == PROOFS_TAG)
 }
 
 impl Words {
     /// Puts each text before its node's facts, which stay whole, and has the
     /// summary say the cost. A line of the agent can't pass for a fact: its
-    /// text is one paragraph, and the facts say whose they are.
+    /// text is one paragraph, and the facts say whose they are. A part that
+    /// shows no text is marked.
     pub(crate) fn add_to(&self, nodes: &mut [Value]) {
         for node in nodes {
             let id = node["id"].as_str().unwrap_or_default();
@@ -114,8 +139,13 @@ impl Words {
                     facts = with_line(&facts, &clip(&format!("{note}."), room));
                 }
             }
-            if let Some(text) = self.by_node.get(id) {
-                facts = with_words(text, facts);
+            let text = self.by_node.get(id);
+            match text.and_then(|text| with_words(text, &facts)) {
+                Some(whole) => facts = whole,
+                None if is_work(node) => {
+                    add_to_line(node, NOT_EXPLAINED, NOT_EXPLAINED_STYLE);
+                }
+                None => {}
             }
             if !facts.is_empty() {
                 node["body"] = json!(facts);
@@ -181,7 +211,8 @@ pub(crate) fn with_found(body: &str, found: &str) -> String {
 }
 
 /// What the agent says, cut to the room `facts` leave in a node, then them.
-fn with_words(text: &str, facts: String) -> String {
+/// `None` when they leave none.
+fn with_words(text: &str, facts: &str) -> Option<String> {
     let text = one_line(text);
     let after = if facts.is_empty() {
         String::new()
@@ -189,10 +220,7 @@ fn with_words(text: &str, facts: String) -> String {
         format!("\n\n{CHECKED}\n{facts}")
     };
     let room = MAX_NODE_BODY_CHARS.saturating_sub(after.chars().count());
-    if room < LEAST_ROOM {
-        return facts;
-    }
-    clip(&format!("{AGENT_SAYS} {text}"), room) + &after
+    (room >= LEAST_ROOM).then(|| clip(&format!("{AGENT_SAYS} {text}"), room) + &after)
 }
 
 #[cfg(test)]

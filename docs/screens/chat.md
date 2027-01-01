@@ -31,7 +31,7 @@ A **panel** has a bar on its left and an empty row above and below. A **plain** 
 | Agent's text | `●`, plain | Streams in as it is written | nothing |
 | Tool | `∵` | The tool and what it works on, paths from the agent's folder | Opens that file, only if it is inside the agent's folder |
 | End of turn | `■`, muted | `<agent> · turn ended`, what it spent, and why it stopped when that was not normal | nothing |
-| Review | panel, title in bold | `Review N · k files`, or `Review N · nothing left to apply` when your files changed in the same lines, what to watch, and whether the agent is explaining or what that cost | Opens the review |
+| Review | panel, title in bold | `Review N · k files`, or `Review N · nothing left to apply` when your files changed in the same lines, what to watch, and whether the agent is explaining, or what that cost and how many parts it left out | Opens the review |
 | Review ended | panel | What you kept, one line per file, and what happens to your reasons | On reasons not sent yet, says that they go with your next message |
 | Question, permission | panel, warning color | What is asked, with its answers below | see [Answering](#4-answering) |
 | Notice | muted | A note of the harness, such as `error: …` or `status: …`. A command that finds all places taken says `` status: `cargo test` waits for its turn `` | On a failed turn, takes it off the pending list |
@@ -79,7 +79,7 @@ No key answers by accident:
 
 Then: `y` says yes, an answer's letter picks it (`d` denies), `<CR>` starts choosing (`j` `k` move, `<CR>` picks, `<Esc>` goes back), and a click on an answer picks it. The safe answer is first.
 
-No answer in 5 minutes is a no. **An agent of a team is different:** its call waits as long as it takes, and is answered in its chat ([0049](../decisions/0049-a-team-waits-for-your-yes.md)). So does that of an agent opened from the project's chat, which can be [answered there](#the-agents-it-opens) too.
+No answer in 5 minutes is a no. You can also answer from [everything that waits](everything-that-waits.md). **An agent of a team is different:** its call waits as long as it takes, and is answered in its chat ([0049](../decisions/0049-a-team-waits-for-your-yes.md)). So does that of an agent opened from the project's chat, which can be [answered there](#the-agents-it-opens) too.
 
 ![A question before it was read whole](https://raw.githubusercontent.com/Rue0612/ruvi-media/4c6092dc2ea5ec1a51532b71aac4ce3f436de5bb/ruvi-harness/screens-chat/01-question.png)
 
@@ -113,6 +113,12 @@ While it waits, the block has no options and says so. Opening it offers `Keep wa
 A turn that changed files ends with a review block, and the review opens in tabs behind the chat. The block waits in the pending list until the review ends. When your files already have all that the turn changed, there is no review, and the chat says `Nothing changed: your files already have this work.` ([0145](../decisions/0145-no-review-of-nothing.md)). The review itself is a screen of Ruvi ([review.md](https://github.com/Rue0612/ruvi/blob/main/docs/screens/review.md)).
 
 When it ends, the chat says what you kept. Your reject reasons go ahead of your next message. A rejection never starts a turn by itself.
+
+When you asked for the pull request itself, the block also says what comes of it: `For a pull request: Ruvi asks you when the tests end`, then `Checked for a pull request: no known secret is in it` under Ruvi's question, or why you have to read the review first. Code that you sent this way is `sent unread`, and not accepted ([0155](../decisions/0155-a-pull-request-before-the-review.md)).
+
+![Code that went out unread](https://raw.githubusercontent.com/Rue0612/ruvi-media/6ddfe1c5856b26197d03b85942f9878b97279f1e/ruvi-harness/direct-pull-request/2-sent.png)
+
+![A secret, so the review has to be read](https://raw.githubusercontent.com/Rue0612/ruvi-media/6ddfe1c5856b26197d03b85942f9878b97279f1e/ruvi-harness/direct-pull-request/3-secret.png)
 
 When the project's newest code changed the same places as the chat's pull request, GitHub can't merge it. Pull that code, then ask the chat to solve it. The new review says so, shows all that the pull request changes in the newest code, and goes to the same pull request:
 

@@ -7,6 +7,7 @@ use crate::agent_accepted::{AcceptedCode, WithAcceptedCode};
 use crate::agent_help::WithHelp;
 use crate::agent_mcp_service::AgentToolService;
 use crate::agent_memory_search::{AgentNotes, WithNotes};
+use crate::agent_pull_request::WithPullRequests;
 use crate::agent_shell_cargo::TurnMode;
 use crate::agent_stats::AgentStats;
 use crate::agent_team_forms::WithTeamForms;
@@ -52,8 +53,8 @@ impl Reads {
 
 impl Supervisor {
     /// An agent's own `tools`, with what it shares with others: its requests
-    /// for access, accepted code, the talk of its team, Ruvi's help and the
-    /// project's notes. The project's chat keeps only those that read.
+    /// for access, accepted code, the talk of its team, Ruvi's help, the
+    /// project's notes and its wish for a pull request. The project's chat keeps only those that read.
     pub(super) fn shared_tools(
         &self,
         start: &Start<'_>,
@@ -73,6 +74,8 @@ impl Supervisor {
         let tools = Arc::new(WithTeamForms::new(tools, Box::new(talk), Arc::clone(stats)));
         let tools = WithHelp::new(tools, self.help.clone(), Arc::clone(stats));
         let tools = with_notes(Arc::new(tools), notes, (mode, stats), start.is_new_talk());
+        let tools = WithPullRequests::new(tools, Arc::clone(mode), Arc::clone(stats));
+        let tools: Arc<dyn AgentToolService> = Arc::new(tools);
         let Some(reads) = &start.reads else {
             return tools;
         };

@@ -186,7 +186,11 @@ impl Supervisor {
     /// The secrets in the `.env` and the `.envrc` of the project and of the
     /// worktree of the agent `id`, which no other AI gets. One that can't be
     /// read stops the search.
-    fn project_secrets(&self, store: &WorktreeStore, id: &str) -> Result<CanaryRegistry, RpcError> {
+    pub(crate) fn project_secrets(
+        &self,
+        store: &WorktreeStore,
+        id: &str,
+    ) -> Result<CanaryRegistry, RpcError> {
         let mut secrets = CanaryRegistry::new();
         let worktree = store.get(id).ok().map(|agent| agent.path);
         for dir in std::iter::once(store.repo_root().to_path_buf()).chain(worktree) {

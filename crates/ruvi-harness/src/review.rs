@@ -30,8 +30,7 @@ use crate::chat::Target;
 pub use crate::review_heads::Reviews;
 use crate::review_io;
 use crate::review_points::point_into;
-use crate::review_proofs::OpenedReview;
-use crate::review_pull_text::Pull;
+use crate::review_pull_text::{Direct, Pull};
 use crate::review_rejoin::nothing_in;
 pub(crate) use crate::review_wire::{
     Change, Current, JoinFileResult, JoinResponse, OpenBuffer, Opened, Plan, Prepared, Review,
@@ -90,6 +89,7 @@ pub async fn after_turn(
         title,
         of_team,
         pull_request,
+        for_pull_request,
     } = match prepared {
         PrepareOutcome::Prepared(prepared) => *prepared,
         PrepareOutcome::UnsupportedPolicy(policy) => {
@@ -125,6 +125,7 @@ pub async fn after_turn(
         let mut pull = Pull {
             on: on.take(),
             sent: reviews.sent.clone(),
+            direct: Direct::of(for_pull_request && !again && !work.of_team, explain),
             ..Pull::default()
         };
         match propose(host, &work, &review, &changes, &mut pull).await {
@@ -134,22 +135,16 @@ pub async fn after_turn(
         }
     };
     let note = work.note(shown.review, &review);
-    reviews.tests.opened(OpenedReview {
-        work: Arc::clone(&work),
-        review: shown.review,
-        files: review.clone(),
-        raw_nodes: Vec::new(),
-        nodes: Vec::new(),
-        accepted: reviews.accepted.clone(),
-        outcomes: reviews.outcomes.clone(),
-        checks: reviews.checks.clone(),
-        pull,
-    });
+    let of = (Arc::clone(&work), review.clone());
+    reviews.opened(shown.review, of, pull);
     let head = work.head.clone();
     reviews
         .proposed(target, shown.review, &work.base, head)
         .await;
     opened(shown.review, note);
+    reviews
+        .tests
+        .direct_waits(shown.review, walkthrough.is_some());
     let Some(mut flow) = walkthrough else {
         return Ok(None);
     };
@@ -161,14 +156,15 @@ pub async fn after_turn(
             reviews
                 .checks
                 .opened(id, target, (&work.base, &work.head), &flow);
-            let nodes = (raw_nodes, nodes_of(&flow));
-            reviews.tests.mapped(host, shown.review, id, nodes);
+            reviews
+                .tests
+                .mapped(host, shown.review, id, (raw_nodes, nodes_of(&flow)));
             if explain {
                 reviews.tests.explain(host, shown.review, again);
             }
             Ok(None)
         }
-        Err(err) => Ok(Some(format!("no walkthrough: {}", err.message))),
+        Err(err) => Ok(Some(reviews.tests.has_no_map(shown.review, &err.message))),
     }
 }
 

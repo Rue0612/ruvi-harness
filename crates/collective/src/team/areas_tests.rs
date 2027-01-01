@@ -123,3 +123,80 @@ fn each_file_counts_once_in_the_closest_path() {
     let err = count_files(&same, []).unwrap_err();
     assert_eq!(err, AreaError::SameName("a".to_owned()));
 }
+
+/// A team of this project and of the one at `project`.
+fn shared(name: &str, project: &str, team: Option<&str>) -> Value {
+    json!({ "name": name, "with": { "project": project, "team": team } })
+}
+
+#[test]
+fn a_team_can_have_a_half_in_another_project() {
+    let to = json!([shared("Code map", "ruvi-0a1b", None), { "name": "Chat" }]);
+    let areas = change(&Areas::default(), to).unwrap();
+    let with = areas.list()[0].with.as_ref().unwrap();
+    assert_eq!((with.project.as_str(), &with.team), ("ruvi-0a1b", &None));
+    assert_eq!(areas.list()[1].with, None);
+
+    let saved = serde_json::to_value(&areas).unwrap();
+    assert_eq!(saved["list"][1].get("with"), None, "as it was saved before");
+    assert_eq!(serde_json::from_value::<Areas>(saved).unwrap(), areas);
+}
+
+#[test]
+fn the_other_project_is_only_a_key_and_an_id() {
+    let refused = |project: &str, team: Option<&str>| {
+        let areas = change(&Areas::default(), json!([shared("A", project, team)]));
+        areas == Err(AreaError::Partner("A".to_owned()))
+    };
+    let long = "p".repeat(256);
+    for project in [
+        "",
+        "../ruvi",
+        "/home/me/ruvi",
+        "ru vi",
+        "ruvi\u{202e}",
+        &long,
+    ] {
+        assert!(refused(project, None), "{project}");
+    }
+    for team in ["", "1", "area-", "area-x", "goal-1", "area-1 now"] {
+        assert!(refused("ruvi-0a1b", Some(team)), "{team}");
+    }
+    assert!(!refused("ruvi-0a1b", Some("area-12")));
+}
+
+#[test]
+fn a_team_of_another_project_has_one_half_here() {
+    let half = |name, team| shared(name, "ruvi-0a1b", team);
+    let twice = json!([half("A", Some("area-1")), half("B", Some("area-1"))]);
+    assert_eq!(
+        change(&Areas::default(), twice),
+        Err(AreaError::SamePartner)
+    );
+    // Two teams that began here are two teams there.
+    for other in [None, Some("area-2")] {
+        let two = json!([half("A", None), half("B", other)]);
+        assert!(change(&Areas::default(), two).is_ok());
+    }
+}
+
+#[test]
+fn a_team_with_a_goal_keeps_its_other_project() {
+    let areas = change(
+        &Areas::default(),
+        json!([shared("Code map", "ruvi-0a1b", None)]),
+    );
+    let areas = areas.unwrap();
+    let in_use = BTreeSet::from(["area-1".to_owned()]);
+    let to = |with: Value| {
+        let to = json!([{ "id": "area-1", "name": "Map", "with": with }]);
+        areas.changed(wanted(to), &in_use, BTreeSet::new())
+    };
+    assert!(
+        to(json!({ "project": "ruvi-0a1b" })).is_ok(),
+        "only renamed"
+    );
+    for with in [json!(null), json!({ "project": "ruvi-github-2c3d" })] {
+        assert_eq!(to(with), Err(AreaError::InUse("Map".to_owned())));
+    }
+}

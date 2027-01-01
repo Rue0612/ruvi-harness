@@ -76,9 +76,9 @@ Versions follow Ruvi decision 0026: `format.json`, one migrator per step, a back
 
 | When | What |
 |---|---|
-| Canary fires | Every note of that agent session is quarantined, then purged when you confirm or don't answer |
-| You detach a repository or stop trusting it | Its `agent` and `repo` notes are purged |
-| `forget <note, agent or task>` | Purge |
+| Canary fires | Every note of that agent session is quarantined. It is purged when you say so. One you never kept is also purged after 7 days with activity without an answer ([decision 0154](./decisions/0154-notes-of-a-stopped-agent.md)) |
+| You stop trusting a repository | You purge the notes of all its agents, with one answer |
+| You forget a note, or those of one chat | Purge |
 
 A purge really deletes. The log keeps only the `seq`, the reason and a hash.
 
@@ -106,7 +106,7 @@ A purge really deletes. The log keeps only the `seq`, the reason and a hash.
 - `v0 = min(1, surprise / 8 bits)`.
 - Time is days with activity. Code gets old when it changes, not when you're on vacation.
 - Importance `I` comes from distance in the code graph, uses and recency. It is 0 for now, because the code graph resolves too few links. A day on which an agent read a note counts as one use ([decision 0142](./decisions/0142-the-memorys-log-has-a-limit.md)).
-- A note goes away below `ε`, or after `T_max` unused days (90). The daemon looks when it opens the memory. `user` notes only rank lower.
+- A note goes away below `ε`, or after `T_max` unused days (90). The daemon looks when it opens the memory. `user` notes only rank lower, and a quarantined note waits for your answer (§4).
 - Decay never makes a note valid or invalid.
 
 Memory on or off, the token budget and the disk limit are in your config, for each repository. The rest are constants, changed only when the benchmark says so. Nothing comes from a client, an agent or a repository.
@@ -153,4 +153,4 @@ Priorities: security, then tokens, then speed.
 
 ## 9. Left open
 
-Ranking, layout of the first block, CLI commands and the quarantine screen.
+Ranking, layout of the first block and CLI commands.

@@ -65,7 +65,8 @@ struct End {
 }
 
 /// A turn that did `plan`, while the user has `files`. `open` are the changes
-/// of a review of the same project that waits.
+/// of a review of the same project that waits. What `plan` has besides the
+/// plan is part of what the daemon prepared.
 async fn turn(files: &[(&str, &str)], plan: Value, joined: &'static str, open: Value) -> End {
     let (sock, root) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     for (path, text) in files {
@@ -82,10 +83,14 @@ async fn turn(files: &[(&str, &str)], plan: Value, joined: &'static str, open: V
             })
         })
         .collect();
-    let prepared = json!({
+    let (again, mut prepared) = (plan["again"] == true, plan.clone());
+    let more = json!({
         "base": "b".repeat(40), "head": "h".repeat(40), "plan": plan,
         "walkthrough": { "title": "Walkthrough", "nodes": nodes },
     });
+    for (name, value) in more.as_object().unwrap() {
+        prepared[name] = value.clone();
+    }
     daemon(sock.path(), prepared, joined);
     let (tx, mut rx) = mpsc::unbounded_channel::<Value>();
     let (host, reviews) = (Host::new(tx), Reviews::default());
@@ -95,27 +100,19 @@ async fn turn(files: &[(&str, &str)], plan: Value, joined: &'static str, open: V
         socket: sock.path().join(DEFAULT_SOCKET_NAME).into(),
     };
     if !open.is_null() {
-        reviews.tests.opened(OpenedReview {
-            work: Arc::new(Work {
-                target: target.clone(),
-                base: "a".repeat(40),
-                head: "b".repeat(40),
-                plan: serde_json::from_value(json!({ "changes": open })).unwrap(),
-                title: None,
-                of_team: false,
-            }),
-            review: REVIEW - 1,
-            files: Review::default(),
-            raw_nodes: Vec::new(),
-            nodes: Vec::new(),
-            accepted: reviews.accepted.clone(),
-            outcomes: reviews.outcomes.clone(),
-            checks: reviews.checks.clone(),
-            pull: Pull::default(),
-        });
+        let work = Work {
+            target: target.clone(),
+            base: "a".repeat(40),
+            head: "b".repeat(40),
+            plan: serde_json::from_value(json!({ "changes": open })).unwrap(),
+            title: None,
+            of_team: false,
+        };
+        let of = (Arc::new(work), Review::default());
+        reviews.opened(REVIEW - 1, of, Pull::default());
     }
     let own = (host.clone(), target.clone(), reviews.clone());
-    let run = after_turn(&own.0, &own.1, &own.2, |_, _| (), false);
+    let run = after_turn(&own.0, &own.1, &own.2, |_, _| (), again);
     tokio::pin!(run);
     let (mut proposed, mut nodes) = (None, Vec::new());
     let said = loop {
@@ -288,4 +285,26 @@ fn work_that_the_pull_request_has_is_not_said_to_be_in_the_files() {
     };
     assert_eq!(work.summary(&review).as_deref(), Some(NOTHING_NEW_THERE));
     assert!(review.gone[0].1.contains("pull request"));
+}
+
+/// Only work that a chat just did goes out before it is read.
+#[tokio::test]
+async fn a_teams_work_and_a_review_from_before_are_never_sent_unread() {
+    let direct = async |more: Value| {
+        let mut plan = json!({ "changes": [change("a.rs", Some("a\n"), "b\n")] });
+        for (name, value) in more.as_object().unwrap() {
+            plan[name] = value.clone();
+        }
+        let end = turn(&[("a.rs", "a\n")], plan, "", Value::Null).await;
+        end.reviews.tests.waiting(REVIEW).unwrap().pull.direct
+    };
+    let asked = json!({ "forPullRequest": true });
+    assert_eq!(direct(asked).await, Direct::AfterTests);
+    let explained = json!({ "forPullRequest": true, "explain": true });
+    assert_eq!(direct(explained).await, Direct::AfterWords);
+    assert_eq!(direct(json!({})).await, Direct::No);
+    let team = json!({ "forPullRequest": true, "ofTeam": true });
+    assert_eq!(direct(team).await, Direct::No);
+    let again = json!({ "forPullRequest": true, "again": true });
+    assert_eq!(direct(again).await, Direct::No);
 }

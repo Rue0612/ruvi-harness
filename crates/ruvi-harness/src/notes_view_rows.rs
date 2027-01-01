@@ -12,6 +12,8 @@ use crate::mode::span;
 const HARNESS: &str = "the harness";
 /// In the place of the age of a note that no agent gets.
 const NOT_USED: &str = "not used";
+/// Under the reason, for one that the user never said yes to.
+const GOES: &str = "You never kept it, so it is deleted";
 const WHY_NOT_USED: &str = "No agent gets this note: the one that wrote it broke a rule.";
 /// Starts a line that names a place of the note.
 const AT: &str = "at ";
@@ -55,6 +57,22 @@ fn text(note: &KeptNote) -> impl Iterator<Item = Vec<Span>> + '_ {
     lines.map(|line| vec![span(show_hidden(line), Style::Normal)])
 }
 
+/// Why no agent gets it, and what happens to it when the user does nothing.
+fn why_not_used(note: &KeptNote) -> impl Iterator<Item = Vec<Span>> {
+    let why = note
+        .quarantined
+        .then(|| vec![span(WHY_NOT_USED, Style::Warn)]);
+    let goes = note.goes_in.map(|days| {
+        let goes = match days {
+            0 => "the next time the harness starts".to_owned(),
+            1 => "after 1 more day with work".to_owned(),
+            days => format!("after {days} more days with work"),
+        };
+        vec![span(format!("{GOES} {goes}."), Style::Muted)]
+    });
+    why.into_iter().chain(goes)
+}
+
 fn places(note: &KeptNote) -> impl Iterator<Item = Vec<Span>> + '_ {
     let places = note.note.at.iter();
     places.map(|at| vec![span(format!("{AT}{}", show_hidden(at)), Style::Muted)])
@@ -93,10 +111,7 @@ pub(crate) fn titles(notes: &[&KeptNote], now: u64, cols: Option<u16>) -> Vec<Ve
 /// line `first` for the first one.
 pub(crate) fn details(notes: &[&KeptNote], first: usize) -> Vec<ViewDetail> {
     let detail = |(line, note): (usize, &&KeptNote)| {
-        let mut lines = Vec::new();
-        if note.quarantined {
-            lines.push(vec![span(WHY_NOT_USED, Style::Warn)]);
-        }
+        let mut lines: Vec<Vec<Span>> = why_not_used(note).collect();
         lines.extend(text(note));
         lines.extend(places(note));
         ViewDetail { line, lines }
@@ -114,9 +129,7 @@ pub(crate) fn whole(note: &KeptNote, now: u64) -> Vec<Vec<Span>> {
             span(when(note, now), when_style(note)),
         ],
     ];
-    if note.quarantined {
-        lines.push(vec![span(WHY_NOT_USED, Style::Warn)]);
-    }
+    lines.extend(why_not_used(note));
     for part in [text(note).collect::<Vec<_>>(), places(note).collect()] {
         if !part.is_empty() {
             lines.push(Vec::new());

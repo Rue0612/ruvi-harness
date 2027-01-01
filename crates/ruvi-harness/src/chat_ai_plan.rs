@@ -11,6 +11,7 @@ use ruvi_plugin_sdk::tokio::host::Host;
 use serde_json::{Value, json};
 use tokio::sync::watch;
 
+use super::asks::agent_of;
 use super::held::After;
 use super::{Chats, Target, running_ai};
 use crate::agents_map::{RETRY, running};
@@ -212,6 +213,8 @@ impl Chats {
                     break Over::Stopped;
                 }
             }
+            let waits = !plan.is_awaited();
+            let _listed = waits.then(|| self.questions.in_chat(agent_of(target), &plan.title()));
             let chosen = tokio::select! {
                 biased;
                 () = closed(&mut closed_rx) => break Over::Stopped,
@@ -253,7 +256,7 @@ impl Chats {
             // The question left with the chat: it stops here only.
             None => Some(Over::Stopped),
             Some(ANOTHER) => {
-                self.show_models(host, target, input).await;
+                Box::pin(self.show_models(host, target, input)).await;
                 Some(Over::Another)
             }
             Some(id) => {

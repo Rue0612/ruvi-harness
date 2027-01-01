@@ -141,3 +141,24 @@ fn the_places_are_those_of_the_saved_files() {
     fs::remove_file(fx.repo.join("docs/steps.md")).unwrap();
     assert!(files.text("docs/steps.md").is_err());
 }
+
+/// The notes of a stopped agent, those it only proposed too, are listed with
+/// its chat, and when the ones that the user never kept go.
+#[test]
+fn the_notes_of_a_stopped_agent_say_their_chat() {
+    let (fx, note) = with_kept();
+    let more =
+        json!({ "title": "How a version goes out", "text": "Look.", "at": ["docs/steps.md"] });
+    fx.notes.propose(ExecutionMode::Build, &more).unwrap();
+    fx.notes.quarantine();
+    let notes = kept(&fx.notes.memory);
+    let said: Vec<_> = notes
+        .iter()
+        .map(|n| (n.chat.as_deref(), n.goes_in))
+        .collect();
+    assert_eq!(said, [(Some(TASK), Some(7)), (Some(TASK), None)]);
+    let ids = notes.into_iter().map(|n| n.note.id).collect::<Vec<_>>();
+    assert!(ids.contains(&note.id));
+    assert_eq!(forget(&fx.notes.memory, ids.clone()), ids);
+    assert_eq!(kept(&fx.notes.memory), []);
+}

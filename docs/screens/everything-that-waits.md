@@ -2,7 +2,7 @@
 
 What waits for you in a project or in one team, in one window that covers the map ([0137](../decisions/0137-one-window-for-everything-that-waits.md)). The harness sends the lines and says which of them are one card. Ruvi draws them, goes from card to card and holds `y` until you could read the card.
 
-Pictures: Ruvi at `d3a91807`, 100×28 cells, in the theme of the project's owner, with a stand-in for the harness's service.
+Pictures: Ruvi at `d3a91807`, and at `e90ae193` for a question of an open chat, 100×28 cells, in the theme of the project's owner, with a stand-in for the harness's service.
 
 ## What it is for
 
@@ -15,9 +15,10 @@ To answer several agents in one place, without opening each chat. It opens with 
 | Title | The project or team, and how many things need you |
 | `Answer here` | How many requests have an answer that is not sent yet |
 | Card of a request | What it asks, and at the right its team, agent and task; the agent's reason as a quote, or `gave no reason`; the whole request in a box; your answer |
+| Card of a question in a chat that you opened | The same, with only the agent at the right, and the minutes left before it becomes a no. These cards come first, because they don't wait for ever |
 | Card of an agent that asks for access | Its reason as a quote; the command you wrote for it, in a box; your answer |
 | Card of a command you allowed that has changed | The command in a box; your answer |
-| `Open one after the other` | A line for each thing that is answered somewhere else: `Review`, `Plan`, `Stuck`, `Limit` and `Chat` |
+| `Open one after the other` | A line for each thing that is answered somewhere else: `Review`, `Plan`, `Stuck`, `Limit` and `Chat`. `Chat` is also for what an open chat asks that is not a yes to one call, such as a sign-in that ended |
 | Last line | The keys. `S` is there only when an answer is marked |
 
 ## States
@@ -56,6 +57,18 @@ It can only be denied.
 
 With nothing left it says `Nothing waits for you here.`
 
+### 7. A chat that you opened asks
+
+![The question of an open chat, first in the window](https://raw.githubusercontent.com/Rue0612/ruvi-media/e50a280846985f8737d5f3ce9a34f604034bbba7/ruvi-harness/all-that-waits-chats/open.png)
+
+Marked to allow, the line says that the mark alone is not an answer. The minutes go on.
+
+![The same question, allowed and not sent](https://raw.githubusercontent.com/Rue0612/ruvi-media/e50a280846985f8737d5f3ce9a34f604034bbba7/ruvi-harness/all-that-waits-chats/marked.png)
+
+Sent, it leaves the window, and the chat goes on as if you had answered there. An answer in the chat takes the card out of the window in the same way.
+
+![The chat after the answer: allowed once](https://raw.githubusercontent.com/Rue0612/ruvi-media/e50a280846985f8737d5f3ce9a34f604034bbba7/ruvi-harness/all-that-waits-chats/chat.png)
+
 ## Actions
 
 | Action | Default key | Set in |
@@ -88,6 +101,6 @@ A window with cards, a box in each card and a key line.
 
 **Only because of the terminal:** cells, and long lines cut in rows of the same width.
 
-## Not built yet
+## Known gaps
 
-- The questions of a chat that you opened, with the minutes left before they become a no.
+- A question of a chat is listed only by the Ruvi where that chat is open. Another Ruvi on the same project doesn't show it.

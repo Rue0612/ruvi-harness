@@ -38,6 +38,7 @@ mod chat_marks;
 mod chat_opened;
 #[cfg(unix)]
 mod chat_output;
+mod chat_questions;
 mod chat_queue;
 #[cfg(unix)]
 mod chat_showing;
@@ -85,6 +86,7 @@ mod models_view;
 mod news;
 #[cfg(unix)]
 mod notes;
+mod notes_delete;
 mod notes_edit;
 mod notes_review;
 mod notes_text;

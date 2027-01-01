@@ -148,3 +148,22 @@ fn hidden_characters_of_a_name_are_seen() {
     set(&goals, json!([{ "name": "Inter\u{200b}face" }])).unwrap();
     assert_eq!(goals.list_areas()[0]["name"], "Inter\\u200bface");
 }
+
+#[test]
+fn the_other_project_of_a_team_is_kept_and_never_this_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let goals = goals(dir.path());
+    let team = |project: &Path| {
+        let with = json!({ "project": crate::worktrees::project_key(project), "team": "area-4" });
+        json!([{ "name": "Code map", "with": with }])
+    };
+    let err = set(&goals, team(Path::new(ROOT))).unwrap_err();
+    assert!(err.contains("the same one"), "{err}");
+    assert_eq!(goals.list_areas(), Vec::<Value>::new());
+
+    let other = team(Path::new("/elsewhere/p"));
+    set(&goals, other.clone()).unwrap();
+    assert_eq!(goals.list_areas()[0]["with"], other[0]["with"]);
+    let after = self::goals(dir.path());
+    assert_eq!(after.list_areas(), goals.list_areas());
+}
