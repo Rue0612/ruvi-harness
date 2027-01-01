@@ -18,6 +18,7 @@ use crate::agent_stats::now_ms;
 use crate::project_memory::ProjectMemory;
 use crate::supervisor::{INVALID_PARAMS, RpcResult, Supervisor, parse_params};
 use crate::supervisor_agent::AgentIdParams;
+use crate::supervisor_project_chat::is_project_chat;
 
 const CLOSED: &str = "its agent is closed, so your change can't be checked. The note still waits";
 const NOT_WAITING: &str = "it no longer waits";
@@ -187,12 +188,19 @@ impl Supervisor {
         let Some(capsule) = self.chats.capsule(&key) else {
             return Ok(none);
         };
-        let slot = self.agents.get(&root, &of.id);
-        let notes: Option<&Arc<AgentNotes>> = slot.as_ref().and_then(|slot| slot.notes.as_ref());
+        let notes = if is_project_chat(&of.id) {
+            // Its agent ended with its answer.
+            Some(Arc::new(
+                self.notes_in_saved_files(Arc::clone(&memory), root),
+            ))
+        } else {
+            let slot = self.agents.get(&root, &of.id);
+            slot.and_then(|slot| slot.notes.clone())
+        };
         Ok(work(&Waiting {
             memory: &memory,
             task: &capsule.task_id,
-            notes: notes.map(Arc::as_ref),
+            notes: notes.as_deref(),
         }))
     }
 
@@ -215,7 +223,17 @@ impl Supervisor {
         }
         let of: AgentIdParams = parse_params(params)?;
         let none = json!({ "kept": [], "refused": [], "leftOut": 0 });
-        self.on_waiting(&of, none, |waiting| waiting.answer(&answer))
+        let mut ids = None;
+        let answered = self.on_waiting(&of, none, |waiting| {
+            let answered = waiting.answer(&answer);
+            let task = waiting.task;
+            ids = waiting.memory.with(|memory| Ok(memory.written_in(task)));
+            answered
+        })?;
+        if let Some(ids) = ids {
+            self.capsule_has_notes(&self.chat_key(&of)?, ids);
+        }
+        Ok(answered)
     }
 }
 

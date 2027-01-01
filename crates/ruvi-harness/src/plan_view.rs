@@ -1,13 +1,14 @@
 //! The window with the pages of a plan (harness decision `0045`), and which
-//! pages the user read. A page is known by its hash, so one that changes has
-//! to be read again.
+//! pages the user read. Ruvi says when all of a page was on the screen
+//! (harness decision `0152`). A page is known by its hash, so one that changes
+//! has to be read again.
 
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use ruvi_harnessd::config::KeysConfig;
 use ruvi_plugin_sdk::protocol::{
-    Level, UiKeyParams, UiUpdateParams, View, ViewId, ViewKind, ViewRef, methods,
+    Level, UiClosedParams, UiKeyParams, UiUpdateParams, View, ViewId, ViewKind, ViewRef, methods,
 };
 use ruvi_plugin_sdk::tokio::host::Host;
 use serde::Deserialize;
@@ -37,7 +38,7 @@ struct Open {
 #[derive(Default)]
 struct State {
     open: Option<Open>,
-    /// The hashes of the pages that were on the screen.
+    /// The hashes of the pages that were on the screen from top to bottom.
     read: HashSet<String>,
 }
 
@@ -63,9 +64,22 @@ impl Open {
             width: Some(WHOLE),
             height: Some(WHOLE),
             list: false,
+            page: self.plan.hash_of(self.page).cloned(),
             keys,
             ..View::default()
         }
+    }
+}
+
+impl State {
+    /// Notes that all of the page with the hash `page` was on the screen.
+    /// `false` when it is none of the open plan, or was read before.
+    fn note(&mut self, page: Option<String>) -> bool {
+        let Some((open, page)) = self.open.as_ref().zip(page) else {
+            return false;
+        };
+        let known = (0..open.plan.pages()).any(|at| open.plan.hash_of(at) == Some(&page));
+        known && self.read.insert(page)
     }
 }
 
@@ -89,7 +103,6 @@ impl PlanView {
     pub async fn show(
         &self,
         host: &Host,
-        chats: &Chats,
         plan: Plan,
         (name, task): (String, Option<&str>),
         keys: KeysConfig,
@@ -106,15 +119,10 @@ impl PlanView {
         match host.request::<_, ViewRef>(methods::UI_OPEN, &list).await {
             Ok(ViewRef { view: ViewId(view) }) => {
                 open.view = view;
-                let before = {
-                    let mut state = self.lock();
-                    state.read.extend(open.plan.hash_of(page).cloned());
-                    state.open.replace(open)
-                };
+                let before = self.lock().open.replace(open);
                 if let Some(before) = before {
                     singleton_float::close(host, ViewId(before.view)).await;
                 }
-                chats.news().tell();
             }
             Err(err) => crate::plugin::show(host, true, Level::Error, err.message).await,
         }
@@ -126,15 +134,21 @@ impl PlanView {
         let Ok(UiKeyParams {
             view: ViewId(view),
             action,
+            read,
             ..
         }) = UiKeyParams::deserialize(params)
         else {
             return false;
         };
         let mut state = self.lock();
-        let State { open, read } = &mut *state;
-        let Some(open) = open.as_mut().filter(|open| open.view == view) else {
+        if state.open.as_ref().is_none_or(|open| open.view != view) {
             return false;
+        }
+        if state.note(read) {
+            chats.news().tell();
+        }
+        let Some(open) = state.open.as_mut() else {
+            return true;
         };
         open.page = match action.as_str() {
             NEXT => (open.page + 1).min(open.plan.pages() - 1),
@@ -142,9 +156,7 @@ impl PlanView {
             _ => return true,
         };
         let list = open.list();
-        read.extend(open.plan.hash_of(open.page).cloned());
         drop(state);
-        chats.news().tell();
         let host = host.clone();
         tokio::spawn(async move {
             let update = UiUpdateParams {
@@ -160,9 +172,20 @@ impl PlanView {
     }
 
     /// Takes a `ui/closed`.
-    pub fn closed(&self, params: &Value) {
-        if let Ok(ViewRef { view: ViewId(view) }) = ViewRef::deserialize(params) {
-            self.lock().open.take_if(|open| open.view == view);
+    pub fn closed(&self, chats: &Chats, params: &Value) {
+        let Ok(UiClosedParams {
+            view: ViewId(view),
+            read,
+        }) = UiClosedParams::deserialize(params)
+        else {
+            return;
+        };
+        let mut state = self.lock();
+        if state.open.as_ref().is_some_and(|open| open.view == view) {
+            if state.note(read) {
+                chats.news().tell();
+            }
+            state.open = None;
         }
     }
 }

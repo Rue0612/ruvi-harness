@@ -90,50 +90,66 @@ pub struct Verdict {
     pub failed: Option<String>,
 }
 
-/// Runs each of `claims`, in order. Also returns why commands could not run.
+/// Runs each of `claims`, checking every claim on the new code before any on
+/// the old one, and returns verdicts in the order of `claims`. Also returns
+/// why commands could not run.
 pub fn prove(
     claims: &[Claim],
     crates: &BTreeMap<String, CrateInfo>,
     tree: &dyn ProvingTree,
 ) -> (Vec<Verdict>, Vec<String>) {
     let mut errors = Vec::new();
+    let new_runs: Vec<_> = claims
+        .iter()
+        .map(|claim| run_side(claim, Side::New, crates, tree, &mut errors))
+        .collect();
     let verdicts = claims
         .iter()
-        .map(|claim| verdict(claim, crates, tree, &mut errors))
+        .zip(new_runs)
+        .map(|(claim, (new, output))| {
+            finish_verdict(claim, new, &output, crates, tree, &mut errors)
+        })
         .collect();
     (verdicts, errors)
 }
 
-fn verdict(
+fn run_side(
     claim: &Claim,
+    side: Side,
+    crates: &BTreeMap<String, CrateInfo>,
+    tree: &dyn ProvingTree,
+    errors: &mut Vec<String>,
+) -> (TestRun, String) {
+    twice(claim, side, crates, tree).unwrap_or_else(|why| {
+        errors.push(why);
+        (TestRun::Unfinished, String::new())
+    })
+}
+
+fn finish_verdict(
+    claim: &Claim,
+    new: TestRun,
+    output: &str,
     crates: &BTreeMap<String, CrateInfo>,
     tree: &dyn ProvingTree,
     errors: &mut Vec<String>,
 ) -> Verdict {
-    let mut runs = |side: Side| {
-        let result = twice(claim, side, crates, tree);
-        result.unwrap_or_else(|why| {
-            errors.push(why);
-            (TestRun::Unfinished, String::new())
-        })
-    };
     let only = |outcome| Verdict {
         outcome,
         failed: None,
     };
-    let (new, output) = runs(Side::New);
     match new {
         TestRun::Failed => {}
         TestRun::Passed => return only(Outcome::Passes),
         _ => return only(Outcome::Unproven),
     }
-    let outcome = match runs(Side::Old).0 {
+    let outcome = match run_side(claim, Side::Old, crates, tree, errors).0 {
         TestRun::Passed => Outcome::FailsNow,
         TestRun::BuildFailed => Outcome::FailsOnNew,
         TestRun::Failed => Outcome::NotFromChange,
         TestRun::NotFound | TestRun::Unfinished => Outcome::Unproven,
     };
-    let failed = failed_line(&output, claim);
+    let failed = failed_line(output, claim);
     Verdict { outcome, failed }
 }
 

@@ -1,4 +1,5 @@
 use ruvi_harnessd::allowed::request_tool::TOOL_REQUEST_ACCESS;
+use ruvi_harnessd::project_chat::PROJECT_CHAT;
 use serde_json::json;
 
 use std::collections::HashSet;
@@ -146,6 +147,13 @@ fn lines(all: &Everything) -> Vec<(&str, &str, &str)> {
     let all = all.opens.iter();
     all.map(|one| (one.label, &*one.text, &*one.place))
         .collect()
+}
+
+/// The user knows it by its title, not by its id.
+#[test]
+fn the_projects_chat_is_named() {
+    let chat = (PathBuf::from(ROOT), PROJECT_CHAT.to_owned());
+    assert_eq!(place(&teams(), &chat), "Project chat");
 }
 
 #[test]

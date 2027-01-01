@@ -1,6 +1,6 @@
 # Flight recorder design
 
-Accepted. Recording is built, the `:harnessstats` screen isn't. Code cites the section numbers.
+Accepted and built. `:HarnessStats` shows the numbers ([the screen](./screens/stats.md)). Code cites the section numbers.
 
 ## 1. What the daemon sees
 
@@ -16,7 +16,7 @@ No provider reports tokens per call, so a wasted call records its **bytes**, wit
 
 ## 2. Storage
 
-`<data-dir>/stats/<task_id>.jsonl`, append-only. File `0600`, directory `0700`.
+`stats/<id>.jsonl` in the directory of the agent's chat, append-only. File `0600`, directory `0700`. Not in a folder of their own: an id comes again once its chat is deleted, and the new agent would go on with the numbers of the old one.
 
 ```json
 {"v":1,"t":"start","at_ms":0}
@@ -29,7 +29,9 @@ No provider reports tokens per call, so a wasted call records its **bytes**, wit
 - Arguments and results are **never** stored, only their size, and for repeats their SHA-256 (`args_sha256`, `result_sha256`).
 - Tool names are cut to 128 characters, with no control characters.
 - At 4 MiB it writes `truncated` and stops.
-- It's deleted with the task's capsule. A newer `v` opens read-only.
+- It goes with the chat: when you delete it, or after `saved_chats_days`. With `saved_chats_days = 0` nothing is written.
+- The logs of older versions, in `<data-dir>/stats/`, go at the same age. Nothing reads them.
+- A newer `v` opens read-only.
 
 **Rejected:**
 - Memory only: lost on restart, and the benchmark needs it.
@@ -43,6 +45,10 @@ No provider reports tokens per call, so a wasted call records its **bytes**, wit
    - Failed: the command didn't start, was killed or timed out, or `git` exited with 128. Exit 1 is an answer.
    - A `cargo` run with failures is `failed_test`, counted apart, because a failing test can be useful.
    - Repeated: same tool, arguments and result, over the last 4096 calls of an agent.
+4. `injected`, and the window:
+   - `tool_result` and `output_read` are the answers of the harness's tools. `push_block` is all that it puts before a message: notes, accepted code, answers to questions.
+   - `stats/list` gives the numbers of a project's chats, and the window shows them. A turn without numbers counts as one, never as zero tokens.
+   - `cache_write` stays 0 until a driver reports it, and the window then leaves it out.
 
 ## 4. Reopen if
 

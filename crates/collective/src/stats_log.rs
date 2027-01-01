@@ -362,6 +362,8 @@ pub struct StatsReplay {
     pub stats: TaskStats,
     /// Bytes the daemon injected into agents' contexts.
     pub injected_bytes: u64,
+    /// How often an agent read the rest of an output with `output_read`.
+    pub output_reads: u64,
     /// Whether the log stopped at its size cap.
     pub truncated: bool,
 }
@@ -405,8 +407,11 @@ fn fold(out: &mut StatsReplay, record: StatsRecord) {
             output,
             source,
         }),
-        StatsRecord::Injected { bytes, .. } => {
+        StatsRecord::Injected { bytes, what, .. } => {
             out.injected_bytes = out.injected_bytes.saturating_add(bytes);
+            if what == InjectedKind::OutputRead {
+                out.output_reads = out.output_reads.saturating_add(1);
+            }
         }
         StatsRecord::Wasted {
             tool,

@@ -55,6 +55,11 @@ impl Chats {
         self.outcomes.resolved(params)
     }
 
+    /// Takes a `review/pull-request`.
+    pub fn pull_opened(&self, params: &Value) {
+        self.outcomes.pull_opened(params);
+    }
+
     /// Opens the notes that `chat`'s agent wrote.
     pub(super) fn open_notes(&self, host: &Host, chat: &Chat) {
         let (notes, host, target) = (self.notes.clone(), host.clone(), chat.target.clone());

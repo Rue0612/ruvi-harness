@@ -8,6 +8,7 @@
 //! them succeeds.
 
 use std::collections::BTreeMap;
+use std::collections::btree_map::Entry;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -17,8 +18,8 @@ use serde_json::Value;
 
 use crate::chat::Target;
 use crate::chat_feed::{Feed, Opens};
-use crate::chat_output::clean;
-use ruvi_plugin_sdk::protocol::ChatBlockKind;
+use crate::chat_output::{ChatOut, clean};
+use ruvi_plugin_sdk::protocol::{ChatBlockKind, ReviewPullRequestParams};
 
 /// Opens the rejection reasons sent ahead of the user's next message.
 const FEEDBACK_HEADER: &str = "In the review of your last change, the user rejected these parts:";
@@ -132,9 +133,18 @@ struct Reasons {
     text: String,
 }
 
-/// Both by review.
+/// A review whose code went to GitHub, where its pull request isn't open yet.
+struct Going {
+    agent: Agent,
+    feed: Feed,
+    repository: String,
+    branch: String,
+}
+
+/// All by review.
 #[derive(Default)]
 struct State {
+    going: BTreeMap<u64, Going>,
     open: BTreeMap<u64, Shown>,
     unsent: BTreeMap<u64, Reasons>,
 }
@@ -253,9 +263,18 @@ impl Outcomes {
             summary(&resolved, &agent.0),
             reasons_text(&resolved, &agent.0),
         );
+        if let Some(pull) = resolved.pull_request {
+            let going = Going {
+                agent: agent.clone(),
+                feed: feed.clone(),
+                repository: pull.repository,
+                branch: pull.branch,
+            };
+            state.going.insert(resolved.review, going);
+        }
         let kind = ChatBlockKind::ReviewEnded;
         if reasons.is_empty() {
-            feed.show(crate::chat_output::ChatOut::Block(kind, summary));
+            feed.show(ChatOut::Block(kind, summary));
             return (resolved.decision == ACCEPTED).then_some(agent);
         }
         let summary = format!("{summary}\n{REASONS_WAIT}");
@@ -265,6 +284,25 @@ impl Outcomes {
         };
         state.unsent.insert(resolved.review, reasons);
         None
+    }
+
+    /// Takes a `review/pull-request`: says in the chat of that review which
+    /// pull request its code is in, once.
+    pub fn pull_opened(&self, params: &Value) {
+        let Ok(opened) = ReviewPullRequestParams::deserialize(params) else {
+            return;
+        };
+        let mut state = self.lock();
+        let Entry::Occupied(going) = state.going.entry(opened.review.0) else {
+            return;
+        };
+        let here = going.get();
+        if (&here.repository, &here.branch) != (&opened.repository, &opened.branch) {
+            return;
+        }
+        let text = format!("Pull request #{}: {}", opened.number, clean(&opened.url));
+        let said = ChatOut::Block(ChatBlockKind::ReviewEnded, text);
+        going.remove().feed.show(said);
     }
 
     /// Shows in `feed`, a chat just opened with `target`, what still waits
@@ -279,6 +317,11 @@ impl Outcomes {
         for Reasons { shown, .. } in state.unsent.values_mut() {
             if shown.agent == agent {
                 shown.move_to(feed, ChatBlockKind::ReviewEnded, Opens::Reasons);
+            }
+        }
+        for going in state.going.values_mut() {
+            if going.agent == agent {
+                going.feed = feed.clone();
             }
         }
         for (block, text) in feed.settled_with(REASONS_WAIT) {

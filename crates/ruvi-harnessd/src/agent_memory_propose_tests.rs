@@ -133,3 +133,14 @@ fn nothing_hidden_or_unknown_gets_in() {
     note["trust"] = json!("user");
     assert!(fx.propose(&note).is_err());
 }
+
+/// Its notes reach nobody any more, and it must not think that they do.
+#[test]
+fn an_agent_that_broke_a_rule_writes_no_more_notes() {
+    let fx = agent();
+    fx.notes.quarantine();
+    let refused = fx.propose(&place("How a version goes out", "docs/steps.md"));
+    assert_eq!(refused.unwrap_err(), STOPPED);
+    let all = fx.notes.memory.with(|memory| Ok(memory.notes().count()));
+    assert_eq!(all, Some(0));
+}

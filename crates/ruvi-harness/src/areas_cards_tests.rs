@@ -1,3 +1,4 @@
+use ruvi_harnessd::Partner;
 use serde_json::json;
 
 use super::*;
@@ -77,6 +78,7 @@ fn the_first_action_is_what_enter_does() {
         (OPEN, "-"),
         (RENAME, "r"),
         (JOIN, "J"),
+        (WITH, "w"),
         (ADD, "p"),
         (REMOVE, "x"),
     ];
@@ -105,10 +107,7 @@ fn a_long_team_name_stays_within_what_a_menu_takes() {
 #[test]
 fn while_choosing_a_team_nothing_else_works() {
     let draft = draft();
-    let whole = Picking {
-        from: 2,
-        paths: None,
-    };
+    let whole = Picking::Join(2);
     let choosing = map(&draft, Some(&whole));
     assert_eq!(actions(&choosing, 0), [(CANCEL, "c")]);
     assert_eq!(actions(&choosing, 1), [(PICK, "-"), (CANCEL, "c")]);
@@ -116,9 +115,9 @@ fn while_choosing_a_team_nothing_else_works() {
     assert_eq!(choosing["nodes"][2]["card"]["status"]["text"], "this one");
     assert_eq!(choosing["summary"][0]["text"], "Join Host with which team?");
 
-    let some = Picking {
+    let some = Picking::Send {
         from: 1,
-        paths: Some(["src/app".to_owned()].into()),
+        paths: ["src/app".to_owned()].into(),
     };
     let summary = map(&draft, Some(&some))["summary"][0]["text"].clone();
     assert_eq!(summary, "Send 1 path of App to which team?");
@@ -151,4 +150,33 @@ fn confirmed_teams_are_listed_with_their_goals() {
     let first = map["summary"].as_array().unwrap().iter();
     let first: String = first.filter_map(|span| span["text"].as_str()).collect();
     assert_eq!(first, "demo › all teams   2 teams");
+}
+
+#[test]
+fn a_team_of_two_projects_names_the_other() {
+    let mut draft = draft();
+    let with = |team: Option<&str>| Partner {
+        project: "ruvi-harness-00ff".to_owned(),
+        team: team.map(str::to_owned),
+    };
+    draft.share(1, Some(with(None)));
+    let map = self::map(&draft, None);
+    let lines = |at: usize| {
+        map["nodes"][at]["card"]["lines"]
+            .as_array()
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(lines(1)[2][0]["text"], "with ruvi-harness");
+    assert_eq!(lines(2).len(), 2);
+    assert!(actions(&map, 1).contains(&(WITH, "w")));
+
+    let picking = Picking::Share(Offer {
+        with: with(Some("area-4")),
+        team: "Code map".to_owned(),
+    });
+    let map = self::map(&draft, Some(&picking));
+    let asks = "Which team works on Code map of ruvi-harness?";
+    assert_eq!(map["summary"][0]["text"], asks);
+    assert_eq!(actions(&map, 1), [(PICK, "-"), (CANCEL, "c")]);
 }

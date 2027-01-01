@@ -1,6 +1,6 @@
 # Memory design
 
-Accepted, 2026-12-17 (Ruvi decision 0027), and on by default since 2026-12-29 ([decision 0103](./decisions/0103-memory-is-on-by-default.md)). It fixes what is hard to change once data is on disk. The daemon opens each project's memory and records test results in it; no agent reads it yet. Code cites the section numbers. The first text, with the source check and the options in full, is in Git: `git show 7035dfe^:docs/memory-design.md`.
+Accepted, 2026-12-17 (Ruvi decision 0027), and on by default since 2026-12-29 ([decision 0103](./decisions/0103-memory-is-on-by-default.md)). It fixes what is hard to change once data is on disk. The daemon opens each project's memory and records test results in it, and agents read the notes in it (§6). Code cites the section numbers. The first text, with the source check and the options in full, is in Git: `git show 7035dfe^:docs/memory-design.md`.
 
 ## 1. Sources
 
@@ -115,9 +115,9 @@ Memory on or off, the token budget and the disk limit are in your config, for ea
 
 - Each agent has its own MCP socket in Zone A, so it never says who it is.
 - `memory_search { query }`: valid notes for the current tree, up to 4 KiB. A path, a symbol or a note's id also goes in `query`, so there is no `anchors`: one parameter costs fewer tokens in every conversation. Words only, and a word that few notes have counts more.
-- `memory_propose { title, text, at, command? }`: adds an `agent` note, in Build only. `at` names 1 to 8 places, each a path or a path and a symbol. `command` is a `cargo` test command that the daemon saw passing. The daemon refuses a secret, a place that isn't there and a sixth note while five wait.
+- `memory_propose { title, text, at, command? }`: adds an `agent` note, in Build only, and in the project's chat ([decision 0157](./decisions/0157-notes-in-the-projects-chat.md)). `at` names 1 to 8 places, each a path or a path and a symbol. `command` is a `cargo` test command that the daemon saw passing. The daemon refuses a secret, a place that isn't there and a sixth note while five wait.
 - `output_read { handle, range? }`: the full text of a compacted output (§7).
-- One small block of titles goes before the first message of a conversation, after the rules, up to 2 KiB and with no dates. Never during a session. Only notes that fit the message: it names their file or symbol, or has at least two words and half of such a name. With none, the agent hears nothing about notes.
+- One small block of titles goes before the first message of a conversation, after the rules, up to 2 KiB and with no dates. Never during a session. Only notes that fit the message: it names their file or symbol, or has at least two words and half of such a name. With none, the agent hears nothing about notes. The project's chat is about all of the project: it gets the others too, after those that fit.
 - "Valid" is checked in the agent's files as they are now, its changes included. When they can't be read, no note is given.
 - You read them all in a window, where you also change and delete them ([decision 0103](./decisions/0103-memory-is-on-by-default.md)). None of that is a tool of an agent.
 - Tool schemas are sorted and fixed, so the prompt prefix doesn't change.
@@ -139,7 +139,7 @@ Memory on or off, the token budget and the disk limit are in your config, for ea
 
 Priorities: security, then tokens, then speed.
 
-`:harnessstats` records for each turn, only on your machine: input, cache read, cache write and output tokens, with their source (`proxy`, `driver` or `unknown`, never a guess), bytes added by the harness, `output_read` calls, and wasted calls (denied, failed or repeated).
+`:HarnessStats` shows, and the daemon records for each turn, only on your machine: input, cache read, cache write and output tokens, with their source (`proxy`, `driver` or `unknown`, never a guess), bytes added by the harness, `output_read` calls, and wasted calls (denied, failed or repeated).
 
 **Benchmark:** fixed commits, prompts and tests, some repeated in the same repository, several runs each. It compares a plain agent, the harness without memory, capsules only, and everything. A difference smaller than the normal variation proves nothing.
 

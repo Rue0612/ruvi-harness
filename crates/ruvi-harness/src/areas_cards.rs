@@ -13,6 +13,7 @@ use crate::agents_map_cards::{
     DEFAULT, INFO, MAX_MENU_TEXT, MAX_TEXT, MUTED, WARN, card_key, count, span,
 };
 use crate::areas_draft::{Draft, Team};
+use crate::areas_share::{Offer, name_in};
 use crate::areas_state::Goals;
 use crate::team_map_cards::FOLDER;
 use crate::team_places::slot;
@@ -26,6 +27,7 @@ const TEAM: &str = "team-";
 pub const OPEN: &str = "open";
 pub const RENAME: &str = "rename";
 pub const JOIN: &str = "join";
+pub const WITH: &str = "with";
 pub const ADD: &str = "add";
 pub const REMOVE: &str = "remove";
 pub const NEW: &str = "new";
@@ -65,11 +67,23 @@ impl Counts {
 
 /// What the user is choosing a team for.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Picking {
-    /// The team it comes from.
-    pub from: u64,
-    /// The paths that go, or `None` for the whole team.
-    pub paths: Option<BTreeSet<String>>,
+pub enum Picking {
+    /// The one that this team joins.
+    Join(u64),
+    /// The one that `paths` of the team `from` go to.
+    Send { from: u64, paths: BTreeSet<String> },
+    /// The one that is the other half of a team of another project.
+    Share(Offer),
+}
+
+impl Picking {
+    /// The team it comes from, if it is one of these.
+    const fn from(&self) -> Option<u64> {
+        match self {
+            Self::Join(from) | Self::Send { from, .. } => Some(*from),
+            Self::Share(_) => None,
+        }
+    }
 }
 
 /// All that the screen shows.
@@ -137,13 +151,18 @@ impl Shown<'_> {
 
     fn summary(&self) -> Vec<Value> {
         let picked = self.picking.and_then(|picking| {
-            let from = &self.draft.team(picking.from)?.name;
-            Some(match &picking.paths {
-                None => format!("Join {from} with which team?"),
-                Some(paths) => format!(
-                    "Send {} of {from} to which team?",
-                    count(paths.len(), "path")
+            let name = |team: u64| Some(&self.draft.team(team)?.name);
+            Some(match picking {
+                Picking::Join(from) => format!("Join {} with which team?", name(*from)?),
+                Picking::Send { from, paths } => format!(
+                    "Send {} of {} to which team?",
+                    count(paths.len(), "path"),
+                    name(*from)?
                 ),
+                Picking::Share(offer) => {
+                    let project = name_in(&offer.with.project);
+                    format!("Which team works on {} of {project}?", offer.team)
+                }
             })
         });
         if let Some(question) = picked {
@@ -246,7 +265,7 @@ impl Shown<'_> {
             [(path, _)] => end_of(path),
             [(path, _), others @ ..] => format!("{} +{}", end_of(path), others.len()),
         };
-        let from = self.picking.is_some_and(|p| p.from == team.card);
+        let from = self.picking.and_then(Picking::from) == Some(team.card);
         let (status, style) = if from {
             ("this one", WARN)
         } else if self.draft.is_draft(team) {
@@ -260,6 +279,11 @@ impl Shown<'_> {
             Some(goals) => span(&count(goals, "goal"), DEFAULT),
             None => span(&has, MUTED),
         };
+        let mut lines = vec![vec![span(&files, MUTED)], vec![second]];
+        if let Some(with) = &team.with {
+            let other = format!("with {}", name_in(&with.project));
+            lines.push(vec![span(&other, MUTED)]);
+        }
         json!({
             "id": node_of(team.card),
             "title": cut_chars(&team.name, MAX_TEXT),
@@ -269,7 +293,7 @@ impl Shown<'_> {
                 "border": FOLDER,
                 "style": if from { WARN } else { DEFAULT },
                 "status": span(status, style),
-                "lines": [[span(&files, MUTED)], [second]],
+                "lines": lines,
                 "place": { "column": column, "row": row },
             },
         })
@@ -279,9 +303,10 @@ impl Shown<'_> {
         let keys = self.keys;
         if let Some(picking) = self.picking {
             let cancel = action(CANCEL, "cancel", &keys.cancel);
-            let label = match picking.paths {
-                None => "join with this one",
-                Some(_) => "send to this one",
+            let label = match picking {
+                Picking::Join(_) => "join with this one",
+                Picking::Send { .. } => "send to this one",
+                Picking::Share(_) => "this one",
             };
             return if from {
                 vec![cancel]
@@ -293,6 +318,7 @@ impl Shown<'_> {
             action(OPEN, "open", ""),
             asking(RENAME, "rename", &keys.rename, &team.name),
             action(JOIN, "join", &keys.join),
+            action(WITH, "with a project", &keys.with),
             asking(ADD, "add", &keys.add, "A folder or file, such as src/ui"),
             action(REMOVE, "remove", &keys.remove),
         ];

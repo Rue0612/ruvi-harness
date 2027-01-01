@@ -1,6 +1,9 @@
 //! Tests for what the project's chat is told about the others.
 
 use collective::capsule::Check;
+use collective::memory::proposals::file_anchor;
+use collective::memory::provenance::Provenance;
+use collective::memory::store::NewNote;
 use serde_json::json;
 
 use super::*;
@@ -57,5 +60,44 @@ fn the_work_of_an_agent_is_told_without_paths_of_the_computer_or_sessions() {
             "{ID}: \"{TITLE}\"\nmessages answered: 2\n\
              files changed and not reviewed yet: 1\n- src/a.rs\ncheck failed: cargo test\n"
         )
+    );
+}
+
+/// The chat reads the notes of an agent like any others: once the user kept
+/// them, with `memory_search`.
+#[test]
+fn only_the_notes_that_the_user_kept_are_named() {
+    let fx = fixture();
+    let memory = fx.sup.memories.of(&fx.repo, &fx.sup.config.memory).unwrap();
+    let add = |title: &str| {
+        let note = NewNote {
+            title: title.to_owned(),
+            body: "Look.".to_owned(),
+            task: Some("t".to_owned()),
+            provenance: Provenance::Agent {
+                agent_id: ID.to_owned(),
+                session_id: "t".to_owned(),
+            },
+            anchors: vec![file_anchor("a.md", "text")],
+            evidence: None,
+        };
+        memory.with(|memory| memory.add(1, note)).unwrap()
+    };
+    let (kept, waits) = (add("One"), add("Two"));
+    memory
+        .with(|memory| memory.keep(1, "t", &kept, None))
+        .unwrap();
+    let key = ChatKey::new(&fx.repo, ID).unwrap();
+    let ids = vec![waits, kept.clone(), "gone".to_owned()];
+    let change = |capsule: &mut TaskCapsule| capsule.set_notes(ids);
+    fx.sup
+        .chats
+        .change_capsule(&key, TITLE, true, change)
+        .unwrap();
+    let told = fx.sup.work_of(&fx.repo, ID).unwrap();
+    let last = told.lines().last().unwrap();
+    assert_eq!(
+        last,
+        format!("its notes that `memory_search` reads: {kept}")
     );
 }

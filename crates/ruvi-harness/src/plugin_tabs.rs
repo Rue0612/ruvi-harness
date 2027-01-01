@@ -25,6 +25,7 @@ use crate::models_view::{Asked, For, ModelsView, Who, ask};
 use crate::notes_view::{NOTES, NotesView};
 use crate::notices_view::{NOTICES, NoticesView};
 use crate::roadmap_keep::KeepView;
+use crate::stats_view::StatsView;
 use crate::team_waits::TeamWaits;
 use crate::waits_view::WaitsView;
 
@@ -39,6 +40,8 @@ pub(super) struct Windows {
     pub(super) waits: WaitsView,
     /// The notes that the project keeps.
     pub(super) notes: NotesView,
+    /// What the agents used.
+    pub(super) stats: StatsView,
     /// Where work goes in the plan.
     pub(super) keep: KeepView,
 }
@@ -88,7 +91,7 @@ impl Plugin {
 
     /// Takes a `ui/closed`, of whichever list or window it was.
     pub(super) fn view_closed(&self, params: &Value) {
-        self.map.plans.closed(params);
+        self.map.plans.closed(&self.chats, params);
         self.chats.access.closed(params);
         self.saved.closed(params);
         self.home.sign_ins.closed(params);
@@ -97,6 +100,7 @@ impl Plugin {
         self.windows.notices.closed(params);
         self.windows.waits.closed(params);
         self.windows.keep.closed(params);
+        self.windows.stats.closed(params);
         self.commands_closed(params);
         self.teams.view_closed(params);
         self.code_map.view_closed(params);
@@ -111,6 +115,7 @@ impl Plugin {
         self.windows.waits.resized(&self.host, params);
         self.windows.commands.resized(&self.host, params);
         self.windows.notes.resized(&self.host, params);
+        self.windows.stats.resized(&self.host, params);
         self.saved.resized(&self.host, params);
         self.home.sign_ins.resized(&self.host, params);
         self.teams.resized(&self.host, params);
