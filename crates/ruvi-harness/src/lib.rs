@@ -38,6 +38,7 @@ mod chat_marks;
 mod chat_opened;
 #[cfg(unix)]
 mod chat_output;
+mod chat_questions;
 mod chat_queue;
 #[cfg(unix)]
 mod chat_showing;

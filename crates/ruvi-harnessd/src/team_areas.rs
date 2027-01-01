@@ -119,6 +119,7 @@ pub fn areas_json(root: &Path, areas: &Areas) -> Vec<Value> {
             "paths": area.paths,
             "place": area.place,
             "chosen": area.chosen,
+            "with": area.with,
         })
     });
     list.collect()

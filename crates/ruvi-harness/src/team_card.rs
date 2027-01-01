@@ -10,7 +10,7 @@ use crate::confirm::{AskOutcome, choose_while, wait};
 use ruvi_plugin_sdk::tokio::host::Host;
 
 /// The card's title.
-const TITLE: &str = "One agent is enough";
+pub(crate) const TITLE: &str = "One agent is enough";
 /// Put under the card when no answer came.
 const NOT_CHOSEN: &str = "not chosen, nothing started";
 
