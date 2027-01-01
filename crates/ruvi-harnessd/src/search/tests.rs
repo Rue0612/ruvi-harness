@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 
 use collective::cartography::ast1::Ast1Hasher;
 use collective::cartography::graph::{FileInput, SymbolGraph};
@@ -292,4 +293,152 @@ fn a_problem_brings_its_test_and_is_kept_with_it() {
         "x".repeat(MAX_TEST_BYTES)
     );
     assert_eq!(read(&long)[0].test, None);
+}
+
+fn check_diff_roundtrip(old: &str, new: &str) {
+    let lines = lines_of(old, new);
+    let mut old_seen = Vec::new();
+    let mut new_seen = Vec::new();
+    for line in &lines {
+        match line.side {
+            Side::Same => {
+                old_seen.push(line.text);
+                new_seen.push(line.text);
+                assert_eq!(line.number as usize, new_seen.len());
+            }
+            Side::Old => {
+                old_seen.push(line.text);
+                assert_eq!(line.number as usize, old_seen.len());
+            }
+            Side::New => {
+                new_seen.push(line.text);
+                assert_eq!(line.number as usize, new_seen.len());
+            }
+        }
+    }
+    assert_eq!(old_seen, old.lines().collect::<Vec<_>>());
+    assert_eq!(new_seen, new.lines().collect::<Vec<_>>());
+}
+
+fn lcs_len(old: &[&str], new: &[&str]) -> usize {
+    let mut dp = vec![vec![0_usize; new.len() + 1]; old.len() + 1];
+    for i in (0..old.len()).rev() {
+        for j in (0..new.len()).rev() {
+            dp[i][j] = if old[i] == new[j] {
+                dp[i + 1][j + 1] + 1
+            } else {
+                dp[i + 1][j].max(dp[i][j + 1])
+            };
+        }
+    }
+    dp[0][0]
+}
+
+#[test]
+fn duplicate_line_diffs_are_minimal_and_lossless() {
+    let cases = [
+        ("", ""),
+        ("a\n", "a\n"),
+        ("a\nb\na\nb\na\n", "b\na\na\nb\n"),
+        ("x\nx\nx\ny\nx\nx\n", "x\ny\nx\nx\nx\n"),
+        ("a\nb\nc\nb\na\n", "c\nb\na\nb\nc\n"),
+        ("1\n2\n3\n4\n5\n", "5\n4\n3\n2\n1\n"),
+        ("a\nb\nc\n", "d\ne\nf\ng\n"),
+    ];
+    for (old, new) in cases {
+        check_diff_roundtrip(old, new);
+        let lines = lines_of(old, new);
+        let same = lines.iter().filter(|line| line.side == Side::Same).count();
+        let old_lines: Vec<&str> = old.lines().collect();
+        let new_lines: Vec<&str> = new.lines().collect();
+        assert_eq!(same, lcs_len(&old_lines, &new_lines), "non-minimal diff");
+    }
+}
+
+#[test]
+fn sparse_edits_in_large_files_keep_interior_unchanged() {
+    for total in [2_000_usize, 5_000_usize] {
+        let mut old = String::with_capacity(total * 12);
+        let mut new = String::with_capacity(total * 12);
+        for i in 1..=total {
+            let _ = writeln!(old, "line_{i}");
+            if i == 10 || i == total - 10 {
+                let _ = writeln!(new, "edited_{i}");
+            } else {
+                let _ = writeln!(new, "line_{i}");
+            }
+        }
+        check_diff_roundtrip(&old, &new);
+        let lines = lines_of(&old, &new);
+        let same = lines.iter().filter(|line| line.side == Side::Same).count();
+        let removed = lines.iter().filter(|line| line.side == Side::Old).count();
+        let added = lines.iter().filter(|line| line.side == Side::New).count();
+        assert_eq!(same, total - 2);
+        assert_eq!(removed, 2);
+        assert_eq!(added, 2);
+    }
+}
+
+#[test]
+fn completely_rewritten_huge_file_stays_bounded_and_lossless() {
+    let mut old = String::with_capacity(9_000 * 10);
+    let mut new = String::with_capacity(9_000 * 10);
+    for i in 0..9_000 {
+        let _ = writeln!(old, "old_{i}");
+        let _ = writeln!(new, "new_{i}");
+    }
+    check_diff_roundtrip(&old, &new);
+    let lines = lines_of(&old, &new);
+    assert_eq!(lines.iter().filter(|l| l.side == Side::Same).count(), 0);
+    assert_eq!(lines.iter().filter(|l| l.side == Side::Old).count(), 9_000);
+    assert_eq!(lines.iter().filter(|l| l.side == Side::New).count(), 9_000);
+}
+
+#[test]
+fn nested_and_equal_width_symbol_spans_pick_narrowest_owner() {
+    let make_text = |inner: &str, tie: &str| {
+        format!(
+            "mod outer {{\n\
+             struct S;\n\
+             impl S {{\n\
+                 fn work() {{\n\
+                     {inner}\n\
+                 }}\n\
+             }}\n\
+             fn first_tie() {{\n\
+                 {tie}\n\
+             }}\n\
+             }}\n"
+        )
+    };
+    let make_graph = |body: &str| {
+        graph(&[(
+            LIB,
+            &[
+                ("outer", SymbolKind::Mod, body, 1, 11, &[]),
+                ("outer::S", SymbolKind::Impl, body, 3, 7, &[]),
+                ("outer::S::work", SymbolKind::Method, body, 4, 6, &[]),
+                ("outer::first_tie", SymbolKind::Fn, body, 8, 10, &[]),
+                ("outer::second_tie", SymbolKind::Fn, body, 8, 10, &[]),
+            ],
+        )])
+    };
+    let pieces = pieces_of(&Change {
+        base: &make_graph("v1"),
+        head: &make_graph("v2"),
+        files: &[text(
+            LIB,
+            &make_text("a()", "x()"),
+            &make_text("b()", "y()"),
+        )],
+        callers: &BTreeMap::new(),
+    });
+    let nodes: Vec<&str> = pieces.iter().map(|piece| piece.node.as_str()).collect();
+    assert_eq!(
+        nodes,
+        [
+            "sym:src/lib.rs:outer::S::work:method",
+            "sym:src/lib.rs:outer::first_tie:fn",
+        ]
+    );
 }

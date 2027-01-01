@@ -103,6 +103,13 @@ impl GraphFile {
     }
 }
 
+/// Per-file lookup entries inside [`SymbolGraph`].
+#[derive(Clone, Debug)]
+struct FileIndex {
+    file: usize,
+    by_qualname: HashMap<String, Vec<NodeId>>,
+}
+
 /// The resolved graph of one tree.
 #[derive(Clone, Debug, Default)]
 pub struct SymbolGraph {
@@ -110,7 +117,7 @@ pub struct SymbolGraph {
     edges: Vec<Edge>,
     incoming: HashMap<NodeId, Vec<usize>>,
     outgoing: HashMap<NodeId, Vec<usize>>,
-    by_path: HashMap<String, HashMap<String, Vec<NodeId>>>,
+    by_path: HashMap<String, FileIndex>,
     ambient: HashMap<NodeId, BTreeSet<Ambient>>,
     coverage: Coverage,
 }
@@ -151,7 +158,7 @@ impl SymbolGraph {
         let mut graph = Self::default();
         for (index, (file, refs)) in files.iter().enumerate() {
             let file_id = node_part(index);
-            graph.index_and_add_contains(file_id, file);
+            graph.index_and_add_contains(index, file_id, file);
             let expanded_imports =
                 ExpandedImports::new(&refs.imports, file.place.crate_name.as_deref());
             let mut import_scopes = ImportScopes::new(&refs.imports);
@@ -181,6 +188,13 @@ impl SymbolGraph {
     #[must_use]
     pub fn files(&self) -> &[GraphFile] {
         &self.files
+    }
+
+    /// The file at `path`, if it is in the graph.
+    #[must_use]
+    pub fn file(&self, path: &str) -> Option<&GraphFile> {
+        let index = self.by_path.get(path)?.file;
+        self.files.get(index)
     }
 
     /// Every symbol, in file order.
@@ -227,7 +241,7 @@ impl SymbolGraph {
     pub fn find(&self, path: &str, qualname: &str) -> Vec<NodeId> {
         self.by_path
             .get(path)
-            .and_then(|by_qualname| by_qualname.get(qualname))
+            .and_then(|file| file.by_qualname.get(qualname))
             .cloned()
             .unwrap_or_default()
     }
@@ -274,7 +288,7 @@ impl SymbolGraph {
         }
     }
 
-    fn index_and_add_contains(&mut self, file: u32, graph_file: &GraphFile) {
+    fn index_and_add_contains(&mut self, file_index: usize, file: u32, graph_file: &GraphFile) {
         let mut by_qualname: HashMap<String, Vec<NodeId>> = HashMap::new();
         for (index, symbol) in graph_file.symbols.iter().enumerate() {
             let node = NodeId {
@@ -304,7 +318,13 @@ impl SymbolGraph {
             }
         }
         if !self.by_path.contains_key(&graph_file.path) {
-            self.by_path.insert(graph_file.path.clone(), by_qualname);
+            self.by_path.insert(
+                graph_file.path.clone(),
+                FileIndex {
+                    file: file_index,
+                    by_qualname,
+                },
+            );
         }
     }
 

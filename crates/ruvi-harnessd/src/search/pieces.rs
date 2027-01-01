@@ -2,12 +2,13 @@
 //! them, and the lines that call it. Tests, documents, lock files and code that
 //! only moved are left out.
 
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 use collective::cartography::arch_diff::{ArchDiff, SymbolKey};
-use collective::cartography::graph::{EdgeKind, NodeId, SymbolGraph};
-use collective::cartography::symbol::SymbolKind;
+use collective::cartography::graph::{EdgeKind, GraphFile, NodeId, SymbolGraph};
+use collective::cartography::symbol::{SymbolKind, SymbolRecord};
 
 use super::lines::{Line, Side, lines_of};
 use crate::walkthrough::access::new_access;
@@ -165,13 +166,16 @@ struct Run {
 impl Look<'_> {
     fn at(&self, file: &FileText) -> Vec<(bool, Piece)> {
         let lines = lines_of(&file.old, &file.new);
+        let mut base_symbols = SymbolIndex::new(self.change.base.file(&file.path));
+        let mut head_symbols = SymbolIndex::new(self.change.head.file(&file.path));
         let mut runs: Vec<Run> = Vec::new();
         let mut left_out = BTreeSet::new();
         for (at, line) in lines.iter().enumerate() {
             if line.side == Side::Same {
                 continue;
             }
-            let Ok(owner) = self.owner(&file.path, line) else {
+            let Ok(owner) = self.owner(&file.path, line, &mut base_symbols, &mut head_symbols)
+            else {
                 left_out.insert(at);
                 continue;
             };
@@ -213,16 +217,29 @@ impl Look<'_> {
     }
 
     /// The symbol that `line` of `path` is in, or `None` when it is in none.
-    fn owner(&self, path: &str, line: &Line<'_>) -> Result<Option<SymbolKey>, NotRead> {
-        let (graph, moved) = match line.side {
-            Side::Old => (self.change.base, &self.went),
-            _ => (self.change.head, &self.came),
+    fn owner<'s>(
+        &self,
+        path: &str,
+        line: &Line<'_>,
+        base_symbols: &mut SymbolIndex<'s>,
+        head_symbols: &mut SymbolIndex<'s>,
+    ) -> Result<Option<SymbolKey>, NotRead> {
+        let (symbols, moved) = match line.side {
+            Side::Old => (base_symbols, &self.went),
+            _ => (head_symbols, &self.came),
         };
-        let Some(key) = symbol_at(graph, path, line.number) else {
+        let Some(symbol) = symbols.at(line.number) else {
             return Ok(None);
         };
-        let test = symbol_cohort(&key.path, &key.qualname, key.kind) == Cohort::TestsDocs;
-        if test || moved.contains(&key) {
+        if symbol_cohort(path, &symbol.qualname, symbol.kind) == Cohort::TestsDocs {
+            return Err(NotRead);
+        }
+        let key = SymbolKey {
+            path: path.to_owned(),
+            qualname: symbol.qualname.clone(),
+            kind: symbol.kind,
+        };
+        if moved.contains(&key) {
             return Err(NotRead);
         }
         Ok((!matches!(key.kind, SymbolKind::Mod | SymbolKind::Impl)).then_some(key))
@@ -307,17 +324,52 @@ impl Look<'_> {
     }
 }
 
-/// The smallest symbol of `path` that has line `number`.
-fn symbol_at(graph: &SymbolGraph, path: &str, number: u32) -> Option<SymbolKey> {
-    let file = graph.files().iter().find(|file| file.path == path)?;
-    let around = file
-        .symbols
-        .iter()
-        .filter(|symbol| (symbol.lines.start..=symbol.lines.end).contains(&number));
-    let symbol = around.min_by_key(|symbol| symbol.lines.end - symbol.lines.start)?;
-    Some(SymbolKey {
-        path: path.to_owned(),
-        qualname: symbol.qualname.clone(),
-        kind: symbol.kind,
-    })
+/// Per-file symbol spans sorted for monotonic line-number sweeps.
+struct SymbolIndex<'a> {
+    spans: Vec<(usize, &'a SymbolRecord)>,
+    active: Vec<(usize, &'a SymbolRecord)>,
+    next: usize,
+    last_line: u32,
+}
+
+impl<'a> SymbolIndex<'a> {
+    fn new(file: Option<&'a GraphFile>) -> Self {
+        let mut spans: Vec<(usize, &'a SymbolRecord)> = file
+            .map(|file| file.symbols.iter().enumerate().collect())
+            .unwrap_or_default();
+        spans.sort_unstable_by_key(|&(index, symbol)| {
+            (symbol.lines.start, Reverse(symbol.lines.end), index)
+        });
+        Self {
+            spans,
+            active: Vec::new(),
+            next: 0,
+            last_line: 0,
+        }
+    }
+
+    /// The narrowest symbol covering `number`, preserving original declaration
+    /// order on equal span widths.
+    fn at(&mut self, number: u32) -> Option<&'a SymbolRecord> {
+        if number < self.last_line {
+            self.active.clear();
+            self.next = 0;
+        }
+        self.last_line = number;
+
+        while let Some(&(index, symbol)) = self.spans.get(self.next) {
+            if symbol.lines.start > number {
+                break;
+            }
+            if symbol.lines.end >= number {
+                self.active.push((index, symbol));
+            }
+            self.next += 1;
+        }
+        self.active.retain(|(_, symbol)| symbol.lines.end >= number);
+        self.active
+            .iter()
+            .min_by_key(|(index, symbol)| (symbol.lines.end - symbol.lines.start, *index))
+            .map(|(_, symbol)| *symbol)
+    }
 }

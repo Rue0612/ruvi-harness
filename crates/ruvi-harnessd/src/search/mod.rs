@@ -11,6 +11,7 @@ mod pieces;
 pub mod prove;
 
 pub use self::answer::{Finding, MAX_FINDINGS, MAX_TEST_BYTES, answer_of, findings_of, question};
+pub use self::lines::{Line, Side, lines_of};
 pub use self::pieces::{Change, FileText, Piece, pieces_of};
 
 /// Bytes of code in two tokens, about: 3.5 each (`docs/reviewer-design.md` §4).

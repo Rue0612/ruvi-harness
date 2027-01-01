@@ -101,6 +101,19 @@ fn find_keeps_first_file_on_duplicate_paths() {
     );
     assert_eq!(graph.find(LIB, "beta"), Vec::new());
     assert_eq!(graph.find("crates/app/src/empty.rs", "hidden"), Vec::new());
+
+    for path in [LIB, "crates/app/src/empty.rs", "crates/app/src/missing.rs"] {
+        let expected = graph.files().iter().find(|file| file.path == path);
+        let actual = graph.file(path);
+        assert_eq!(
+            actual.map(|file| (&file.path, &file.symbols)),
+            expected.map(|file| (&file.path, &file.symbols)),
+            "file lookup mismatch for {path}"
+        );
+    }
+    assert_eq!(graph.file(LIB).unwrap().symbols.len(), 2);
+    assert_eq!(graph.file("crates/app/src/empty.rs").unwrap().symbols, []);
+    assert!(graph.file("crates/app/src/missing.rs").is_none());
 }
 
 #[test]
