@@ -46,6 +46,12 @@ impl Plugin {
 
     /// Takes the text of a window's field.
     pub(super) fn field_submit(&self, params: &Value) {
+        // The code that the user pasted in the window of sign-ins.
+        if let Some(code) = self.home.sign_ins.field(params) {
+            let (view, host) = (self.home.sign_ins.clone(), self.host.clone());
+            tokio::spawn(async move { view.send_code(&host, code).await });
+            return;
+        }
         if !self.chats.access.submitted(&self.host, params)
             && !self.code_map.submitted(&self.host, params)
             && !self.windows.notes.submitted(&self.host, params)

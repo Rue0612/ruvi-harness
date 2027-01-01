@@ -12,8 +12,8 @@ use crate::daemon::DaemonClient;
 use ruvi_harnessd::supervisor::CANCELLED;
 use ruvi_harnessd::supervisor_sign_in::SIGN_IN_OPEN;
 use ruvi_plugin_sdk::protocol::{
-    Level, METHOD_NOT_FOUND, UiKeyParams, UiOpenResult, UiUpdateParams, View, ViewId, ViewKind,
-    ViewRef, methods,
+    FieldMask, Level, METHOD_NOT_FOUND, UiKeyParams, UiOpenResult, UiUpdateParams, View, ViewField,
+    ViewId, ViewKind, ViewRef, methods,
 };
 use ruvi_plugin_sdk::tokio::host::Host;
 use serde_json::{Value, json};
@@ -26,6 +26,8 @@ use crate::singleton_float::{self, FloatState};
 
 #[path = "sign_in_browse.rs"]
 mod browse;
+#[path = "sign_in_code.rs"]
+mod code;
 
 /// What the window sends for the key that takes a line.
 const CHOOSE: &str = "choose";
@@ -35,9 +37,13 @@ const CHOOSE_KEY: &str = "<CR>";
 const BACK: &str = "back";
 /// The key that does.
 const BACK_KEY: &str = "<BS>";
+/// What the field of a pasted code is called.
+const CODE_LABEL: &str = "Code";
 /// Size of the window, in percent of the screen.
 const WIDTH: u8 = 72;
 const HEIGHT: u8 = 60;
+/// Its height when it shows an address.
+const ADDRESS_HEIGHT: u8 = 90;
 
 struct Open {
     view: u64,
@@ -55,12 +61,18 @@ struct Open {
 impl Open {
     fn screen(&self) -> Screen {
         let problem = self.problem.as_deref();
-        screen(&self.agents, &self.page, problem, self.cols)
+        let address = self.address.as_deref();
+        screen(&self.agents, &self.page, problem, self.cols, address)
     }
 
     fn view(&mut self) -> View {
         let Screen {
-            title, lines, rows, ..
+            title,
+            lines,
+            rows,
+            field,
+            copy,
+            ..
         } = self.screen();
         let selectable = choices(&rows, |row| *row == Row::Text);
         self.rows = rows;
@@ -73,8 +85,18 @@ impl Open {
             title: Some(title),
             lines,
             width: Some(WIDTH),
-            height: Some(HEIGHT),
+            height: Some(if copy.is_some() {
+                ADDRESS_HEIGHT
+            } else {
+                HEIGHT
+            }),
             list: true,
+            field: field.map(|at| ViewField {
+                label: CODE_LABEL.to_owned(),
+                mask: Some(FieldMask::AllButStart),
+                at: Some(at),
+            }),
+            copy,
             cursor: selectable.first().copied(),
             selectable: Some(selectable),
             keys,
@@ -249,7 +271,7 @@ impl SignInView {
             _ => None,
         });
         if let Some(at) = at
-            && self.start(host, at).await
+            && self.start(host, at, false).await
         {
             self.close(host).await;
         }
@@ -277,7 +299,8 @@ impl SignInView {
     /// changed.
     pub async fn take(&self, host: &Host, row: Row) -> bool {
         match row {
-            Row::Text => {}
+            // Ruvi copies by itself.
+            Row::Text | Row::Copy => {}
             Row::Show(at) => {
                 self.change(host, |open| {
                     open.page = Page::Agent(at);
@@ -286,7 +309,12 @@ impl SignInView {
                 .await;
             }
             Row::Start(at) => {
-                self.start(host, at).await;
+                self.start(host, at, false).await;
+                return true;
+            }
+            Row::PasteCode(at) => {
+                // Starting again ends the sign-in that waits for the browser.
+                self.start(host, at, true).await;
                 return true;
             }
             Row::OpenAgain => self.browse(host).await,
@@ -328,14 +356,19 @@ impl SignInView {
         Some((open.socket.clone(), open.agents.get(at)?.agent.clone()))
     }
 
-    /// Returns whether someone signed in.
-    async fn start(&self, host: &Host, at: usize) -> bool {
+    /// Returns whether someone signed in. With `paste`, the user pastes the
+    /// code that the page shows.
+    async fn start(&self, host: &Host, at: usize, paste: bool) -> bool {
         let Some((socket, agent)) = self.place(at) else {
             return false;
         };
         let name = agent.clone();
         self.change(host, |open| {
-            open.page = Page::Waiting(at, Browser::NoPage);
+            open.page = if paste {
+                Page::Code(at, Browser::NoPage)
+            } else {
+                Page::Waiting(at, Browser::NoPage)
+            };
             open.address = None;
             open.problem = None;
         })
@@ -346,7 +379,7 @@ impl SignInView {
                 |ask: &str, _: &Value| Err((METHOD_NOT_FOUND, format!("unknown ask `{ask}`")));
             DaemonClient::new(socket).call_streaming(
                 "sign_in/start",
-                &json!({ "agent": agent }),
+                &json!({ "agent": agent, "paste": paste }),
                 &mut no_asks,
                 &mut |note, params| {
                     let url = params["url"].as_str().filter(|_| note == SIGN_IN_OPEN);
@@ -444,7 +477,7 @@ async fn close_open(host: &Host, open: &Open) {
 }
 
 async fn cancel(open: &Open) {
-    if let Page::Waiting(at, _) = open.page {
+    if let Page::Waiting(at, _) | Page::Code(at, _) | Page::Checking(at) = open.page {
         let agent = &open.agents[at].agent;
         // An error means that nothing waits.
         let _ = ask(&open.socket, "sign_in/cancel", json!({ "agent": agent })).await;

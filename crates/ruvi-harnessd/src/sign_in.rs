@@ -167,6 +167,15 @@ impl SignIn {
         self.step(STATUS)
     }
 
+    pub(crate) fn agent(&self) -> &str {
+        &self.agent
+    }
+
+    /// Whether the driver can sign in with a code that the user pastes.
+    pub(crate) fn takes_pasted_code(&self) -> bool {
+        self.place.paste_code
+    }
+
     /// The directory where the program keeps the login.
     #[must_use]
     pub fn kept(&self) -> PathBuf {
@@ -280,6 +289,7 @@ impl SignIn {
             command,
             STEP_TIMEOUT,
             &RunStop::default(),
+            None,
             &mut |_| {},
         )?)
     }

@@ -26,6 +26,8 @@ pub(crate) const SIGN_IN_METHODS: &str = "sign_in/";
 const LOST: &str = "the AI no longer has this conversation";
 /// Everything that the harness keeps a login for, and who is signed in.
 const LIST: &str = "sign_in/list";
+/// The code that the sign-in page shows, for a `sign_in/start` with `paste`.
+const CODE: &str = "sign_in/code";
 /// Maximum number of agent sign-in probes run concurrently during `sign_in/list`.
 const MAX_CONCURRENT_SIGN_IN_PROBES: usize = 4;
 /// The daemon's notification with the page where the user signs in, sent while
@@ -36,6 +38,15 @@ pub const SIGN_IN_OPEN: &str = "sign_in/open";
 struct SignInParams {
     /// Name of the agent in the config.
     agent: String,
+    /// Sign in with a code that the page shows, sent with `sign_in/code`.
+    #[serde(default)]
+    paste: bool,
+}
+
+#[derive(Deserialize)]
+struct CodeParams {
+    agent: String,
+    code: String,
 }
 
 impl Supervisor {
@@ -47,6 +58,13 @@ impl Supervisor {
     ) -> RpcResult {
         if method == LIST {
             return Ok(json!({ "signIns": self.sign_ins() }));
+        }
+        if method == CODE {
+            // Sent while `sign_in/start` runs, so it asks the driver nothing.
+            let req: CodeParams = parse_params(params)?;
+            let given = self.signing_in.code(&req.agent, &req.code);
+            given.map_err(|problem| (AGENT_ERROR, problem))?;
+            return Ok(json!({}));
         }
         let req: SignInParams = parse_params(params)?;
         let config = self.agent_config(&req.agent)?;
@@ -63,7 +81,7 @@ impl Supervisor {
             Some("start") => {
                 let peer = peer.ok_or_else(|| fail("no client to open the page".to_owned()))?;
                 let account = sign_in
-                    .start(&self.signing_in, &mut |page| {
+                    .start(&self.signing_in, req.paste, &mut |page| {
                         peer.notify(SIGN_IN_OPEN, &json!({ "url": page }));
                     })
                     .map_err(|err| match err {
@@ -119,6 +137,7 @@ impl Supervisor {
                     "problem": problem.map(ToString::to_string),
                     "missing": missing,
                     "keptIn": entry.sign_in.kept(),
+                    "pasteCode": entry.paste_code,
                 })
             })
             .collect()
@@ -135,6 +154,7 @@ impl Supervisor {
             id,
             name: place.name.clone(),
             program: place.program.clone(),
+            paste_code: place.paste_code,
             sign_in,
             missing,
         })
@@ -179,6 +199,7 @@ struct SignInEntry<'a> {
     id: &'a str,
     name: String,
     program: String,
+    paste_code: bool,
     sign_in: SignIn,
     missing: Option<Vec<String>>,
 }

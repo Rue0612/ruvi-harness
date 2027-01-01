@@ -185,7 +185,7 @@ pub fn sign_in(place: &Place) {
 /// The one that listens for the browser's answer.
 pub fn sign_in_in_the_browser(place: &Place) {
     login(place, "browser-data")
-        .start(&SigningIn::default(), &mut |_| {})
+        .start(&SigningIn::default(), false, &mut |_| {})
         .unwrap_err();
 }
 

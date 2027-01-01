@@ -14,7 +14,7 @@ impl SignInView {
         let address = self.lock().as_ref().and_then(|open| open.address.clone());
         let Some(url) = address else { return };
         self.browser(host, Browser::Asking).await;
-        let params = BrowserOpenParams { url: url.clone() };
+        let params = BrowserOpenParams { url };
         let answer = host
             .request::<_, BrowserOpenResult>(methods::BROWSER_OPEN, &params)
             .await;
@@ -30,7 +30,7 @@ impl SignInView {
                     ),
                     _ => err.message,
                 };
-                Browser::Failed(why, url)
+                Browser::Failed(why)
             }
         };
         self.browser(host, browser).await;
@@ -39,7 +39,7 @@ impl SignInView {
     /// Shows how the page got to the browser, while the sign-in still waits.
     async fn browser(&self, host: &Host, now: Browser) {
         self.change(host, |open| {
-            if let Page::Waiting(_, browser) = &mut open.page {
+            if let Page::Waiting(_, browser) | Page::Code(_, browser) = &mut open.page {
                 *browser = now;
             }
         })

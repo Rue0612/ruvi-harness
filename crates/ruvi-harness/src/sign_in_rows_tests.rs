@@ -20,7 +20,7 @@ fn text(screen: &Screen) -> String {
 
 #[test]
 fn it_says_whose_login_it_is_before_signing_in() {
-    let shown = screen(&[claude()], &Page::Agent(0), None, None);
+    let shown = screen(&[claude()], &Page::Agent(0), None, None, None);
     assert_eq!(shown.title, "Set up Claude for the agents");
     let lines = text(&shown);
     assert!(lines.contains("The Claude you already use on this computer is not touched."));
@@ -34,7 +34,7 @@ fn a_missing_site_gives_the_line_to_write_and_no_sign_in() {
     let mut one = claude();
     let sites = ["api.anthropic.com", "platform.claude.com"];
     one.missing = Some(sites.map(str::to_owned).to_vec());
-    let shown = screen(&[one], &Page::Agent(0), None, None);
+    let shown = screen(&[one], &Page::Agent(0), None, None, None);
     let lines = text(&shown);
     assert!(lines.contains("[plugin.ruvi-harness.config.agents.claude]"));
     let line = r#"sites = ["api.anthropic.com", "platform.claude.com"]"#;
@@ -50,7 +50,7 @@ fn an_account_shows_who_where_and_the_way_out() {
         plan: Some("max".to_owned()),
         ends_at: None,
     });
-    let shown = screen(&[one], &Page::Agent(0), Some("still signed in"), None);
+    let shown = screen(&[one], &Page::Agent(0), Some("still signed in"), None, None);
     let lines = text(&shown);
     for part in [
         "you@example.com",
@@ -75,7 +75,7 @@ fn the_end_of_a_sign_in_is_a_day() {
             ends_at: Some(ends.to_owned()),
             ..Account::default()
         });
-        let lines = text(&screen(&[one], &Page::Agent(0), None, None));
+        let lines = text(&screen(&[one], &Page::Agent(0), None, None, None));
         let line = lines.lines().find(|line| line.contains("Sign-in ends"));
         assert!(line.unwrap().trim_end().ends_with(" 2027-06-01"), "{lines}");
     }
@@ -94,23 +94,23 @@ fn multiple_agents_show_back_on_agent_pages() {
     let plain = claude();
 
     let pair = [signed, missing];
-    let on_signed = screen(&pair, &Page::Agent(0), None, None);
+    let on_signed = screen(&pair, &Page::Agent(0), None, None, None);
     assert!(on_signed.rows.contains(&Row::Back));
     assert!(on_signed.rows.contains(&Row::Close));
     assert!(text(&on_signed).contains("Back") && text(&on_signed).contains("Close"));
 
-    let on_missing = screen(&pair, &Page::Agent(1), None, None);
+    let on_missing = screen(&pair, &Page::Agent(1), None, None, None);
     assert!(on_missing.rows.contains(&Row::Back));
     assert!(on_missing.rows.contains(&Row::Close));
 
-    let on_plain = screen(&[plain, claude()], &Page::Agent(0), None, None);
+    let on_plain = screen(&[plain, claude()], &Page::Agent(0), None, None, None);
     assert!(on_plain.rows.contains(&Row::Back));
     assert!(on_plain.rows.contains(&Row::Close));
 }
 
 #[test]
 fn signing_out_page_shows_loading_message_without_action_rows() {
-    let shown = screen(&[claude()], &Page::SigningOut(0), None, None);
+    let shown = screen(&[claude()], &Page::SigningOut(0), None, None, None);
     assert_eq!(shown.title, "Sign out of Claude");
     let lines = text(&shown);
     assert!(lines.contains("Signing out of Claude"), "{lines}");
@@ -118,18 +118,38 @@ fn signing_out_page_shows_loading_message_without_action_rows() {
     assert!(shown.rows.iter().all(|row| *row == Row::Text));
 }
 
+/// Whole in one line, so Ruvi wraps it and copies it as one.
 #[test]
-fn an_address_that_did_not_open_is_shown_whole() {
+fn the_address_is_shown_with_a_choice_that_copies_it() {
+    let mut one = claude();
+    one.paste_code = true;
     let address = format!("https://claude.com/{}", "a".repeat(200));
-    let browser = Browser::Failed("no browser".to_owned(), address.clone());
-    let shown = screen(&[claude()], &Page::Waiting(0, browser), None, None);
-    let joined = text(&shown).replace('\n', "");
-    assert!(joined.contains(&address), "{joined}");
+    let states = [
+        Browser::Asking,
+        Browser::Opened,
+        Browser::Refused,
+        Browser::Failed("no browser".to_owned()),
+    ];
+    for browser in states {
+        for page in [Page::Waiting, Page::Code] {
+            let page = page(0, browser.clone());
+            let shown = screen(&[one.clone()], &page, None, Some(30), Some(&address));
+            let copy = shown.copy.unwrap();
+            let line: String = shown.lines[copy.text].iter().map(|s| &*s.text).collect();
+            assert_eq!(line, address);
+            assert_eq!(shown.rows[copy.text], Row::Text);
+            let choice = copy.choice.unwrap();
+            assert_eq!(shown.rows[choice], Row::Copy);
+            assert_eq!(shown.lines[choice][0].text, "Copy the address");
+        }
+    }
+    let waiting = Page::Waiting(0, Browser::NoPage);
+    assert_eq!(screen(&[one], &waiting, None, None, None).copy, None);
 }
 
 #[test]
 fn several_agents_are_listed() {
-    let shown = screen(&[claude(), claude()], &Page::Agents, None, None);
+    let shown = screen(&[claude(), claude()], &Page::Agents, None, None, None);
     assert_eq!(&shown.rows[1..], [Row::Show(0), Row::Show(1)]);
     assert!(text(&shown).contains("not signed in"));
 }
@@ -145,27 +165,49 @@ fn a_long_path_loses_its_middle() {
 }
 
 #[test]
-fn a_narrow_window_cuts_the_address_the_account_and_the_path() {
-    let address = format!("https://example.com/{}", "a".repeat(80));
-    let browser = Browser::Failed("no browser".to_owned(), address.clone());
-    let shown = screen(&[claude()], &Page::Waiting(0, browser), None, Some(30));
-    let lines = text(&shown);
-    let parts: String = lines
-        .lines()
-        .skip_while(|line| !line.starts_with("https"))
-        .take_while(|line| !line.is_empty())
-        .inspect(|line| assert!(line.len() <= 30, "{line}"))
-        .collect();
-    assert_eq!(parts, address);
-
+fn a_narrow_window_cuts_the_account_and_the_path() {
     let mut one = claude();
     one.account = Some(Account {
         name: Some("somebody.with.a.long.address@example.com".to_owned()),
         ..Account::default()
     });
-    let lines = text(&screen(&[one], &Page::Agent(0), None, Some(30)));
+    let lines = text(&screen(&[one], &Page::Agent(0), None, Some(30), None));
     assert!(lines.contains("Account        somebody.with.…"), "{lines}");
     assert!(lines.contains("Kept in        …"), "{lines}");
     let facts = lines.lines().take_while(|line| !line.starts_with("Sign"));
     assert!(facts.map(crate::fit::width).all(|columns| columns <= 30));
+}
+
+#[test]
+fn a_code_can_be_pasted_when_the_driver_takes_one() {
+    let mut one = claude();
+    let waiting = Page::Waiting(0, Browser::Opened);
+    let shown = screen(&[one.clone()], &waiting, None, None, None);
+    assert!(!shown.rows.contains(&Row::PasteCode(0)));
+
+    one.paste_code = true;
+    let shown = screen(&[one.clone()], &waiting, None, None, None);
+    assert!(shown.rows.contains(&Row::PasteCode(0)));
+    assert_eq!(shown.field, None);
+
+    let code = Page::Code(0, Browser::Opened);
+    let shown = screen(&[one.clone()], &code, None, None, None);
+    assert_eq!(shown.title, "Sign in to Claude with a code");
+    // The field goes under the three steps, above the choices.
+    let at = shown.field.unwrap();
+    let above: String = text(&shown).lines().take(at).collect::<Vec<_>>().join("\n");
+    assert!(
+        above.contains("3. Paste it here and press Enter."),
+        "{above}"
+    );
+    let below = [Row::Text, Row::OpenAgain, Row::Close];
+    assert_eq!(&shown.rows[at..], below);
+
+    let shown = screen(&[one], &Page::Checking(0), None, None, None);
+    assert_eq!(shown.field, None);
+    assert!(
+        text(&shown).contains("Checking the code"),
+        "{}",
+        text(&shown)
+    );
 }

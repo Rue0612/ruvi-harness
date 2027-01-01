@@ -26,6 +26,10 @@ pub struct SignInConfig {
     /// nothing by themselves: the user lists them in the agent's table.
     #[serde(default)]
     pub hosts: Vec<String>,
+    /// The driver has the step `sign-in start-code`, which reads from its
+    /// input the code that the sign-in page shows (harness ADR `0096`).
+    #[serde(default)]
+    pub paste_code: bool,
 }
 
 impl BackendConfig {
