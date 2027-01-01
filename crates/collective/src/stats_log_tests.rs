@@ -59,6 +59,9 @@ fn replay_rebuilds_the_task_totals() {
     assert_eq!(replayed.stats.wasted_calls(), 1);
     assert_eq!(replayed.stats.wasted_tokens(), estimate_tokens(9));
     assert_eq!(replayed.injected_bytes, 300);
+    assert_eq!((replayed.stats.turns(), replayed.output_reads), (2, 0));
+    assert_eq!(replayed.stats.wasted_by(WastedReason::Denied), 1);
+    assert_eq!(replayed.stats.wasted_by(WastedReason::Repeated), 0);
     assert!(!replayed.truncated);
 }
 

@@ -150,6 +150,10 @@ mod sign_in_rows;
 mod sign_in_view;
 #[cfg(unix)]
 mod singleton_float;
+#[cfg(unix)]
+mod stats_rows;
+#[cfg(unix)]
+mod stats_view;
 mod subcommand;
 #[cfg(unix)]
 mod team_asks;

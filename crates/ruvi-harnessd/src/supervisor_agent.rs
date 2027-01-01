@@ -134,6 +134,7 @@ impl Supervisor {
         // Numbered under the lock, so numbers follow the order turns run.
         let _working = slot.activity.turn(&req.prompt);
         self.chat_goes_on(slot);
+        let written = req.prompt.len();
         let message = self.with_notes(slot, req.prompt);
         let turn = slot.next_turn();
         slot.stats.set_turn(turn);
@@ -146,9 +147,11 @@ impl Supervisor {
             let _ = self.record_usage(amount);
         });
         let mut recorded = Recorded::new(metered, &slot.info.id, turn);
+        let text = news.chain([message]).collect::<Vec<_>>().join("\n");
+        slot.stats.record_sent(text.len(), written);
         let prompt = PromptRequest {
             session_id: slot.session(),
-            prompt: news.chain([message]).collect::<Vec<_>>().join("\n"),
+            prompt: text,
             mode,
             images,
             extra_usage: paid.agreed(),

@@ -34,6 +34,7 @@ Read `ARCHITECTURE.md` and `docs/decisions/` before changing an area. Code cites
 - When needed, record a video or a GIF for the PR, whichever costs fewer tokens, for example to show an animation.
 - A PR that changes a screen updates its page in `docs/screens/` and the pictures that changed (`docs/screens/README.md`).
 - Each milestone updates `README.md` and records `docs/demo.gif` again from a real run.
+- Explain every PR that changes code, so that it reads as steps in Ruvi: put a `ruvi-review` block in its description, as Ruvi's [`:help pull-request-explanations`](https://github.com/Rue0612/ruvi/blob/main/crates/ruvi/docs/keys.md#explaining-a-pull-request-pull-request-explanations) says. After each push, bring it up to date, its `commit` too. A change that nobody explained still shows, as `Not explained`.
 - Sign every commit. Hand over a PR only when CI is green. A PR that depends on another targets its branch.
 
 ## Checks

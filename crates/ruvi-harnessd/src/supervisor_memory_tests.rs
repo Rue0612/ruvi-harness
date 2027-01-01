@@ -6,6 +6,7 @@ use std::sync::mpsc::{Sender, channel};
 use collective::memory::proposals::file_anchor;
 use collective::memory::provenance::Provenance;
 use collective::memory::store::NewNote;
+use collective::stats::log::replay;
 use serde_json::{Value, json};
 
 use super::*;
@@ -87,13 +88,21 @@ fn only_the_first_message_of_a_conversation_comes_after_the_titles() {
     let (tell, sent) = channel();
     fx.attach_working_agent(Box::new(Hears(tell)));
     let message = "Look at src/limits.rs";
+    let mut added = Vec::new();
     for has_titles in [true, false] {
         fx.call("agent/prompt", &json!({ "prompt": message }))
             .unwrap();
         let heard = sent.recv().unwrap();
         assert!(heard.ends_with(message), "{heard}");
         assert_eq!(heard.contains("The limit is odd"), has_titles, "{heard}");
+        added.push(heard.len() - message.len());
     }
+    // What came before the messages is counted.
+    let key = ChatKey::new(&fx.repo, ID).unwrap();
+    let log = replay(&fx.sup.chats.stats_home(&key), ID).unwrap();
+    assert!(added[0] > 0);
+    assert_eq!(log.injected_bytes, added.iter().sum::<usize>() as u64);
+    assert_eq!(log.stats.turns(), 2);
 }
 
 /// A daemon whose project's chat has two notes that wait.
