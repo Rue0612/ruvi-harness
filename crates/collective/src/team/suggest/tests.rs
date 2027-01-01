@@ -104,6 +104,7 @@ fn area_of_new(needs: Option<&str>, changed: Option<&str>) -> String {
         id: None,
         name: area.name,
         paths: area.paths,
+        with: None,
     });
     let areas = Areas::default().changed(wanted.collect(), &BTreeSet::new(), BTreeSet::new());
     areas.unwrap().of(NEW).unwrap().name.clone()
