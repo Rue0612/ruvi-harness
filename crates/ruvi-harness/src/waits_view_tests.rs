@@ -6,6 +6,7 @@ use serde_json::json;
 use super::*;
 use crate::agents_map_cards::Running;
 use crate::test_daemon::{Ruvi, fake_calls};
+use crate::waits_cards::Answers;
 
 const VIEW: u64 = 4;
 /// The window draws well before this.
@@ -218,9 +219,144 @@ async fn closing_it_forgets_the_marks_and_sends_nothing() {
     let mut rig = Rig::new(&[("c-1", "h1")], &[("team/allow", json!({}))]).await;
     rig.press(ALLOW, &rig.id(0));
     rig.until(|text| text.contains("1 of 1")).await;
-    rig.view.closed(&json!({ "view": VIEW }));
+    rig.view.closed(&rig.ruvi.host, &json!({ "view": VIEW }));
+    let notice = rig.ruvi.take(methods::UI_NOTIFY, &Value::Null).await;
+    assert_eq!(
+        notice["message"],
+        "discarded 1 unsent mark; nothing was sent"
+    );
     assert!(rig.press(SEND, &rig.id(0)).is_none());
     assert_eq!(rig.sent(), [] as [Value; 0]);
+}
+
+#[tokio::test]
+async fn closing_with_no_marks_emits_no_notice() {
+    let rig = Rig::new(&[("c-1", "h1")], &[]).await;
+    rig.view.closed(&rig.ruvi.host, &json!({ "view": VIEW }));
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    assert!(rig.ruvi.is_quiet());
+}
+
+#[tokio::test]
+async fn enter_with_marks_confirms_inline_before_discarding_and_opening() {
+    let mut rig = Rig::new(
+        &[("c-1", "h1"), ("c-2", "h2")],
+        &[("team/allow", json!({}))],
+    )
+    .await;
+    let id = rig.id(0);
+    rig.press(ALLOW, &id);
+    rig.until(|text| text.contains("1 of 2")).await;
+    rig.press(DENY, &rig.id(1));
+    rig.until(|text| text.contains("2 of 2")).await;
+
+    assert_eq!(rig.press(OPEN, &id), Some(Pressed::Handled));
+    let warned = rig
+        .until(|text| text.contains("Discard 2 unsent marks"))
+        .await;
+    assert!(warned["lines"].to_string().contains("Discard & open"));
+
+    assert_eq!(rig.press(CANCEL, &id), Some(Pressed::Handled));
+    let kept = rig.until(|text| !text.contains("Discard 2")).await;
+    assert!(kept["lines"].to_string().contains("2 of 2"));
+
+    assert_eq!(rig.press(OPEN, &id), Some(Pressed::Handled));
+    rig.until(|text| text.contains("Discard 2 unsent marks"))
+        .await;
+    let goes = rig.press(CONFIRM, &id);
+    assert_eq!(goes, Some(Pressed::Open(id.clone(), Goes::Pending)));
+    let closed = rig.ruvi.take(methods::UI_CLOSE, &Value::Null).await;
+    assert_eq!(closed["view"], VIEW);
+    assert_eq!(rig.sent(), [] as [Value; 0]);
+}
+
+#[tokio::test]
+async fn marking_unmarking_or_sending_clears_pending_confirmation() {
+    let mut rig = Rig::new(
+        &[("c-1", "h1"), ("c-2", "h2")],
+        &[
+            ("team/allow", json!({})),
+            ("agent/list", listed(&[("c-2", "h2")])),
+        ],
+    )
+    .await;
+    let (id0, id1) = (rig.id(0), rig.id(1));
+    rig.press(ALLOW, &id0);
+    rig.until(|text| text.contains("1 of 2")).await;
+
+    rig.press(OPEN, &id0);
+    rig.until(|text| text.contains("Discard 1 unsent mark"))
+        .await;
+    rig.press(DENY, &id1);
+    rig.until(|text| text.contains("2 of 2") && !text.contains("Discard"))
+        .await;
+
+    rig.press(OPEN, &id0);
+    rig.until(|text| text.contains("Discard 2 unsent marks"))
+        .await;
+    rig.press(DENY, &id1);
+    rig.until(|text| text.contains("1 of 2") && !text.contains("Discard"))
+        .await;
+
+    rig.press(OPEN, &id0);
+    rig.until(|text| text.contains("Discard 1 unsent mark"))
+        .await;
+    rig.press(SEND, &id0);
+    let sent = rig
+        .until(|text| text.contains("0 of 1") && !text.contains("c-1"))
+        .await;
+    assert!(!sent["lines"].to_string().contains("Discard"));
+    assert_eq!(rig.sent().len(), 1);
+}
+
+#[tokio::test]
+async fn switching_scope_with_marks_prompts_inline_before_replacing() {
+    let mut rig = Rig::new(&[("c-1", "h1")], &[]).await;
+    let id = rig.id(0);
+    rig.press(ALLOW, &id);
+    rig.until(|text| text.contains("1 of 1")).await;
+
+    let base = rig.view.lock().as_ref().unwrap().about.clone();
+    let other_scope = |name: &str, team: Option<&str>| About {
+        scope: Scope {
+            root: base.scope.root.clone(),
+            team: team.map(str::to_owned),
+        },
+        name: name.to_owned(),
+        ..base.clone()
+    };
+
+    let (view, host) = (rig.view.clone(), rig.ruvi.host.clone());
+    let next = other_scope("Core", Some("t-1"));
+    let switching = tokio::spawn(async move { view.show(&host, next).await });
+    let warned = rig
+        .until(|text| text.contains("Discard 1 unsent mark and switch to Core?"))
+        .await;
+    switching.await.unwrap();
+    assert_eq!(warned["title"], "p: 1 needs you");
+
+    assert_eq!(rig.press(CANCEL, &id), Some(Pressed::Handled));
+    let kept = rig.until(|text| !text.contains("Discard 1")).await;
+    assert!(kept["lines"].to_string().contains("1 of 1"));
+
+    let (view, host) = (rig.view.clone(), rig.ruvi.host.clone());
+    let next = other_scope("Core", Some("t-1"));
+    let switching = tokio::spawn(async move { view.show(&host, next).await });
+    rig.until(|text| text.contains("switch to Core?")).await;
+    switching.await.unwrap();
+
+    assert_eq!(rig.press(CONFIRM, &id), Some(Pressed::Handled));
+    let switched = rig.until(|text| text.contains("Nothing waits")).await;
+    assert_eq!(switched["title"], "Core");
+    assert_eq!(rig.sent(), [] as [Value; 0]);
+
+    // Switching again with zero marks replaces immediately without prompting.
+    let (view, host) = (rig.view.clone(), rig.ruvi.host.clone());
+    let back = other_scope("p", None);
+    let switching = tokio::spawn(async move { view.show(&host, back).await });
+    let restored = rig.until(|text| text.contains("0 of 1")).await;
+    switching.await.unwrap();
+    assert_eq!(restored["title"], "p: 1 needs you");
 }
 
 #[tokio::test]

@@ -9,7 +9,7 @@ use std::time::Instant;
 
 use ruvi_harnessd::config::KeysConfig;
 use ruvi_plugin_sdk::protocol::{
-    Level, UiKeyParams, UiResizedParams, UiUpdateParams, View, ViewId, ViewRef, methods,
+    Level, UiKeyParams, UiResizedParams, UiUpdateParams, ViewId, ViewRef, methods,
 };
 use ruvi_plugin_sdk::tokio::host::Host;
 use serde_json::{Value, json};
@@ -23,10 +23,14 @@ use crate::singleton_float::{self, FloatState};
 use crate::team_list::Access;
 use crate::team_waits::TeamWaits;
 use crate::waits_cards::{
-    ALLOW, Answer, Answers, CHANGE, Choice, DENY, OPEN, SEND, Shown, WRITE, can_allow, next_minute,
-    view,
+    ALLOW, Answer, CANCEL, CHANGE, CONFIRM, Choice, DENY, OPEN, SEND, WRITE, next_minute,
 };
 use crate::waits_list::{Everything, Goes, Request, Scope, Takes, What};
+
+#[path = "waits_view_state.rs"]
+mod state;
+
+use state::{Open, Pending};
 
 /// The last release of Ruvi whose windows send a key at once, also for what
 /// was not on the screen. The ones after it wait (Ruvi decision `0142`).
@@ -54,124 +58,8 @@ pub struct About {
 }
 
 impl About {
-    fn everything(&self) -> Everything {
+    pub(crate) fn everything(&self) -> Everything {
         self.waits.everything(&self.chats, &self.scope)
-    }
-}
-
-struct Open {
-    view: ViewId,
-    /// The columns of the window, when Ruvi says them.
-    cols: Option<u16>,
-    about: About,
-    all: Everything,
-    answers: Answers,
-    /// How many answers arrived. Their requests leave the window.
-    sent: usize,
-    /// What Ruvi shows now.
-    drawn: Option<View>,
-}
-
-impl Open {
-    fn content(&self) -> View {
-        view(&Shown {
-            name: &self.about.name,
-            all: &self.all,
-            answers: &self.answers,
-            sent: self.sent,
-            cols: self.cols.map(usize::from),
-            keys: &self.about.keys,
-            now: Instant::now(),
-        })
-    }
-
-    /// Takes what waits now. An answer goes with its request.
-    fn look(&mut self) {
-        self.all = self.about.everything();
-        let all = &self.all;
-        self.answers.retain(|id, _| all.request(id).is_some());
-    }
-
-    /// Marks `choice` for the request `id`, or takes the same mark off.
-    fn mark(&mut self, id: &str, choice: Choice) {
-        let Some(request) = self.all.request(id) else {
-            return;
-        };
-        let fits = match (&request.what, &choice) {
-            (_, Choice::Deny) | (What::Access(_), Choice::Command(_)) => true,
-            (What::Call { ask, .. }, Choice::Allow) => can_allow(ask),
-            _ => false,
-        };
-        if !fits {
-            return;
-        }
-        match self.answers.get(id) {
-            // It left already.
-            Some(Answer::Sending(_) | Answer::Sent(_)) => {}
-            Some(Answer::Marked(now)) if *now == choice => {
-                self.answers.remove(id);
-            }
-            _ => {
-                self.answers.insert(id.to_owned(), Answer::Marked(choice));
-            }
-        }
-    }
-
-    /// The request `id` that a window of its own answers, when `action` is
-    /// the key that opens it.
-    fn wanted(&self, id: &str, action: &str) -> Option<Access> {
-        let What::Access(access) = &self.all.request(id)?.what else {
-            return None;
-        };
-        let its = if access.command.is_some() {
-            CHANGE
-        } else {
-            WRITE
-        };
-        let left = matches!(
-            self.answers.get(id),
-            Some(Answer::Sending(_) | Answer::Sent(_))
-        );
-        (action == its && !left).then(|| access.clone())
-    }
-
-    /// The marked answers, in the order of the window. They leave now.
-    fn take_marked(&mut self) -> Vec<(Request, Choice)> {
-        let mut marked = Vec::new();
-        for request in &self.all.requests {
-            let answer = self.answers.get_mut(&request.id);
-            if let Some(answer) = answer
-                && let Answer::Marked(choice) = answer.clone()
-            {
-                *answer = Answer::Sending(choice.clone());
-                marked.push((request.clone(), choice));
-            }
-        }
-        marked
-    }
-}
-
-impl FloatState for Open {
-    fn view_id(&self) -> ViewId {
-        self.view
-    }
-
-    fn set_view_id(&mut self, id: ViewId) {
-        self.view = id;
-    }
-
-    fn cols(&self) -> Option<u16> {
-        self.cols
-    }
-
-    fn set_cols(&mut self, cols: Option<u16>) {
-        self.cols = cols;
-    }
-
-    fn render(&mut self) -> View {
-        let content = self.content();
-        self.drawn = Some(content.clone());
-        content
     }
 }
 
@@ -227,18 +115,29 @@ impl WaitsView {
 
     /// Opens the window, or shows another project or team in the open one.
     pub async fn show(&self, host: &Host, about: About) {
-        let is_followed = self.lock().is_some();
-        let (waits, questions) = (about.waits.clone(), about.chats.questions.clone());
-        let open = Open {
-            view: ViewId(0),
-            cols: None,
-            all: about.everything(),
-            about,
-            answers: Answers::new(),
-            sent: 0,
-            drawn: None,
+        let next = {
+            let mut slot = self.lock();
+            if let Some(open) = slot.as_mut()
+                && open.marked_count() > 0
+            {
+                if open.about.scope == about.scope {
+                    open.about = about;
+                    open.look();
+                } else {
+                    open.pending = Some(Pending::Switch(Box::new(about)));
+                }
+                None
+            } else {
+                Some((about, slot.is_some()))
+            }
         };
-        if let Some((view, cols)) = singleton_float::show(&self.open, host, open).await {
+        let Some((about, is_followed)) = next else {
+            self.draw(host).await;
+            return;
+        };
+        let (waits, questions) = (about.waits.clone(), about.chats.questions.clone());
+        let open = Open::new(about);
+        if let Some((view, cols)) = Box::pin(singleton_float::show(&self.open, host, open)).await {
             self.lay_out(view, cols);
         }
         self.draw(host).await;
@@ -309,11 +208,33 @@ impl WaitsView {
         tokio::spawn(async move { view.draw(&host).await });
     }
 
-    /// Takes a `ui/closed`.
-    pub fn closed(&self, params: &Value) {
-        if let Ok(ViewRef { view }) = serde_json::from_value(params.clone()) {
-            self.lock().take_if(|open| open.view == view);
+    /// Takes a `ui/closed`. Forgets marks, sends nothing, and notices if any
+    /// unsent marks were discarded.
+    pub fn closed(&self, host: &Host, params: &Value) {
+        let Ok(ViewRef { view }) = serde_json::from_value(params.clone()) else {
+            return;
+        };
+        let dropped = self
+            .lock()
+            .take_if(|open| open.view == view)
+            .map_or(0, |open| open.marked_count());
+        if dropped > 0 {
+            let noun = if dropped == 1 { "mark" } else { "marks" };
+            let message = format!("discarded {dropped} unsent {noun}; nothing was sent");
+            let host = host.clone();
+            tokio::spawn(async move {
+                crate::plugin::show(&host, true, Level::Info, message).await;
+            });
         }
+    }
+
+    fn close_and_open(host: &Host, view: ViewId, id: String, goes: Goes) -> Pressed {
+        let host = host.clone();
+        tokio::spawn(async move {
+            let view = ViewRef { view };
+            let _ = host.request::<_, Value>(methods::UI_CLOSE, &view).await;
+        });
+        Pressed::Open(id, goes)
     }
 
     /// Takes a `ui/key` of this window. `None` when it isn't its own.
@@ -343,15 +264,22 @@ impl WaitsView {
             }
             OPEN => {
                 if let Some(goes) = open.all.goes(&id) {
-                    *slot = None;
-                    let host = host.clone();
-                    tokio::spawn(async move {
-                        let view = ViewRef { view };
-                        let _ = host.request::<_, Value>(methods::UI_CLOSE, &view).await;
-                    });
-                    return Some(Pressed::Open(id, goes));
+                    if open.marked_count() == 0 {
+                        *slot = None;
+                        return Some(Self::close_and_open(host, view, id, goes));
+                    }
+                    open.pending = Some(Pending::Open { id, goes });
                 }
             }
+            CONFIRM => match open.pending.take() {
+                Some(Pending::Open { id, goes }) => {
+                    *slot = None;
+                    return Some(Self::close_and_open(host, view, id, goes));
+                }
+                Some(Pending::Switch(about)) => open.switch(*about),
+                None => {}
+            },
+            CANCEL => open.pending = None,
             _ => {}
         }
         drop(slot);
