@@ -15,7 +15,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
 use std::time::Duration;
 
-use collective::cartography::arch_diff::ArchDiff;
+use collective::cartography::arch_diff::SymbolDiff;
 use collective::cartography::graph::SymbolGraph;
 use ruvi_harness_sandbox::{RunStop, Sandboxes};
 use serde::Deserialize;
@@ -256,7 +256,7 @@ impl Supervisor {
             .map_err(err_code(REVIEW_ERROR))?;
         let crates = crate_infos(&mut reader, &listing);
         let changed: BTreeSet<String> = diff.changes.iter().map(|c| c.path.clone()).collect();
-        let arch = base_graph.arch_diff(&head_graph);
+        let arch = base_graph.symbol_diff(&head_graph);
         let plan = plan_proofs(&arch, &crates.keys().cloned().collect(), &changed);
         let in_head: BTreeSet<&str> = listing.files.iter().map(|f| f.path.as_str()).collect();
         let (take, remove): (Vec<String>, Vec<String>) = plan
@@ -357,7 +357,7 @@ impl Supervisor {
 /// the count of each result.
 fn answer(
     report: &ProofReport,
-    arch: &ArchDiff,
+    arch: &SymbolDiff,
     head: &SymbolGraph,
     changed: &BTreeSet<String>,
 ) -> Value {

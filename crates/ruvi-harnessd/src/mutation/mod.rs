@@ -11,7 +11,7 @@ pub use self::report::{Answer, FunctionResult, answer};
 
 use std::collections::BTreeSet;
 
-use collective::cartography::arch_diff::{ArchDiff, SymbolKey};
+use collective::cartography::arch_diff::{SymbolDiff, SymbolKey};
 use collective::cartography::graph::{EdgeKind, NodeId, SymbolGraph};
 use collective::cartography::symbol::SymbolKind;
 
@@ -32,7 +32,7 @@ pub struct Target {
 /// here either.
 #[must_use]
 pub fn plan_mutation(
-    diff: &ArchDiff,
+    diff: &SymbolDiff,
     head: &SymbolGraph,
     crate_dirs: &BTreeSet<String>,
 ) -> Vec<Target> {
