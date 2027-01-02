@@ -135,6 +135,7 @@ impl Supervisor {
             });
         }
         let crates = crate_infos(&mut reader, &new);
+        let secrets = self.project_secrets(&store, &agent.id)?;
         let _builds = Builds(vec![dir.join(FINDING_TARGET_DIR)]);
         let console = |timeout| {
             let dirs = (FINDING_DIR, FINDING_TARGET_DIR);
@@ -156,7 +157,7 @@ impl Supervisor {
             built_old: Cell::new(false),
             built_new: Cell::new(false),
         };
-        let (results, errors) = prove(&claims, &crates, &tree);
+        let (results, errors) = prove(&claims, &crates, &tree, &secrets);
         if store.get(&agent.id).is_err() {
             let _ = remove_proofs(&store, &dir);
         }

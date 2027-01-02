@@ -58,7 +58,7 @@ impl Supervisor {
         let store = WorktreeStore::open(&slot.info.repo_root, self.collective.data_dir())
             .map_err(err_code(WORKTREE_ERROR))?;
         let mut told: Vec<String> = self.rules(&store, None)?.into_iter().collect();
-        told.extend(self.told_first(&chat, &slot.chat)?);
+        told.extend(self.told_first(&chat, &slot.chat, &store)?);
         let model = slot.model().next.clone();
         let session = backend
             .open_session(&SessionOpenRequest {

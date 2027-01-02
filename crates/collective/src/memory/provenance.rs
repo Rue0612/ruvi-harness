@@ -91,8 +91,10 @@ pub fn may_serve(
     }
     let same_task = note_task == requesting_task;
     match prov {
-        Provenance::User {} | Provenance::Derived { .. } | Provenance::Repo { .. } => true,
-        Provenance::Agent { .. } => same_task || (status.promoted && status.user_confirmed),
+        Provenance::User {} | Provenance::Derived { .. } => true,
+        Provenance::Agent { .. } | Provenance::Repo { .. } => {
+            same_task || (status.promoted && status.user_confirmed)
+        }
         Provenance::LocalTool {} => same_task,
     }
 }

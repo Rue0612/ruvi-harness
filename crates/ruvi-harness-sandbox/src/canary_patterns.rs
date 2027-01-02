@@ -17,10 +17,10 @@ const AWS_KEY_SUFFIX_LEN: usize = 16;
 /// without false positives.
 const MIN_BASE64_SHIFTED_LEN: usize = 9;
 /// Base64 standard alphabet (RFC 4648 §4).
-const BASE64_STANDARD: &[u8; 64] =
+pub(crate) const BASE64_STANDARD: &[u8; 64] =
     b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 /// Base64 URL-safe alphabet (RFC 4648 §5).
-const BASE64_URL_SAFE: &[u8; 64] =
+pub(crate) const BASE64_URL_SAFE: &[u8; 64] =
     b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 /// Fixed credential prefix rules indexed in the single-pass Aho-Corasick
 /// automaton, ordered by precedence.
@@ -143,9 +143,9 @@ mod reference;
 pub(crate) use reference::detect_secret_pattern;
 
 /// Precomputes base64 signatures (standard and URL-safe, across all three
-/// 3-byte alignments for long tokens) for a registered canary token.
-pub(crate) fn base64_canary_variants(token: &str) -> Vec<String> {
-    let raw = token.as_bytes();
+/// 3-byte alignments for long tokens) for a registered canary token or secret.
+pub(crate) fn base64_variants(token: impl AsRef<[u8]>) -> Vec<String> {
+    let raw = token.as_ref();
     let mut out = Vec::new();
     for alphabet in [BASE64_STANDARD, BASE64_URL_SAFE] {
         let exact = base64_encode_unpadded(raw, alphabet);
@@ -285,7 +285,7 @@ fn hex_nibble(byte: u8) -> Option<u8> {
     }
 }
 
-fn base64_encode_unpadded(input: &[u8], alphabet: &[u8; 64]) -> String {
+pub(crate) fn base64_encode_unpadded(input: &[u8], alphabet: &[u8; 64]) -> String {
     let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
     for chunk in input.chunks(3) {
         let b0 = usize::from(chunk[0]);

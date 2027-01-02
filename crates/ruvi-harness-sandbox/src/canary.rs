@@ -20,7 +20,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::canary_matcher::CompiledMatcher;
 use crate::canary_patterns::{
-    base64_canary_variants, json_unescape_if_present, percent_decode_if_present,
+    base64_variants, json_unescape_if_present, percent_decode_if_present,
 };
 use crate::env_file::parse_env_file;
 use crate::env_overlay::EnvOverlay;
@@ -35,6 +35,9 @@ pub const CANARY_PREFIX: &str = "RUVI_CANARY_";
 pub const MAX_ENV_FILE_BYTES: u64 = 1024 * 1024;
 /// Number of random bytes encoded as lowercase hex in each canary token.
 const CANARY_RANDOM_BYTES: usize = 16;
+/// Bytes at the start of a secret that are also looked for in base64. All of a
+/// longer one would multiply the memory of the check.
+const MAX_ENCODED_BYTES: usize = 1024;
 /// Maximum attempts to allocate an exclusive temporary file name.
 const MAX_TEMP_ATTEMPTS: usize = 32;
 /// Read-only permissions on generated canary `.env` overlay files.
@@ -109,16 +112,20 @@ impl CanaryRegistry {
     }
 
     fn record_canary(&mut self, token: String) {
-        let variants = base64_canary_variants(&token);
+        let variants = base64_variants(&token);
         self.encoded_canaries.insert(token.clone(), variants);
         self.canaries.insert(token);
         self.matcher.take();
     }
 
-    /// Registers a known real secret value for exfiltration detection.
+    /// Registers a known real secret value for exfiltration detection, as it
+    /// is and in base64.
     pub fn register_secret(&mut self, secret: impl Into<String>) {
         let secret = secret.into();
         if !secret.is_empty() {
+            let start = secret.len().min(MAX_ENCODED_BYTES);
+            self.secrets
+                .extend(base64_variants(&secret.as_bytes()[..start]));
             self.secrets.insert(secret);
             self.matcher.take();
         }
@@ -177,8 +184,8 @@ impl<'a> SecretScanner<'a> {
     /// Scans UTF-8 text in priority order: canary -> registered secret -> pattern.
     ///
     /// Detects raw, JSON-escaped, URL percent-encoded, and base64-encoded
-    /// (standard and URL-safe) canary tokens as well as JSON-escaped and URL
-    /// percent-encoded registered secrets and credential patterns.
+    /// (standard and URL-safe) canary tokens and registered secrets, as well
+    /// as JSON-escaped and URL percent-encoded credential patterns.
     #[must_use]
     pub fn scan_str(&self, payload: &str) -> ScanVerdict {
         let matcher = self.registry.compiled_matcher();

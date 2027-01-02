@@ -84,12 +84,23 @@ fn quarantine_blocks_every_provenance() {
 }
 
 #[test]
-fn user_derived_and_repo_are_served_across_tasks() {
-    // Verifies these provenances are served to any task (repo as quoted content).
-    for prov in [Provenance::User {}, derived(), repo()] {
+fn user_and_derived_are_served_across_tasks() {
+    // Verifies trusted provenances are served to any task.
+    for prov in [Provenance::User {}, derived()] {
         assert!(may_serve(&prov, NoteStatus::default(), TASK_A, TASK_B));
         assert!(may_serve(&prov, NoteStatus::default(), TASK_A, TASK_A));
     }
+}
+
+#[test]
+fn repo_note_crosses_tasks_only_when_promoted_and_confirmed() {
+    // Verifies decision 0159: untrusted repo notes require same task or
+    // explicit promotion and user confirmation before crossing tasks.
+    assert!(may_serve(&repo(), NoteStatus::default(), TASK_A, TASK_A));
+    assert!(!may_serve(&repo(), NoteStatus::default(), TASK_A, TASK_B));
+    assert!(!may_serve(&repo(), status(true, false), TASK_A, TASK_B));
+    assert!(!may_serve(&repo(), status(false, true), TASK_A, TASK_B));
+    assert!(may_serve(&repo(), status(true, true), TASK_A, TASK_B));
 }
 
 #[test]
