@@ -7,8 +7,6 @@
 //! `/dev/null`, network is disabled, environment is cleared to safe git
 //! variables, stdout is capped, and a [`Watchdog`] enforces the deadline.
 
-use std::collections::BTreeMap;
-use std::ffi::OsString;
 use std::fs::{self, DirBuilder};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -17,14 +15,10 @@ use std::time::Duration;
 
 use collective::private_fs::{private_options, process_tag};
 use ruvi_harness_sandbox::private_fs::ensure_private_dir;
-use ruvi_harness_sandbox::{
-    DEFAULT_CONSOLE_NOFILE, DEVICE_READ_PATHS, DEVICE_WRITE_PATHS, LOADER_DIRS, Launch,
-    NO_GLOBAL_CONFIG, Network, Output, Pipes, ResourceLimits, SYSTEM_READ_DIRS, Sandbox,
-    SandboxError, SandboxRequest, Sandboxes,
-};
+use ruvi_harness_sandbox::{Launch, Output, Pipes, Sandbox, SandboxError, Sandboxes};
 
 use super::{DEFAULT_MAX_JOIN_BYTES, JoinError, LineMergeOutcome, LineMerger};
-use crate::git_reader::{Watchdog, env_of, find_git};
+use crate::git_reader::{ConfinedGitRequest, Watchdog, confined_git_request, find_git};
 
 /// CPU seconds one `git merge-file` process may use before the kernel stops it.
 pub const MERGE_CPU_SECS: u64 = 30;
@@ -45,22 +39,6 @@ const STAGING_PREFIX: &str = "merge-";
 /// Maximum attempts to allocate a fresh private staging directory name.
 const MAX_STAGING_ATTEMPTS: usize = 64;
 
-/// Git switches before `merge-file`: disable hooks, attributes, fsmonitor,
-/// locks, replace refs, and custom conflict styles even if anything ever
-/// pointed at a repository.
-const SAFETY_ARGS: &[&str] = &[
-    "--no-replace-objects",
-    "--no-optional-locks",
-    "-c",
-    "core.fsmonitor=false",
-    "-c",
-    "core.hooksPath=/dev/null",
-    "-c",
-    "core.attributesFile=/dev/null",
-    "-c",
-    "merge.conflictStyle=merge",
-];
-
 /// Fixed `merge-file` invocation in exact `git merge-file <current> <base> <other>` order.
 const MERGE_FILE_ARGS: &[&str] = &[
     "merge-file",
@@ -72,15 +50,8 @@ const MERGE_FILE_ARGS: &[&str] = &[
     OTHER_FILE,
 ];
 
-/// The base environment variables passed to confined `git merge-file`.
-const MERGE_ENV: &[(&str, &str)] = &[
-    ("GIT_CONFIG_NOSYSTEM", "1"),
-    ("GIT_CONFIG_GLOBAL", NO_GLOBAL_CONFIG),
-    ("GIT_ATTR_NOSYSTEM", "1"),
-    ("GIT_NO_REPLACE_OBJECTS", "1"),
-    ("GIT_TERMINAL_PROMPT", "0"),
-    ("LC_ALL", "C"),
-];
+/// Git switch forcing standard conflict markers before `merge-file`.
+const MERGE_CONFLICT_STYLE_ARGS: &[&str] = &["-c", "merge.conflictStyle=merge"];
 
 static STAGING_SEQ: AtomicU64 = AtomicU64::new(0);
 
@@ -98,38 +69,22 @@ impl MergeFileSandbox {
     /// `staging_dir`, where it runs, and writes nothing except `/dev/null`.
     #[must_use]
     pub fn command(&self, staging_dir: &Path) -> Sandbox {
-        let paths = |list: &[&str]| list.iter().map(PathBuf::from).collect::<Vec<_>>();
-        let mut read = paths(SYSTEM_READ_DIRS);
-        read.extend(paths(DEVICE_READ_PATHS));
-        read.push(staging_dir.to_path_buf());
-        let mut execute = paths(LOADER_DIRS);
-        execute.push(self.git.clone());
-        let mut env = env_of(MERGE_ENV);
-        if let Some(ceiling) = staging_dir
+        let ceiling = staging_dir
             .parent()
             .and_then(Path::to_str)
             .filter(|path| !path.is_empty())
-        {
-            env.push(("GIT_CEILING_DIRECTORIES".into(), ceiling.into()));
-        }
-        let git_args = SAFETY_ARGS.iter().chain(MERGE_FILE_ARGS);
-        self.sandboxes.sandbox(SandboxRequest {
-            program: self.git.clone().into_os_string(),
-            args: git_args.map(OsString::from).collect(),
-            env,
-            working_dir: staging_dir.to_path_buf(),
-            read,
-            write: paths(DEVICE_WRITE_PATHS),
-            execute,
-            mounts: BTreeMap::new(),
-            network: Network::None,
-            terminals: false,
-            limits: ResourceLimits {
-                cpu_secs: Some(MERGE_CPU_SECS),
-                nofile: Some(DEFAULT_CONSOLE_NOFILE),
-                ..ResourceLimits::default()
-            },
-        })
+            .map(|path| ("GIT_CEILING_DIRECTORIES", path));
+        let trailing_args = [MERGE_CONFLICT_STYLE_ARGS, MERGE_FILE_ARGS].concat();
+        self.sandboxes
+            .sandbox(confined_git_request(ConfinedGitRequest {
+                git: &self.git,
+                working_dir: staging_dir,
+                leading_args: &[],
+                trailing_args: &trailing_args,
+                extra_read: vec![staging_dir.to_path_buf()],
+                extra_env: ceiling.as_slice(),
+                cpu_secs: MERGE_CPU_SECS,
+            }))
     }
 }
 
