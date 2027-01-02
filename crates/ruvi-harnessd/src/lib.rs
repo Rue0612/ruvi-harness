@@ -187,6 +187,8 @@ mod supervisor_find_uses;
 #[cfg(unix)]
 mod supervisor_handover;
 #[cfg(unix)]
+mod supervisor_home;
+#[cfg(unix)]
 mod supervisor_images;
 mod supervisor_join;
 mod supervisor_joined;

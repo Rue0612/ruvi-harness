@@ -82,6 +82,25 @@ impl WorktreeStore {
         Ok(list)
     }
 
+    /// Number of agent worktrees and leftover agent branches whose id satisfies
+    /// `keep`. Matches `self.list()?.into_iter().filter(|w| keep(&w.id)).count()`
+    /// without building [`AgentWorktree`] payloads for missing branches.
+    pub fn count_matching(&self, keep: impl Fn(&str) -> bool) -> Result<usize, WorktreeError> {
+        let (list, elsewhere) = self.worktrees()?;
+        let mut seen: HashSet<String> = list
+            .iter()
+            .chain(&elsewhere)
+            .map(|w| w.id.clone())
+            .collect();
+        let mut count = list.iter().filter(|w| keep(&w.id)).count();
+        for id in self.agent_branches()? {
+            if seen.insert(id.clone()) && keep(&id) {
+                count += 1;
+            }
+        }
+        Ok(count)
+    }
+
     /// The agent worktree `id`.
     pub fn get(&self, id: &str) -> Result<AgentWorktree, WorktreeError> {
         if let Some(found) = self.list()?.into_iter().find(|w| w.id == id) {

@@ -6,6 +6,7 @@ use std::path::Path;
 
 use ruvi_harnessd::config::HomeConfig;
 use ruvi_harnessd::socket::{DEFAULT_SOCKET_NAME, DaemonSocket};
+use ruvi_harnessd::supervisor::METHOD_NOT_FOUND as DAEMON_METHOD_NOT_FOUND;
 use serde_json::json;
 
 use super::*;
@@ -39,19 +40,23 @@ fn config() -> HarnessConfig {
     }
 }
 
+type Reply = (&'static str, Result<Value, (i64, &'static str)>);
+
 /// Serves one answer per connection, by method, until every one was asked.
-fn daemon(dir: &Path, answers: Vec<(&'static str, Result<Value, &'static str>)>) {
+fn daemon(dir: &Path, answers: Vec<Reply>) {
     let listener = DaemonSocket::bind(dir.join(DEFAULT_SOCKET_NAME)).unwrap();
     let mut answers = answers;
     std::thread::spawn(move || {
         while !answers.is_empty() {
             let (request, mut stream, _) = next_call(&listener);
             let at = answers.iter().position(|(m, _)| request["method"] == *m);
-            let (_, answer) = answers.remove(at.unwrap());
+            let (_, answer) = answers.remove(at.unwrap_or_else(|| {
+                panic!("unexpected daemon method: {}", request["method"]);
+            }));
             let reply = match answer {
                 Ok(result) => json!({ "id": request["id"], "result": result }),
-                Err(message) => {
-                    json!({ "id": request["id"], "error": { "code": -1, "message": message } })
+                Err((code, message)) => {
+                    json!({ "id": request["id"], "error": { "code": code, "message": message } })
                 }
             };
             writeln!(stream, "{reply}").unwrap();
@@ -95,7 +100,36 @@ fn sign_ins() -> Value {
     }] })
 }
 
-fn known() -> Vec<(&'static str, Result<Value, &'static str>)> {
+fn known() -> Vec<Reply> {
+    let summary = json!({
+        "backends": [
+            { "id": "claude", "kind": "driver" },
+            { "id": "codex", "kind": "driver" },
+            { "id": "old", "kind": "acp" },
+        ],
+        "last": "codex",
+        "agents": [{}, {}, {}],
+        "models": {
+            "default": { "agent": "claude", "model": "sonnet" },
+            "chats": { "agent": "codex", "model": "o3" },
+        },
+        "limits": {
+            "all": { "cost": { "used": 3_100_000, "cap": 25_000_000 } },
+        },
+        "notices": { "done": false },
+        "projectAi": null,
+        "worktrees": 2,
+        "commands": 1,
+        "notes": 2,
+        "chats": 4,
+    });
+    vec![
+        ("home/facts", Ok(summary)),
+        ("sign_in/list", Ok(sign_ins())),
+    ]
+}
+
+fn legacy_known() -> Vec<Reply> {
     let backends = json!({ "last": "codex", "backends": [
         { "id": "claude", "kind": "driver" },
         { "id": "codex", "kind": "driver" },
@@ -103,6 +137,10 @@ fn known() -> Vec<(&'static str, Result<Value, &'static str>)> {
     ] });
     let worktrees = json!({ "worktrees": [{}, {}] });
     vec![
+        (
+            "home/facts",
+            Err((DAEMON_METHOD_NOT_FOUND, "unknown method `home/facts`")),
+        ),
         ("backend/list", Ok(backends)),
         ("model/list", Ok(models())),
         ("limit/list", Ok(limits())),
@@ -196,19 +234,12 @@ fn agent(update: &Value) -> &Value {
     &update["status"][2]["text"]
 }
 
-/// The last agent used comes first, an ACP agent never does, and the keys
-/// change the mode and the agent.
-#[tokio::test]
-async fn it_offers_the_last_agent_and_real_counts() {
-    let dir = tempfile::tempdir().unwrap();
-    daemon(dir.path(), known());
-    let mut rig = Rig::open(dir.path()).await;
-    let update = rig.shows(|u| agent(u) == "codex · o3").await;
+fn assert_loaded_menu(update: &Value) {
     let menu = &update["menu"];
     let keys = menu.as_array().unwrap().iter().map(|line| &line["key"]);
     assert_eq!(
         keys.collect::<Vec<_>>(),
-        ["n", "m", "p", "w", "c", "r", "t", "a", "l", "o"]
+        ["n", "m", "p", "w", "c", "r", "t", "a", "l", "o", "s"]
     );
     assert_eq!(
         (&menu[1]["note"], &menu[3]["note"], &menu[4]["note"]),
@@ -221,12 +252,24 @@ async fn it_offers_the_last_agent_and_real_counts() {
         (&json!("1"), &json!("2"))
     );
     assert_eq!(menu[9]["note"], "3 of 4 on");
-    let update = rig.shows(|u| !u["menu"][10].is_null()).await;
-    let line = &update["menu"][10];
     assert_eq!(
-        (&line["key"], &line["note"]),
+        (&menu[10]["key"], &menu[10]["note"]),
         (&json!("s"), &json!("claude · me"))
     );
+}
+
+/// The last agent used comes first, an ACP agent never does, and the keys
+/// change the mode and the agent. Only `home/facts` and `sign_in/list` are
+/// called against a current daemon.
+#[tokio::test]
+async fn it_offers_the_last_agent_and_real_counts() {
+    let dir = tempfile::tempdir().unwrap();
+    daemon(dir.path(), known());
+    let mut rig = Rig::open(dir.path()).await;
+    let update = rig
+        .shows(|u| agent(u) == "codex · o3" && !u["menu"][10].is_null())
+        .await;
+    assert_loaded_menu(&update);
     let chosen = |tab: u64| rig.home.action(json!({ "tab": tab, "action": MAP }));
     assert_eq!(
         (chosen(TAB).as_deref(), chosen(CHAT_TAB)),
@@ -295,7 +338,7 @@ async fn a_text_becomes_the_first_message_of_a_new_chat() {
 async fn a_failed_start_gives_the_text_back() {
     let dir = tempfile::tempdir().unwrap();
     let mut answers = known();
-    answers.push(("agent/start", Err("claude is not installed")));
+    answers.push(("agent/start", Err((-1, "claude is not installed"))));
     daemon(dir.path(), answers);
     let mut rig = Rig::open(dir.path()).await;
     rig.shows(|u| agent(u) == "codex · o3").await;
@@ -362,4 +405,17 @@ async fn a_daemon_started_later_is_found() {
         .take(methods::TAB_OPEN, &json!({ "tab": CHAT_TAB }))
         .await;
     assert_eq!(chat["title"], "Chat codex-1");
+}
+
+/// Against an older daemon that returns `METHOD_NOT_FOUND` for `home/facts`,
+/// the home falls back transparently to the legacy per-method RPC sequence.
+#[tokio::test]
+async fn method_not_found_falls_back_to_legacy_rpcs() {
+    let dir = tempfile::tempdir().unwrap();
+    daemon(dir.path(), legacy_known());
+    let mut rig = Rig::open(dir.path()).await;
+    let update = rig
+        .shows(|u| agent(u) == "codex · o3" && !u["menu"][10].is_null())
+        .await;
+    assert_loaded_menu(&update);
 }

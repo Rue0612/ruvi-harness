@@ -24,10 +24,24 @@ impl Rig {
         let (dir, mut ruvi) = (tempfile::tempdir().unwrap(), Ruvi::new());
         let project = json!({ "isThere": is_there, "agent": "claude", "model": "opus" });
         let backends = json!({ "backends": [{ "id": "codex", "kind": "driver" }] });
+        let home_facts = json!({
+            "backends": [{ "id": "codex", "kind": "driver" }],
+            "last": null,
+            "agents": [],
+            "models": { "default": null, "chats": null },
+            "limits": null,
+            "notices": null,
+            "projectAi": { "agent": "claude", "model": "opus" },
+            "worktrees": null,
+            "commands": null,
+            "notes": null,
+            "chats": null,
+        });
         fake(
             dir.path(),
             &[
                 ("project_chat/open", project),
+                ("home/facts", home_facts),
                 ("backend/list", backends),
                 ("chat/place", json!({ "worktree": "/wt" })),
                 ("chat/read", json!({ "blocks": [], "next": null })),

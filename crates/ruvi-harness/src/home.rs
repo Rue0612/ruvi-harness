@@ -227,9 +227,8 @@ impl Home {
         let home = self.clone();
         tokio::spawn(async move {
             let socket = place.socket.clone();
-            let _ = home.ask(tab, place).await;
-            // Last, because the provider's program takes a moment to answer.
-            home.ask_sign_ins(&socket).await;
+            // Run concurrently so slow sign-in probes do not delay home facts.
+            let (_, ()) = tokio::join!(home.ask(tab, place), home.ask_sign_ins(&socket));
         });
         Ok(())
     }
