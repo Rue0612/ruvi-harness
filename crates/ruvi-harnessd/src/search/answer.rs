@@ -103,12 +103,12 @@ pub fn findings_of(
     let checked = found.into_iter().filter_map(|finding| {
         let text = sanitize(&finding.text, secrets).ok()?;
         let text = clip(&text, MAX_WORDS_CHARS);
-        let test = finding
+        let proof = finding
             .test
             .filter(|code| scanner.scan_str(code) == ScanVerdict::Clean);
         Some(Finding {
             text,
-            test,
+            test: proof,
             ..finding
         })
     });
