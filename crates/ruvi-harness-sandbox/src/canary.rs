@@ -69,6 +69,7 @@ pub struct CanaryRegistry {
     canaries: BTreeSet<String>,
     encoded_canaries: BTreeMap<String, Vec<String>>,
     secrets: BTreeSet<String>,
+    encoded_secrets: BTreeMap<String, Vec<String>>,
     matcher: OnceLock<Arc<CompiledMatcher>>,
 }
 
@@ -119,6 +120,8 @@ impl CanaryRegistry {
     pub fn register_secret(&mut self, secret: impl Into<String>) {
         let secret = secret.into();
         if !secret.is_empty() {
+            let variants = base64_canary_variants(&secret);
+            self.encoded_secrets.insert(secret.clone(), variants);
             self.secrets.insert(secret);
             self.matcher.take();
         }
@@ -136,6 +139,7 @@ impl CanaryRegistry {
                 &self.canaries,
                 &self.encoded_canaries,
                 &self.secrets,
+                &self.encoded_secrets,
             ))
         })
     }

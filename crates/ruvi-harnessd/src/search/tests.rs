@@ -295,3 +295,15 @@ fn a_problem_brings_its_test_and_is_kept_with_it() {
     );
     assert_eq!(read(&long)[0].test, None);
 }
+
+#[test]
+fn a_test_with_a_secret_is_dropped() {
+    let mut secrets = CanaryRegistry::new();
+    secrets.register_secret("top-secret-finding-value");
+    let answer =
+        "src/lib.rs:4: Bug here.\n```rust\nassert_eq!(x, \"top-secret-finding-value\");\n```\n";
+    let found = findings_of(answer, &pieces(), &secrets).unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].text, "Bug here.");
+    assert_eq!(found[0].test, None);
+}

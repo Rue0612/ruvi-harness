@@ -156,7 +156,8 @@ impl Supervisor {
             built_old: Cell::new(false),
             built_new: Cell::new(false),
         };
-        let (results, errors) = prove(&claims, &crates, &tree);
+        let secrets = self.project_secrets(&store, &agent.id)?;
+        let (results, errors) = prove(&claims, &crates, &tree, &secrets);
         if store.get(&agent.id).is_err() {
             let _ = remove_proofs(&store, &dir);
         }

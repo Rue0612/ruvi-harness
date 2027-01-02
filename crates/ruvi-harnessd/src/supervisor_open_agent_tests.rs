@@ -71,7 +71,14 @@ fn a_place_that_is_not_there_opens_nothing() {
 fn the_users_words_come_first_and_whole() {
     let told = prompt("do\n  both", "Your part: a");
     assert!(told.starts_with("do\n  both\n\n("), "{told}");
-    assert!(told.ends_with("Your part: a)"), "{told}");
+    assert!(
+        told.contains("The next 1 line is routing metadata from the chat"),
+        "{told}"
+    );
+    assert!(
+        told.ends_with("Your part: a\nEnd of routing metadata.)"),
+        "{told}"
+    );
 }
 
 #[test]

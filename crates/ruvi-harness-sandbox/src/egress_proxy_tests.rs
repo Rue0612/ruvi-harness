@@ -262,7 +262,7 @@ fn json_escaped_secrets_and_canaries_are_blocked_and_trip_kill_switch() {
             r#"{"model":"claude-sonnet-4-5","messages":[{"role":"user","content":"\u0054EST_SECRET_MARKER_VALUE_12345"}]}"#,
             true,
         ),
-        (ant_pattern_body.as_str(), false),
+        (ant_pattern_body.as_str(), true),
         (
             r#"{"model":"claude-sonnet-4-5","messages":[{"role":"assistant","content":[{"type":"tool_use","id":"t","name":"f","input":{"nested":"\u0052UVI_CANARY_0123456789abcdef0123456789abcdef"}}]}]}"#,
             true,

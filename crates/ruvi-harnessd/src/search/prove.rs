@@ -97,6 +97,7 @@ pub fn prove(
     claims: &[Claim],
     crates: &BTreeMap<String, CrateInfo>,
     tree: &dyn ProvingTree,
+    secrets: &CanaryRegistry,
 ) -> (Vec<Verdict>, Vec<String>) {
     let mut errors = Vec::new();
     let new_runs: Vec<_> = claims
@@ -107,7 +108,7 @@ pub fn prove(
         .iter()
         .zip(new_runs)
         .map(|(claim, (new, output))| {
-            finish_verdict(claim, new, &output, crates, tree, &mut errors)
+            finish_verdict(claim, new, &output, crates, tree, secrets, &mut errors)
         })
         .collect();
     (verdicts, errors)
@@ -132,6 +133,7 @@ fn finish_verdict(
     output: &str,
     crates: &BTreeMap<String, CrateInfo>,
     tree: &dyn ProvingTree,
+    secrets: &CanaryRegistry,
     errors: &mut Vec<String>,
 ) -> Verdict {
     let only = |outcome| Verdict {
@@ -149,7 +151,7 @@ fn finish_verdict(
         TestRun::Failed => Outcome::NotFromChange,
         TestRun::NotFound | TestRun::Unfinished => Outcome::Unproven,
     };
-    let failed = failed_line(output, claim);
+    let failed = failed_line(output, claim, secrets);
     Verdict { outcome, failed }
 }
 
@@ -214,7 +216,7 @@ fn before_test(code: &str) -> String {
 
 /// The line of the test of `claim` that failed, by what its run printed. The
 /// output is untrusted: it only picks a line and adds two short values.
-fn failed_line(output: &str, claim: &Claim) -> Option<String> {
+fn failed_line(output: &str, claim: &Claim, secrets: &CanaryRegistry) -> Option<String> {
     let mut lines = output.lines();
     let number = lines.find_map(|line| {
         let place = line.split_once(PANICKED_AT)?.1.trim_end_matches(':');
@@ -235,7 +237,7 @@ fn failed_line(output: &str, claim: &Claim) -> Option<String> {
     if !sides.is_empty() {
         failed = format!("{failed} ({})", sides.join(", "));
     }
-    sanitize(&failed, &CanaryRegistry::new()).ok()
+    sanitize(&failed, secrets).ok()
 }
 
 #[cfg(test)]

@@ -338,3 +338,20 @@ fn the_secrets_of_an_env_file_are_watched_without_a_copy() {
     fs::write(&env, "API_TOKEN=abc\n").unwrap();
     assert!(watch_env(dir.path(), &mut CanaryRegistry::new(), 10).is_err());
 }
+
+#[test]
+fn base64_encoded_registered_secret_is_detected() {
+    let mut registry = CanaryRegistry::new();
+    let secret = "my_very_secret_env_token_2027";
+    registry.register_secret(secret);
+    let encoded = crate::canary_patterns::base64_canary_variants(secret);
+    assert_ne!(encoded, [] as [String; 0]);
+    let scanner = SecretScanner::new(&registry);
+    for variant in encoded {
+        assert_eq!(
+            scanner.scan_str(&format!("payload={variant}")),
+            ScanVerdict::RegisteredSecret,
+            "must detect base64 variant: {variant}"
+        );
+    }
+}

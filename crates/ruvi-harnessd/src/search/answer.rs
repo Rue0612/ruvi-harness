@@ -1,7 +1,7 @@
 //! The question to the AI that looks for problems, and what of its answer
 //! counts.
 
-use ruvi_harness_sandbox::CanaryRegistry;
+use ruvi_harness_sandbox::{CanaryRegistry, ScanVerdict, SecretScanner};
 use serde::Serialize;
 
 use super::Piece;
@@ -99,10 +99,18 @@ pub fn findings_of(
     if found.is_empty() && !said_none() {
         return None;
     }
+    let scanner = SecretScanner::new(secrets);
     let checked = found.into_iter().filter_map(|finding| {
         let text = sanitize(&finding.text, secrets).ok()?;
         let text = clip(&text, MAX_WORDS_CHARS);
-        Some(Finding { text, ..finding })
+        let snippet = finding
+            .test
+            .filter(|code| scanner.scan_str(code) == ScanVerdict::Clean);
+        Some(Finding {
+            text,
+            test: snippet,
+            ..finding
+        })
     });
     Some(checked.take(MAX_FINDINGS).collect())
 }

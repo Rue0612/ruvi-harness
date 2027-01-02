@@ -2,6 +2,7 @@
 //! user saw, never the memory of the agent before it.
 
 use collective::compact::floor_char_boundary;
+use ruvi_harness_sandbox::{CanaryRegistry, ScanVerdict, SecretScanner};
 use serde::Serialize;
 
 use super::messages::Block;
@@ -13,6 +14,8 @@ const HANDOVER_BYTES: usize = 32 * 1024;
 const MESSAGE_BYTES: usize = 8 * 1024;
 /// At the end of a message that is longer.
 const CUT: &str = " [cut]";
+/// Replaces a quoted block that looked like it held a secret.
+const REDACTED: &str = "[redacted: looked like a secret]";
 /// Comes first. The messages were written by others, so they are quoted.
 const INTRO: &str = "You take over a conversation that another agent had with the user, in this \
 same worktree with its changes. Its messages are below, oldest first, one JSON object on each \
@@ -44,11 +47,16 @@ struct Message<'a> {
 impl Chats {
     /// The conversation of `key`, for an agent that has to be told it, and
     /// `why`. `None` when there is none.
-    pub fn handover(&self, key: &ChatKey, why: WhyUnread) -> Result<Option<String>, ChatError> {
+    pub fn handover(
+        &self,
+        key: &ChatKey,
+        why: WhyUnread,
+        secrets: &CanaryRegistry,
+    ) -> Result<Option<String>, ChatError> {
         let blocks = self.all_blocks(key)?;
         Ok(match why {
-            WhyUnread::TookOver => tell(INTRO, &blocks),
-            WhyUnread::Lost => tell(INTRO_LOST, without_unanswered(&blocks)),
+            WhyUnread::TookOver => tell(INTRO, &blocks, secrets),
+            WhyUnread::Lost => tell(INTRO_LOST, without_unanswered(&blocks), secrets),
         })
     }
 }
@@ -56,7 +64,7 @@ impl Chats {
 /// `blocks` up to the user's last message, when nothing answered it: that one
 /// is sent again. It is there more than once after a "Not now".
 fn without_unanswered(blocks: &[Block]) -> &[Block] {
-    let last = |blocks: &[Block]| blocks.iter().rposition(|block| line(block).is_some());
+    let last = |blocks: &[Block]| blocks.iter().rposition(is_speaker);
     let Some(unanswered) = last(blocks).filter(|&at| blocks[at].kind == USER) else {
         return blocks;
     };
@@ -70,9 +78,16 @@ fn without_unanswered(blocks: &[Block]) -> &[Block] {
     before
 }
 
+fn is_speaker(block: &Block) -> bool {
+    SPEAKERS.iter().any(|(kind, _)| *kind == block.kind)
+}
+
 /// After `intro`, the first message and as many of the newest as fit.
-fn tell(intro: &'static str, blocks: &[Block]) -> Option<String> {
-    let mut lines = blocks.iter().filter_map(line);
+fn tell(intro: &'static str, blocks: &[Block], secrets: &CanaryRegistry) -> Option<String> {
+    let scanner = SecretScanner::new(secrets);
+    let mut lines = blocks
+        .iter()
+        .filter_map(|block| line_scanned(block, &scanner));
     let first = lines.next()?;
     let rest: Vec<String> = lines.collect();
     let mut room = HANDOVER_BYTES.saturating_sub(first.len());
@@ -82,22 +97,41 @@ fn tell(intro: &'static str, blocks: &[Block]) -> Option<String> {
         left.is_some()
     };
     let kept = rest.iter().rev().take_while(fits).count();
-    let mut told = vec![intro, &first];
+    let mut body = vec![first.as_str()];
     if kept < rest.len() {
-        told.push(LEFT_OUT);
+        body.push(LEFT_OUT);
     }
-    told.extend(rest[rest.len() - kept..].iter().map(String::as_str));
+    body.extend(rest[rest.len() - kept..].iter().map(String::as_str));
+    let count = body.len();
+    let header = if count == 1 {
+        "The next line is quoted conversation history.".to_owned()
+    } else {
+        format!("The next {count} lines are quoted conversation history.")
+    };
+    let mut told = Vec::with_capacity(body.len() + 2);
+    told.push(intro);
+    told.push(header.as_str());
+    told.extend(body);
     Some(told.join("\n"))
 }
 
 /// `block` as a line that says who said what, when it is part of the
-/// conversation.
+/// conversation, redacting fixed credential patterns.
 pub(crate) fn line(block: &Block) -> Option<String> {
+    let empty = CanaryRegistry::new();
+    line_scanned(block, &SecretScanner::new(&empty))
+}
+
+fn line_scanned(block: &Block, scanner: &SecretScanner<'_>) -> Option<String> {
     let (_, from) = SPEAKERS.iter().find(|(kind, _)| *kind == block.kind)?;
     let text = block.text.trim();
     let end = floor_char_boundary(text, MESSAGE_BYTES);
     let cut = if end < text.len() { CUT } else { "" };
-    let text = format!("{}{cut}", &text[..end]);
+    let text = if scanner.scan_str(text) == ScanVerdict::Clean {
+        format!("{}{cut}", &text[..end])
+    } else {
+        REDACTED.to_owned()
+    };
     serde_json::to_string(&Message { from, text }).ok()
 }
 
