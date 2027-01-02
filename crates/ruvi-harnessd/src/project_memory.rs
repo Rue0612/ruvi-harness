@@ -25,9 +25,9 @@ const MEMORY_DIR: &str = "memory";
 pub struct ProjectMemory(Mutex<Memory>);
 
 impl ProjectMemory {
-    /// One that is already open, for tests.
-    #[cfg(test)]
-    pub(crate) const fn holding(memory: Memory) -> Self {
+    /// Wraps an already-open [`Memory`] in a [`ProjectMemory`].
+    #[must_use]
+    pub const fn holding(memory: Memory) -> Self {
         Self(Mutex::new(memory))
     }
 

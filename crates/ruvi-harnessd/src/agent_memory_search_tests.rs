@@ -7,7 +7,7 @@ use collective::memory::store::{Memory, NewNote};
 use ruvi_harness_sandbox::ExecutionMode;
 
 use super::*;
-use crate::agent_surgical_map::MapFiles;
+use crate::agent_surgical_map::{MapFiles, MapQuery};
 use crate::agent_test_note::tests::work;
 
 pub(crate) const TASK: &str = "t-1";
@@ -201,11 +201,77 @@ fn what_is_told_stays_within_its_limits() {
 }
 
 #[test]
-fn one_look_covers_every_path() {
-    assert_eq!(shared_start(&["src/a/x.rs", "src/ab.rs"]), Some("src/a"));
-    assert_eq!(shared_start(&["a.rs"]), Some("a.rs"));
-    assert_eq!(shared_start(&["é/a", "è/a"]), Some(""));
-    assert_eq!(shared_start(&[]), None);
+fn disjoint_symbol_anchors_use_exact_files_at_without_full_map_query() {
+    use std::sync::Mutex;
+
+    #[derive(Debug)]
+    struct RecordingMap {
+        files: Vec<FileSymbols>,
+        full_queries: Arc<Mutex<Vec<String>>>,
+        exact_queries: Arc<Mutex<Vec<Vec<String>>>>,
+    }
+
+    impl MapSource for RecordingMap {
+        fn files(&self, query: MapQuery<'_>) -> Result<MapFiles, String> {
+            self.full_queries
+                .lock()
+                .unwrap()
+                .push(query.path_prefix.to_owned());
+            Ok(MapFiles {
+                files: self.files.clone(),
+                unindexed: 0,
+            })
+        }
+
+        fn files_at(&self, paths: &[&str]) -> Result<Vec<FileSymbols>, String> {
+            self.exact_queries
+                .lock()
+                .unwrap()
+                .push(paths.iter().map(|&p| p.to_owned()).collect());
+            Ok(self
+                .files
+                .iter()
+                .filter(|file| paths.contains(&file.path()))
+                .cloned()
+                .collect())
+        }
+    }
+
+    let tmp = tempfile::tempdir().unwrap();
+    let mut memory = Memory::open(tmp.path()).unwrap();
+    memory
+        .add(0, note("alpha/one.rs", "Alpha widget", "Body one.\n"))
+        .unwrap();
+    memory
+        .add(0, note("zeta/two.rs", "Zeta widget", "Body two.\n"))
+        .unwrap();
+    let full_queries = Arc::new(Mutex::new(Vec::new()));
+    let exact_queries = Arc::new(Mutex::new(Vec::new()));
+    let notes = AgentNotes::new(
+        Arc::new(ProjectMemory::holding(memory)),
+        Box::new(RecordingMap {
+            files: files(&["alpha/one.rs", "zeta/two.rs", "middle/unused.rs"]),
+            full_queries: Arc::clone(&full_queries),
+            exact_queries: Arc::clone(&exact_queries),
+        }),
+        Box::new(Texts),
+        "a-1".to_owned(),
+    );
+    let _ = notes.before(Some(task()), "Go".to_owned());
+    let found = notes.search(&json!({ "query": "widget" })).unwrap();
+    assert!(found.contains("Alpha widget"), "{found}");
+    assert!(found.contains("Zeta widget"), "{found}");
+    assert!(full_queries.lock().unwrap().is_empty());
+    assert_eq!(
+        *exact_queries.lock().unwrap(),
+        vec![vec!["alpha/one.rs".to_owned(), "zeta/two.rs".to_owned()]]
+    );
+    let served: Vec<_> = replay(tmp.path())
+        .unwrap()
+        .into_iter()
+        .filter(|event| matches!(event.kind, EventKind::Served { .. }))
+        .collect();
+    assert_eq!(served.len(), 2);
 }
 
 /// The project's chat is about all of it, and its conversations end without

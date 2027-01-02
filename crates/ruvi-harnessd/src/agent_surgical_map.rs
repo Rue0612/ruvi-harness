@@ -10,6 +10,7 @@
 //! call with `after` gets a page of files, which names the `after` path that
 //! starts the next one.
 
+use std::collections::BTreeSet;
 use std::fmt::{Debug, Write as _};
 
 use collective::cartography::symbol::FileSymbols;
@@ -60,6 +61,24 @@ pub trait MapSource: Send + Sync + Debug {
     /// # Errors
     /// A line for the agent when the files cannot be indexed.
     fn files(&self, query: MapQuery<'_>) -> Result<MapFiles, String>;
+
+    /// The indexed files at the exact `paths`, in any order.
+    ///
+    /// Defaults to querying every file via [`Self::files`] and retaining
+    /// matching paths; sources with indexed storage override this to avoid
+    /// scanning unrelated files.
+    ///
+    /// # Errors
+    /// A line for the agent when the files cannot be indexed.
+    fn files_at(&self, paths: &[&str]) -> Result<Vec<FileSymbols>, String> {
+        if paths.is_empty() {
+            return Ok(Vec::new());
+        }
+        let wanted: BTreeSet<&str> = paths.iter().copied().collect();
+        let mut files = self.files(MapQuery::default())?.files;
+        files.retain(|file| wanted.contains(file.path()));
+        Ok(files)
+    }
 }
 
 /// One agent's `repo_map`.

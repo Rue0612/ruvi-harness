@@ -27,7 +27,7 @@ use crate::agent_output_read::{tool_error, tool_text};
 use crate::agent_shell_cargo::TurnMode;
 use crate::agent_stats::{AgentStats, now_ms};
 use crate::agent_surgical::SurgicalReads;
-use crate::agent_surgical_map::{MapQuery, MapSource};
+use crate::agent_surgical_map::MapSource;
 use crate::log::say;
 use crate::project_memory::ProjectMemory;
 
@@ -156,6 +156,7 @@ impl AgentNotes {
             .with(|memory| Ok(memory.find(self.reader(), &asked.query)));
         let notes = self.valid(found.unwrap_or_default())?;
         let mut answer = String::new();
+        let mut served_ids = Vec::new();
         for note in &notes {
             let shown = show(note);
             if !answer.is_empty() && answer.len() + shown.len() > MAX_ANSWER_BYTES {
@@ -163,9 +164,11 @@ impl AgentNotes {
             }
             answer.push_str(&shown);
             // One that was read lasts longer.
-            let id = &note.frontmatter.id;
+            served_ids.push(note.frontmatter.id.as_str());
+        }
+        if !served_ids.is_empty() {
             self.memory
-                .with(|memory| memory.serve(now_ms(), id, self.task()));
+                .with(|memory| memory.serve_batch(now_ms(), &served_ids, self.task()));
         }
         if answer.is_empty() {
             return Ok(NOTHING.to_owned());
@@ -198,13 +201,14 @@ impl AgentNotes {
     /// The first of `notes` whose code is the same in the agent's files.
     fn valid(&self, mut notes: Vec<StoredNote>) -> Result<Vec<StoredNote>, String> {
         notes.truncate(MAX_CHECKED);
-        let of_symbols: Vec<&str> = notes.iter().flat_map(|note| paths_of(note, true)).collect();
-        let files = match shared_start(&of_symbols) {
-            Some(path_prefix) => {
-                let after = None;
-                self.map.files(MapQuery { path_prefix, after })?.files
-            }
-            None => Vec::new(),
+        let mut of_symbols: Vec<&str> =
+            notes.iter().flat_map(|note| paths_of(note, true)).collect();
+        of_symbols.sort_unstable();
+        of_symbols.dedup();
+        let files = if of_symbols.is_empty() {
+            Vec::new()
+        } else {
+            self.map.files_at(&of_symbols)?
         };
         let symbols: BTreeMap<&str, &FileSymbols> =
             files.iter().map(|file| (file.path(), file)).collect();
@@ -251,20 +255,6 @@ fn paths_of(note: &StoredNote, of_symbols: bool) -> impl Iterator<Item = &str> {
         Anchor::File { path, .. } if !of_symbols => Some(path.as_str()),
         _ => None,
     })
-}
-
-/// What all of `paths` start with, so one look at the files is enough.
-fn shared_start<'a>(paths: &[&'a str]) -> Option<&'a str> {
-    let (first, rest) = paths.split_first()?;
-    let same = |path: &&str| {
-        let pairs = first.char_indices().zip(path.chars());
-        let mut same = pairs.take_while(|((_, a), b)| a == b);
-        same.by_ref()
-            .last()
-            .map_or(0, |((at, c), _)| at + c.len_utf8())
-    };
-    let len = rest.iter().map(same).min().unwrap_or(first.len());
-    Some(&first[..len])
 }
 
 /// The titles told before a message, or `None` without any.

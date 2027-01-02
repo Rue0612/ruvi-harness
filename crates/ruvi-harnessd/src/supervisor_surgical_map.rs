@@ -193,6 +193,10 @@ impl MapSource for WorktreeMap {
     fn files(&self, query: MapQuery<'_>) -> Result<MapFiles, String> {
         resolve_worktree_map(self, query)
     }
+
+    fn files_at(&self, paths: &[&str]) -> Result<Vec<FileSymbols>, String> {
+        resolve_worktree_files_at(self, paths)
+    }
 }
 
 /// The worktree's status, or a refusal when it doesn't list every change: the
@@ -223,10 +227,19 @@ pub(crate) fn changed_files<B: MapBackend>(
     status: &WorktreeStatus,
     query: MapQuery<'_>,
 ) -> Result<Vec<(String, ChangedFile)>, String> {
+    changed_files_matching(backend, status, |path| query.matches(path))
+}
+
+/// The changed Rust files accepted by `include`, each read and indexed again.
+fn changed_files_matching<B: MapBackend>(
+    backend: &B,
+    status: &WorktreeStatus,
+    include: impl Fn(&str) -> bool,
+) -> Result<Vec<(String, ChangedFile)>, String> {
     let mut changed = Vec::new();
     let mut present = Vec::new();
     for change in &status.changes {
-        if !change.path.ends_with(RUST_SOURCE_SUFFIX) || !query.matches(&change.path) {
+        if !change.path.ends_with(RUST_SOURCE_SUFFIX) || !include(&change.path) {
             continue;
         }
         if change.deleted {
@@ -253,6 +266,38 @@ pub(crate) fn changed_files<B: MapBackend>(
         }
     }
     Ok(changed)
+}
+
+/// Core `WorktreeMap::files_at` algorithm: checks live `git status`, looks up
+/// only the deduplicated `paths` in committed symbols via `BTreeMap::get`, and
+/// overlays only dirty `.rs` files in that exact path set.
+pub(crate) fn resolve_worktree_files_at<B: MapBackend>(
+    backend: &B,
+    paths: &[&str],
+) -> Result<Vec<FileSymbols>, String> {
+    let wanted: BTreeSet<&str> = paths.iter().copied().collect();
+    if wanted.is_empty() {
+        return Ok(Vec::new());
+    }
+    let status = current_status(backend)?;
+    let mut files = BTreeMap::new();
+    if let Some(head) = &status.head {
+        let committed = backend.committed(head)?;
+        for &path in &wanted {
+            if let Some(symbols) = committed.files.get(path) {
+                files.insert(path.to_owned(), symbols.clone());
+            }
+        }
+    }
+    for (path, change) in changed_files_matching(backend, &status, |path| wanted.contains(path))? {
+        files.remove(&path);
+        if let ChangedFile::Indexed(BlobIndex::Symbols { symbols, .. }) = change
+            && let Ok(symbols) = FileSymbols::new(path.clone(), symbols)
+        {
+            files.insert(path, symbols);
+        }
+    }
+    Ok(files.into_values().collect())
 }
 
 /// Core `WorktreeMap::files` algorithm: checks live `git status`, slices
@@ -367,99 +412,5 @@ fn prefix_upper_bound(prefix: &str) -> Option<String> {
 mod tests;
 
 #[cfg(test)]
-mod batch_tests {
-    use std::fmt::Write as _;
-    use std::fs;
-    use std::sync::{Arc, Mutex};
-
-    use super::*;
-    use crate::agent_shell_cargo::TurnMode;
-    use crate::agent_surgical::FileReader;
-    use crate::agent_zone_c::{CommandConsole, ConsoleRun};
-    use crate::config::HarnessConfig;
-
-    #[derive(Debug)]
-    struct StaticGit(String);
-
-    impl CommandConsole for StaticGit {
-        fn run(&self, _args: &[String]) -> Result<ConsoleRun, String> {
-            Ok(ConsoleRun {
-                exit_code: Some(0),
-                stdout: self.0.clone(),
-                ..ConsoleRun::default()
-            })
-        }
-    }
-
-    #[derive(Debug)]
-    struct CountingReader {
-        root: PathBuf,
-        single_calls: Arc<Mutex<usize>>,
-        batch_calls: Arc<Mutex<Vec<Vec<String>>>>,
-    }
-
-    impl FileReader for CountingReader {
-        fn read(&self, path: &str, limit: u32) -> Result<Vec<u8>, String> {
-            *self.single_calls.lock().unwrap() += 1;
-            let mut bytes = fs::read(self.root.join(path)).map_err(|e| e.to_string())?;
-            bytes.truncate(usize::try_from(limit).unwrap());
-            Ok(bytes)
-        }
-
-        fn read_batch(&self, paths: &[&str], limit: u32) -> Vec<Result<Vec<u8>, String>> {
-            self.batch_calls
-                .lock()
-                .unwrap()
-                .push(paths.iter().map(|&p| p.to_owned()).collect());
-            paths
-                .iter()
-                .map(|path| {
-                    let mut bytes = fs::read(self.root.join(path)).map_err(|e| e.to_string())?;
-                    bytes.truncate(usize::try_from(limit).unwrap());
-                    Ok(bytes)
-                })
-                .collect()
-        }
-    }
-
-    /// Regression: `WorktreeMap::files` issues one `read_batch` call for 10
-    /// changed `.rs` files instead of 10 individual reads.
-    #[test]
-    fn worktree_map_batches_ten_changed_rust_files_in_one_call() {
-        let tmp = tempfile::tempdir().unwrap();
-        let wt = tmp.path().join("wt");
-        fs::create_dir_all(wt.join("src")).unwrap();
-        let mut status = String::from("# branch.oid (initial)\0");
-        let mut expected = Vec::new();
-        for i in 0..10 {
-            let rel = format!("src/m{i:02}.rs");
-            fs::write(wt.join(&rel), format!("pub fn m{i}() {{}}\n")).unwrap();
-            let _ = write!(status, "? {rel}\0");
-            expected.push(rel);
-        }
-        let wt = wt.canonicalize().unwrap();
-        let mode = Arc::new(TurnMode::default());
-        let git = Arc::new(ShellGit::new(Box::new(StaticGit(status)), wt.clone(), mode));
-        let single_calls = Arc::new(Mutex::new(0));
-        let batch_calls = Arc::new(Mutex::new(Vec::new()));
-        let reads = Arc::new(SurgicalReads::new(
-            Box::new(CountingReader {
-                root: wt.clone(),
-                single_calls: Arc::clone(&single_calls),
-                batch_calls: Arc::clone(&batch_calls),
-            }),
-            wt.clone(),
-            None,
-        ));
-        let supervisor = Supervisor::with_config(tmp.path().join("data"), HarnessConfig::default());
-        let map = WorktreeMap::new(supervisor, wt, git, reads);
-
-        // `indexer_sandbox()` may fail without Ruvi's service, after the batch read runs.
-        let _ = map.files(MapQuery::default());
-
-        assert_eq!(*single_calls.lock().unwrap(), 0);
-        let batches = batch_calls.lock().unwrap();
-        assert_eq!(batches.len(), 1);
-        assert_eq!(batches[0], expected);
-    }
-}
+#[path = "supervisor_surgical_map_batch_tests.rs"]
+mod batch_tests;

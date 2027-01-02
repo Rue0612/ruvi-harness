@@ -130,11 +130,18 @@ fn the_places_are_those_of_the_saved_files() {
     // The parser needs a sandbox, so its answer for that commit is given.
     let (store, commit) = files.at().unwrap();
     let commit = ObjectId::parse(commit).unwrap();
-    let known = crate::agent_test_note::tests::work(&[("src/spend.rs", &["add"])], &[]);
+    let known = crate::agent_test_note::tests::work(
+        &[("src/spend.rs", &["add"]), ("src/other.rs", &["sub"])],
+        &[],
+    );
     let trees = fx.sup.cartography.trees.for_repo(&store.objects()[0]);
     let _ = trees.insert(Some(commit), TreeSymbols::clone(&known.accepted));
     let map = files.files(MapQuery::default()).unwrap();
-    assert_eq!(map.files[0].path(), "src/spend.rs");
+    assert_eq!(map.files.len(), 2);
+    let exact = files.files_at(&["src/spend.rs", "src/spend.rs"]).unwrap();
+    assert_eq!(exact.len(), 1);
+    assert_eq!(exact[0].path(), "src/spend.rs");
+    assert!(files.files_at(&[]).unwrap().is_empty());
 
     // What changes later is seen by the next change of a note.
     files.commit = Arc::default();

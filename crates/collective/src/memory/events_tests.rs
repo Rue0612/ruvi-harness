@@ -265,3 +265,53 @@ fn a_log_that_only_grows_stays_small() {
     assert_eq!(events[0].kind, note("n1"));
     assert_eq!(events.last().unwrap().seq, 301);
 }
+
+#[test]
+fn append_batch_assigns_sequential_seqs_and_rolls_segments() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut log = EventLog::open(tmp.path()).unwrap();
+    assert_eq!(log.append_batch(10, []).unwrap(), [] as [u64; 0]);
+    assert_eq!(log.next_seq(), 1);
+    let kinds = vec![
+        note("a"),
+        EventKind::Served {
+            note_id: "a".into(),
+            task_id: "t-1".into(),
+        },
+        EventKind::Promoted {
+            note_id: "a".into(),
+        },
+    ];
+    let seqs = log.append_batch(20, kinds.clone()).unwrap();
+    assert_eq!(seqs, [1, 2, 3]);
+    let events = replay(tmp.path()).unwrap();
+    assert_eq!(events.len(), 3);
+    assert_eq!(
+        events.iter().map(|e| e.seq).collect::<Vec<_>>(),
+        vec![1, 2, 3]
+    );
+    assert_eq!(
+        events.into_iter().map(|e| e.kind).collect::<Vec<_>>(),
+        kinds
+    );
+
+    let rolled = tempfile::tempdir().unwrap();
+    let mut small_log = small(rolled.path(), LOG_SIZE_CAP_BYTES, KEPT_RESULTS_BYTES);
+    let rolled_seqs = small_log
+        .append_batch(30, [note("a"), note("b"), note("c")])
+        .unwrap();
+    assert_eq!(rolled_seqs, [1, 2, 3]);
+    let names: Vec<_> = segments(rolled.path())
+        .iter()
+        .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "00000000000000000001.jsonl",
+            "00000000000000000002.jsonl",
+            "00000000000000000003.jsonl",
+        ]
+    );
+    assert_eq!(replay(rolled.path()).unwrap().len(), 3);
+}
