@@ -121,7 +121,6 @@ pub struct PromptRequest {
     /// User/orchestrator instruction for this turn.
     pub prompt: String,
     /// Active execution mode (`plan` omits mutating tools).
-    #[serde(with = "execution_mode_serde")]
     pub mode: ExecutionMode,
     /// Copies of the images sent with it, where the agent can read them.
     /// Only for a backend that `supports_images`.
@@ -130,41 +129,6 @@ pub struct PromptRequest {
     /// The user agreed to usage that costs money after the plan runs out.
     #[serde(default)]
     pub extra_usage: bool,
-}
-
-pub(crate) mod execution_mode_serde {
-    use ruvi_harness_sandbox::ExecutionMode;
-    use serde::{Deserialize, Deserializer, Serializer, de::Error as _};
-
-    /// Serializes [`ExecutionMode`] as `"plan"` or `"build"` without adding
-    /// `serde` to `ruvi-harness-sandbox`.
-    #[expect(
-        clippy::trivially_copy_pass_by_ref,
-        reason = "serde(with) requires `&T` parameter signature"
-    )]
-    pub fn serialize<S>(mode: &ExecutionMode, serializer: S) -> Result<S::Ok, S::Error>
-    where
-        S: Serializer,
-    {
-        let label = match mode {
-            ExecutionMode::Plan => "plan",
-            ExecutionMode::Build => "build",
-        };
-        serializer.serialize_str(label)
-    }
-
-    /// Deserializes `"plan"` or `"build"` into [`ExecutionMode`].
-    pub fn deserialize<'de, D>(deserializer: D) -> Result<ExecutionMode, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        let raw = String::deserialize(deserializer)?;
-        match raw.as_str() {
-            "plan" => Ok(ExecutionMode::Plan),
-            "build" => Ok(ExecutionMode::Build),
-            other => Err(D::Error::unknown_variant(other, &["plan", "build"])),
-        }
-    }
 }
 
 /// Structured quota or rate-limit signal emitted by ACP/drivers (ADR 0016).

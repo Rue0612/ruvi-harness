@@ -222,3 +222,59 @@ fn broker_allows_every_git_subcommand_the_shim_offers() {
     }
     assert!(matches!(evaluate("commit"), ConsoleDecision::Deny(_)));
 }
+
+#[test]
+fn execution_mode_serde_round_trips_and_rejects_invalid_values() {
+    #[derive(serde::Deserialize, Debug, PartialEq, Eq)]
+    struct OptionalField {
+        #[serde(default)]
+        mode: Option<ExecutionMode>,
+    }
+
+    for (mode, json) in [
+        (ExecutionMode::Plan, "\"plan\""),
+        (ExecutionMode::Build, "\"build\""),
+    ] {
+        assert_eq!(serde_json::to_string(&mode).unwrap(), json);
+        assert_eq!(serde_json::from_str::<ExecutionMode>(json).unwrap(), mode);
+    }
+
+    assert_eq!(
+        serde_json::from_str::<Option<ExecutionMode>>("null").unwrap(),
+        None
+    );
+    assert_eq!(
+        serde_json::from_str::<Option<ExecutionMode>>("\"plan\"").unwrap(),
+        Some(ExecutionMode::Plan)
+    );
+    assert_eq!(
+        serde_json::from_str::<Option<ExecutionMode>>("\"build\"").unwrap(),
+        Some(ExecutionMode::Build)
+    );
+
+    assert_eq!(
+        serde_json::from_str::<OptionalField>("{}").unwrap().mode,
+        None
+    );
+    assert_eq!(
+        serde_json::from_str::<OptionalField>("{\"mode\":null}")
+            .unwrap()
+            .mode,
+        None
+    );
+    assert_eq!(
+        serde_json::from_str::<OptionalField>("{\"mode\":\"plan\"}")
+            .unwrap()
+            .mode,
+        Some(ExecutionMode::Plan)
+    );
+
+    for invalid in ["\"Plan\"", "\"Build\"", "\"unknown\"", "\"\""] {
+        let err = serde_json::from_str::<ExecutionMode>(invalid)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("unknown variant"), "{invalid}: {err}");
+        assert!(err.contains("`plan`"), "{invalid}: {err}");
+        assert!(err.contains("`build`"), "{invalid}: {err}");
+    }
+}

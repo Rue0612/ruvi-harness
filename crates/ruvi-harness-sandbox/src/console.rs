@@ -7,6 +7,8 @@
 
 use std::path::{Component, Path, PathBuf};
 
+use serde::{Deserialize, Serialize};
+
 use crate::path_guard::confine_path;
 
 const CARGO_TIER1_READONLY_SUBCOMMANDS: &[&str] = &["metadata"];
@@ -16,7 +18,8 @@ const CARGO_TIER1_BUILD_SUBCOMMANDS: &[&str] = &["check", "test", "clippy", "doc
 const GIT_TIER1_READONLY_SUBCOMMANDS: &[&str] = crate::git_shim::GIT_SHIM_ALLOWED_SUBCOMMANDS;
 
 /// Agent execution mode governing schema filtering and console commands.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum ExecutionMode {
     /// Read-only planning and investigation: write tools omitted from schema.
     Plan,

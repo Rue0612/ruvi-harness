@@ -107,7 +107,6 @@ struct DriverPromptResult {
 struct DriverPromptParams<'a> {
     session_id: &'a str,
     prompt: &'a str,
-    #[serde(with = "super::execution_mode_serde")]
     mode: ruvi_harness_sandbox::ExecutionMode,
     #[serde(skip_serializing_if = "<[_]>::is_empty")]
     images: &'a [std::path::PathBuf],
