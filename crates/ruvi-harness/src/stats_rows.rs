@@ -20,8 +20,8 @@ const FULL: &str = "A record is full: later turns are missing";
 const GAP: usize = 3;
 /// A title is never cut to less.
 const LEAST_TITLE_COLUMNS: usize = 20;
-/// The line of the first choice, below the names of the columns.
-pub(crate) const FIRST: usize = 1;
+/// Lines of the table before its first choice: the names of the columns.
+pub(crate) const BEFORE_FIRST: usize = 1;
 
 /// Whether no turn has numbers.
 const fn is_unknown(of: &ChatStats) -> bool {
@@ -78,14 +78,15 @@ pub(crate) fn table(chats: &[ChatStats], cols: Option<u16>) -> Vec<Vec<Span>> {
     lines
 }
 
-/// What shows about all chats together and about each of `chats`.
-pub(crate) fn details(chats: &[ChatStats]) -> Vec<ViewDetail> {
+/// What shows about all chats together, which are on line `first`, and about
+/// each of `chats`, on the lines after it.
+pub(crate) fn details(chats: &[ChatStats], first: usize) -> Vec<ViewDetail> {
     let all = ChatStats::sum(chats);
     let detail = |(line, of)| ViewDetail {
         line,
         lines: about(of),
     };
-    (FIRST..)
+    (first..)
         .zip(std::iter::once(&all).chain(chats))
         .map(detail)
         .collect()

@@ -28,7 +28,7 @@ fn main() {
         uses::never_from_where_it_is(&place);
         return;
     }
-    let uses: [(&str, place::Ask); 15] = [
+    let uses: [(&str, place::Ask); 16] = [
         ("agent", uses::agent),
         ("command", uses::command),
         ("allowed_command", uses::allowed_command),
@@ -39,6 +39,7 @@ fn main() {
         ("sign_in", uses::sign_in),
         ("sign_in_in_the_browser", uses::sign_in_in_the_browser),
         ("model_check", uses::model_check),
+        ("plan_check", uses::plan_check),
         ("indexer", uses::indexer),
         (place::PROOFS, uses::proofs),
         ("file_merge", uses::file_merge),

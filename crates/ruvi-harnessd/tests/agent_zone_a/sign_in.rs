@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 
 use super::fixed_files::{install, supervisor};
 use super::home::WRITABLE_DIR;
+use super::plan_left;
 use super::{BACKEND, DRIVER_ROLE, Fixture, LOGIN_TARGET, LOGIN_TEXT, ROLE_ENV, call, start_agent};
 
 /// First argument of the driver's sign-in steps.
@@ -71,6 +72,7 @@ pub fn agents_use_the_login_the_harness_keeps(fx: &Fixture) {
     let account: Value = json!({ "name": NAME, "plan": "max", "endsAt": null });
     let status = call(&sup, "sign_in/status", &agent);
     assert_eq!(status, Ok(json!({ "account": account })));
+    plan_left::is_asked_with_the_login(&sup);
     let ended = json!({ "repoPath": fx.repo, "id": id, "prompt": ENDED_PROMPT });
     let refused = call(&sup, "agent/prompt", &ended).unwrap_err();
     assert!(refused.contains("the sign-in of agent"), "{refused}");
@@ -85,5 +87,6 @@ pub fn agents_use_the_login_the_harness_keeps(fx: &Fixture) {
     .unwrap();
     assert_eq!(call(&sup, "sign_in/end", &agent), Ok(nobody));
     assert!(!kept.exists());
+    plan_left::is_gone_with_the_login(&sup);
     println!("test agents_use_the_login_the_harness_keeps ... ok");
 }

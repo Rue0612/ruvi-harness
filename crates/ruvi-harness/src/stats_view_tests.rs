@@ -1,6 +1,9 @@
 //! What the window of what the agents used shows.
 
 use super::*;
+use ruvi_harnessd::socket::DEFAULT_SOCKET_NAME;
+
+use crate::test_daemon::{Ruvi, fake};
 
 const COLS: u16 = 60;
 
@@ -21,6 +24,7 @@ fn page(chats: Vec<ChatStats>) -> View {
         view: 1,
         cols: Some(COLS),
         chats,
+        plans: Vec::new(),
     };
     open.render()
 }
@@ -101,4 +105,35 @@ fn no_chat_yet_says_when_numbers_come() {
     let page = page(Vec::new());
     assert_eq!(texts(&page.lines), [NONE_YET]);
     assert!(!page.list);
+}
+
+/// It comes after the window opened, and only to the window that asked.
+#[tokio::test]
+async fn what_is_left_of_the_plan_comes_above_the_chats() {
+    let dir = tempfile::tempdir().unwrap();
+    let limit = json!({ "name": "Week", "leftPercent": 38, "renews": "Mon at 09:00" });
+    let plan = json!({ "agent": "acme", "name": "Big plan", "asOf": "18:40", "limits": [limit] });
+    fake(
+        dir.path(),
+        &[
+            ("stats/list", json!({ "chats": [chat("Fix the counter")] })),
+            ("plan/left", json!({ "plans": [plan] })),
+        ],
+    );
+    let mut ruvi = Ruvi::new();
+    let (view, host) = (StatsView::default(), ruvi.host.clone());
+    let (this, socket) = (
+        view.clone(),
+        Daemon::from(dir.path().join(DEFAULT_SOCKET_NAME)),
+    );
+    tokio::spawn(async move { this.show(&host, socket, "/project".into()).await });
+    let opened = ruvi.take(methods::UI_OPEN, &json!({ "view": 7 })).await;
+    assert_eq!(opened["cursor"], 1);
+    let drawn = ruvi.take(methods::UI_UPDATE, &Value::Null).await;
+    assert_eq!(drawn["view"], 7);
+    assert_eq!(drawn["lines"][0][0]["text"], "Big plan");
+    assert_eq!(drawn["lines"][1][0]["text"], "Week  ");
+    assert_eq!(drawn["cursor"], 4);
+    assert_eq!(drawn["selectable"], json!([4, 5]));
+    assert_eq!(drawn["details"][0]["line"], 4);
 }

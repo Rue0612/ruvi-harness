@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 use super::permission::{
     LATER_MESSAGE, PermissionAsk, PermissionDecision, PermissionRequest, TOO_LONG_MESSAGE,
 };
+use super::plan_usage::{PlanUsage, PlanUsageAnswer};
 use super::transport::{BackendTransport, RPC_METHOD_NOT_FOUND, reject_unexpected_incoming};
 use super::{
     AgentBackend, AgentEvent, BackendCapabilities, BackendError, BackendKind, CancelHandle,
@@ -51,6 +52,9 @@ pub mod methods {
     pub const PROMPT: &str = "driver/prompt";
     /// Cancel an active prompt turn.
     pub const CANCEL: &str = "driver/cancel";
+    /// How much of the user's plan is used, from a driver whose `initialize`
+    /// says `supportsPlanUsage`. It runs no turn and spends no tokens.
+    pub const PLAN_USAGE: &str = "driver/plan_usage";
     /// Fork an existing driver session handle.
     pub const FORK: &str = "driver/fork";
     /// Gracefully shut down the driver process.
@@ -87,6 +91,8 @@ struct DriverInitResult {
     supports_quota_signals: bool,
     #[serde(default)]
     supports_images: bool,
+    #[serde(default)]
+    supports_plan_usage: bool,
 }
 
 #[derive(Deserialize)]
@@ -118,6 +124,8 @@ struct DriverPromptParams<'a> {
 /// Client adapter speaking `ruvi-harness-driver` v1 over [`super::stdio::StdioJsonRpc`].
 pub struct DriverBackend {
     transport: BackendTransport,
+    /// Whether the driver said that it tells the plan's usage.
+    tells_plan_usage: bool,
 }
 
 impl DriverBackend {
@@ -126,6 +134,7 @@ impl DriverBackend {
     pub fn new(provider_id: impl Into<String>, program: impl Launch + Send + 'static) -> Self {
         Self {
             transport: BackendTransport::new(provider_id, program),
+            tells_plan_usage: false,
         }
     }
 
@@ -200,6 +209,7 @@ impl AgentBackend for DriverBackend {
                 parsed.protocol_version
             )));
         }
+        self.tells_plan_usage = parsed.supports_plan_usage;
         Ok(BackendCapabilities {
             provider_id: self.provider_id().to_owned(),
             kind: BackendKind::Driver,
@@ -209,6 +219,18 @@ impl AgentBackend for DriverBackend {
             supports_quota_signals: parsed.supports_quota_signals,
             supports_images: parsed.supports_images,
         })
+    }
+
+    fn plan_usage(&mut self) -> Result<Option<PlanUsage>, BackendError> {
+        if !self.tells_plan_usage {
+            return Ok(None);
+        }
+        let raw = self.transport.ensure_transport()?.call_with_handler(
+            methods::PLAN_USAGE,
+            &json!({}),
+            |writer, msg| reject_unexpected_incoming(writer, msg, "method not handled"),
+        )?;
+        Ok(serde_json::from_value::<PlanUsageAnswer>(raw)?.plan)
     }
 
     fn open_session(&mut self, req: &SessionOpenRequest) -> Result<SessionHandle, BackendError> {

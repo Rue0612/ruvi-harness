@@ -71,6 +71,7 @@ impl Supervisor {
                         StartError::Leaves => restarting(),
                         StartError::Failed(problem) => fail(problem),
                     })?;
+                self.last_plans.forget();
                 Ok(json!({ "account": account }))
             }
             Some("cancel") => {
@@ -79,6 +80,7 @@ impl Supervisor {
             }
             Some("end") => {
                 sign_in.end().map_err(refused)?;
+                self.last_plans.forget();
                 Ok(json!({ "account": null }))
             }
             _ => Err((METHOD_NOT_FOUND, format!("unknown method `{method}`"))),

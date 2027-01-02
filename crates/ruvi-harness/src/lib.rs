@@ -107,6 +107,7 @@ mod other_ruvis_said;
 mod outcome;
 #[cfg(unix)]
 mod plan_pages;
+mod plan_rows;
 #[cfg(unix)]
 mod plan_text;
 #[cfg(unix)]

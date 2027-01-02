@@ -137,6 +137,7 @@ mod organizing;
 pub mod peer;
 #[cfg(unix)]
 pub mod places;
+pub mod plan_left;
 pub mod plan_limits;
 mod private_store;
 #[cfg(unix)]
@@ -203,6 +204,7 @@ mod supervisor_open_agent;
 mod supervisor_opened_ask;
 #[cfg(unix)]
 mod supervisor_plan;
+mod supervisor_plan_left;
 mod supervisor_planner;
 #[cfg(unix)]
 mod supervisor_project_chat;

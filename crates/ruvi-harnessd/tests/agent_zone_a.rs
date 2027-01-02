@@ -50,6 +50,8 @@ mod opened;
 mod organize;
 #[path = "agent_zone_a/plan.rs"]
 mod plan;
+#[path = "agent_zone_a/plan_left.rs"]
+mod plan_left;
 #[path = "agent_zone_a/project_chat.rs"]
 mod project_chat;
 #[path = "agent_zone_a/rules.rs"]

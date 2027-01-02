@@ -195,6 +195,12 @@ pub fn model_check(place: &Place) {
     call(&supervisor, "model/list", &json!({ "ask": true })).unwrap();
 }
 
+/// The driver started only to say what is left of the user's plan.
+pub fn plan_check(place: &Place) {
+    let supervisor = supervisor(place, "plan-data");
+    call(&supervisor, "plan/left", &Value::Null).unwrap();
+}
+
 pub fn indexer(place: &Place) {
     let parser = IndexerSymbolParser::new(place.daemon()).unwrap();
     let symbols = parser.parse_rust_file("src/lib.rs", b"pub fn answer() {}\n");
