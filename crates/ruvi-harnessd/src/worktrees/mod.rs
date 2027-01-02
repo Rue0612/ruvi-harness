@@ -26,7 +26,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::chats::{CHATS_DIR, DELETING_PREFIX};
-use crate::git::{Git, GitError};
+use crate::git::{Git, GitError, repo_root_and_common_dir};
 
 mod accepted;
 mod agent_git;
@@ -87,6 +87,7 @@ const PROJECT_KEY_HASH_BYTES: usize = 4;
 pub(crate) const MAX_FILE_NAME_BYTES: usize = 255;
 /// Most of a project's name kept in its key, so that with `-` and the hash,
 /// two characters for each byte, it can still name a directory.
+#[cfg(test)]
 const MAX_PROJECT_KEY_NAME: usize = MAX_FILE_NAME_BYTES - 1 - 2 * PROJECT_KEY_HASH_BYTES;
 /// Directory inside the git common directory with one entry per linked
 /// worktree.
@@ -168,21 +169,26 @@ pub fn validate_agent_name(name: &str) -> Result<(), WorktreeError> {
     }
 }
 
-/// Directory name for a project's worktrees: the project's directory name
-/// (only safe characters kept, as many as fit) and a short hash of its full
-/// path, so two projects with the same name never share a directory.
+/// Formats a safe, length-bounded directory key from `name_source`'s file name
+/// and the first `hash_bytes` of the SHA-256 digest of `hash_source`.
+///
+/// The sanitized name keeps only ASCII alphanumeric characters plus `-`, `_`,
+/// and `.`, truncated to `MAX_FILE_NAME_BYTES - 1 - 2 * hash_bytes` so that
+/// `<name>-<hex>` always fits within [`MAX_FILE_NAME_BYTES`]. When the
+/// sanitized name is empty, only the lowercase hex hash is returned.
 #[must_use]
-pub fn project_key(repo_root: &Path) -> String {
-    let name: String = repo_root
+pub(crate) fn path_key(name_source: &Path, hash_source: &Path, hash_bytes: usize) -> String {
+    let max_name = MAX_FILE_NAME_BYTES - 1 - 2 * hash_bytes;
+    let name: String = name_source
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default()
         .chars()
         .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
-        .take(MAX_PROJECT_KEY_NAME)
+        .take(max_name)
         .collect();
-    let digest = Sha256::digest(repo_root.as_os_str().as_encoded_bytes());
-    let hash = digest[..PROJECT_KEY_HASH_BYTES]
+    let digest = Sha256::digest(hash_source.as_os_str().as_encoded_bytes());
+    let hash = digest[..hash_bytes]
         .iter()
         .fold(String::new(), |mut hex, b| {
             let _ = write!(hex, "{b:02x}");
@@ -195,6 +201,14 @@ pub fn project_key(repo_root: &Path) -> String {
     }
 }
 
+/// Directory name for a project's worktrees: the project's directory name
+/// (only safe characters kept, as many as fit) and a short hash of its full
+/// path, so two projects with the same name never share a directory.
+#[must_use]
+pub fn project_key(repo_root: &Path) -> String {
+    path_key(repo_root, repo_root, PROJECT_KEY_HASH_BYTES)
+}
+
 impl WorktreeStore {
     /// The store of the repository that contains `project`. Agent worktrees of
     /// the same repository share one store, even when `project` is itself an
@@ -203,20 +217,14 @@ impl WorktreeStore {
         // Of an agent's worktree, git would believe what the agent wrote there.
         let around = own::project_of(project, data_dir)?;
         let project = around.as_deref().unwrap_or(project);
-        let common = Git::in_dir(project)
-            .run(&["rev-parse", "--path-format=absolute", "--git-common-dir"])
+        // The main worktree is the parent of the common `.git` directory; a
+        // bare repository has none.
+        let (repo_root, project_dir) = repo_root_and_common_dir(project, false)
             .map_err(|err| match err {
                 GitError::Failed { .. } => WorktreeError::NotARepo(project.to_path_buf()),
                 other => other.into(),
-            })?;
-        let project_dir = PathBuf::from(common);
-        // The main worktree is the parent of the common `.git` directory; a
-        // bare repository has none.
-        let repo_root = match project_dir.file_name() {
-            Some(name) if name == DOT_GIT => project_dir.parent().map(Path::to_path_buf),
-            _ => None,
-        }
-        .ok_or_else(|| WorktreeError::NoProject(project.to_path_buf()))?;
+            })?
+            .ok_or_else(|| WorktreeError::NoProject(project.to_path_buf()))?;
         let key = project_key(&repo_root);
         let base = data_dir.join(WORKTREES_DIR).join(&key);
         let common_dir = own::own_dir(data_dir, &repo_root);

@@ -109,3 +109,36 @@ fn a_repo_id_is_never_too_long_to_name_a_directory() {
     assert_eq!(id(MAX_REPO_ID_NAME).len(), MAX_FILE_NAME_BYTES);
     assert_eq!(id(MAX_FILE_NAME_BYTES).len(), MAX_FILE_NAME_BYTES);
 }
+
+#[test]
+fn project_key_and_canonical_repo_id_match_exact_empty_and_long_name_outputs() {
+    use crate::worktrees::project_key;
+
+    let root = Path::new("/");
+    assert_eq!(project_key(root), "8a5edab2");
+    assert_eq!(
+        canonical_repo_id(root, &root.join(DOT_GIT)),
+        "b8b6a5d3af0283a6"
+    );
+
+    let filtered = Path::new("/p/!!!");
+    assert_eq!(project_key(filtered), "5265606b");
+    assert_eq!(
+        canonical_repo_id(filtered, &filtered.join(DOT_GIT)),
+        "5d9d8117aae53201"
+    );
+
+    let long = Path::new("/p").join("n".repeat(300));
+    let expected_project_key = format!("{}-9db66e2b", "n".repeat(246));
+    let expected_repo_id = format!("{}-1435ce114f88cedc", "n".repeat(MAX_REPO_ID_NAME));
+    assert_eq!(project_key(&long), expected_project_key);
+    assert_eq!(project_key(&long).len(), MAX_FILE_NAME_BYTES);
+    assert_eq!(
+        canonical_repo_id(&long, &long.join(DOT_GIT)),
+        expected_repo_id
+    );
+    assert_eq!(
+        canonical_repo_id(&long, &long.join(DOT_GIT)).len(),
+        MAX_FILE_NAME_BYTES
+    );
+}
