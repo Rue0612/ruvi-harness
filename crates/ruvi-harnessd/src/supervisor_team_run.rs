@@ -329,7 +329,7 @@ impl Supervisor {
             goal: &post.goal,
             agent: &post.agent,
         };
-        let ended = self.run_turn(slot, turn, Some(&mut user));
+        let ended = self.run_turn(slot, turn, Some(&mut user), false);
         let spent = slot.spend().spent().tokens.saturating_sub(before);
         self.goals.spent(&post.goal, &post.task, spent);
         if slot.proxy_killed() {

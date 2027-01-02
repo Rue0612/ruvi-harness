@@ -326,10 +326,21 @@ impl WorktreeStore {
     }
 
     /// The files agent `id` has new or changed.
+    #[cfg(test)]
     pub(crate) fn changed_paths(&self, id: &str) -> Result<Vec<String>, WorktreeError> {
         let worktree = self.get(id)?;
         let git = self.worktree_git(&worktree)?;
         changes::paths(&git, &worktree.path, &self.private()?)
+    }
+
+    /// The files the worktree at `worktree` has new or changed, resolved
+    /// directly from this store's records without listing worktrees or refs.
+    pub(crate) fn changed_paths_at(&self, worktree: &Path) -> Result<Vec<String>, WorktreeError> {
+        let record = self
+            .whole_record_of(worktree)
+            .ok_or_else(|| WorktreeError::Gone(worktree.display().to_string()))?;
+        let git = self.git_of(&record, worktree)?;
+        changes::paths(&git, worktree, &self.private()?)
     }
 
     /// Whether `worktree` has files that a checkpoint would commit.

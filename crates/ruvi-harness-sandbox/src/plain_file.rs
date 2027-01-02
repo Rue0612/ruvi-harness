@@ -1,7 +1,7 @@
 //! Reading files that an agent or a project may have put there: only plain
 //! files, and only up to a size.
 
-use std::fs::{File, OpenOptions};
+use std::fs::{File, Metadata, OpenOptions};
 use std::io::{self, ErrorKind, Read as _};
 #[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt as _;
@@ -25,13 +25,11 @@ fn not_plain() -> io::Error {
     io::Error::new(ErrorKind::InvalidInput, "not a plain file")
 }
 
-/// Opens `path` using `options` only when it is a plain file. It never waits
-/// on Unix, and it checks what it opened, not what was there before.
-///
-/// # Errors
-/// What the system says, or [`ErrorKind::InvalidInput`] for anything else
-/// than a plain file (including a symlink when `last` is [`LastLink::Refuse`]).
-pub fn open_plain_with(path: &Path, options: &mut OpenOptions, last: LastLink) -> io::Result<File> {
+fn open_plain_options_with_metadata(
+    path: &Path,
+    options: &mut OpenOptions,
+    last: LastLink,
+) -> io::Result<(File, Metadata)> {
     #[cfg(unix)]
     let file = {
         let mut flags = OFlags::NONBLOCK;
@@ -54,11 +52,33 @@ pub fn open_plain_with(path: &Path, options: &mut OpenOptions, last: LastLink) -
         }
         options.open(path)?
     };
-    if file.metadata()?.is_file() {
-        Ok(file)
+    let meta = file.metadata()?;
+    if meta.is_file() {
+        Ok((file, meta))
     } else {
         Err(not_plain())
     }
+}
+
+/// Opens `path` using `options` only when it is a plain file. It never waits
+/// on Unix, and it checks what it opened, not what was there before.
+///
+/// # Errors
+/// What the system says, or [`ErrorKind::InvalidInput`] for anything else
+/// than a plain file (including a symlink when `last` is [`LastLink::Refuse`]).
+pub fn open_plain_with(path: &Path, options: &mut OpenOptions, last: LastLink) -> io::Result<File> {
+    open_plain_options_with_metadata(path, options, last).map(|(file, _)| file)
+}
+
+/// Opens `path` to read it when it is a plain file, returning the file and the
+/// [`Metadata`] from its open-descriptor check. It never waits, and it checks
+/// what it opened, not what was there before.
+///
+/// # Errors
+/// What the system says, or [`ErrorKind::InvalidInput`] for anything else
+/// than a plain file.
+pub fn open_plain_with_metadata(path: &Path, last: LastLink) -> io::Result<(File, Metadata)> {
+    open_plain_options_with_metadata(path, OpenOptions::new().read(true), last)
 }
 
 /// Opens `path` to read it when it is a plain file. It never waits, and it
@@ -171,6 +191,11 @@ mod tests {
         }
         assert!(open_plain(&file, LastLink::Refuse).is_ok());
         assert!(open_plain_with(&file, OpenOptions::new().write(true), LastLink::Refuse).is_ok());
+        let (_, meta) = open_plain_with_metadata(&file, LastLink::Refuse).unwrap();
+        assert!(meta.is_file());
+        assert_eq!(meta.len(), 4);
+        let err = open_plain_with_metadata(&link, LastLink::Refuse).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::InvalidInput);
     }
 
     /// Each would never end, or wait for a writer.

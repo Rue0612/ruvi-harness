@@ -102,15 +102,16 @@ impl Supervisor {
         req: AgentPromptParams,
         peer: Option<&mut dyn PeerAsk>,
     ) -> RpcResult {
+        let collect_images = req.mode.unwrap_or(ExecutionMode::Build) == ExecutionMode::Build;
         let turn = if self.project_chats.agents.has(&slot.chat) {
             let mut kept = KeptAsks {
                 supervisor: self,
                 chat: &slot.chat,
                 peer,
             };
-            self.run_turn(slot, req, Some(&mut kept))
+            self.run_turn(slot, req, Some(&mut kept), collect_images)
         } else {
-            self.run_turn(slot, req, peer)
+            self.run_turn(slot, req, peer, collect_images)
         };
         self.note_opened(slot, &turn);
         self.close_if_idle(slot);
