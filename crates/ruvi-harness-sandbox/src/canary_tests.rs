@@ -2,6 +2,7 @@
 //! scanning.
 
 use super::*;
+use crate::canary_patterns::{BASE64_STANDARD, BASE64_URL_SAFE, base64_encode_unpadded};
 
 #[test]
 fn generates_unique_canary_tokens_and_triggers_highest_priority() {
@@ -339,19 +340,22 @@ fn the_secrets_of_an_env_file_are_watched_without_a_copy() {
     assert!(watch_env(dir.path(), &mut CanaryRegistry::new(), 10).is_err());
 }
 
+/// Wherever it stands in the text that was encoded, and however long it is.
 #[test]
-fn base64_encoded_registered_secret_is_detected() {
-    let mut registry = CanaryRegistry::new();
-    let secret = "my_very_secret_env_token_2027";
-    registry.register_secret(secret);
-    let encoded = crate::canary_patterns::base64_canary_variants(secret);
-    assert_ne!(encoded, [] as [String; 0]);
-    let scanner = SecretScanner::new(&registry);
-    for variant in encoded {
-        assert_eq!(
-            scanner.scan_str(&format!("payload={variant}")),
-            ScanVerdict::RegisteredSecret,
-            "must detect base64 variant: {variant}"
-        );
+fn a_registered_secret_is_found_in_base64() {
+    let long = "0123456789".repeat(MAX_ENCODED_BYTES);
+    for secret in ["my_very_secret_env_token_2027", "a?b>c~d?e>", &long] {
+        let mut registry = CanaryRegistry::new();
+        registry.register_secret(secret);
+        let scanner = SecretScanner::new(&registry);
+        for before in ["", "k", "k=", "key"] {
+            let text = format!("{before}{secret} and more");
+            for alphabet in [BASE64_STANDARD, BASE64_URL_SAFE] {
+                let sent = base64_encode_unpadded(text.as_bytes(), alphabet);
+                let verdict = scanner.scan_str(&format!("{{\"data\":\"{sent}\"}}"));
+                assert_eq!(verdict, ScanVerdict::RegisteredSecret, "{before}");
+            }
+        }
+        assert_eq!(scanner.scan_str("bm90aGluZyBoZXJl"), ScanVerdict::Clean);
     }
 }

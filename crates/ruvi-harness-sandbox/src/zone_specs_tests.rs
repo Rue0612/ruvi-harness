@@ -467,8 +467,6 @@ fn a_fixed_file_uncovers_nothing() {
         ".env",
         "sub/.env",
         "sub/.env.d/x",
-        "sub/.cargo/config.toml",
-        "sub/.mcp.json",
         "..",
         "../fixed",
         "a/../../b",

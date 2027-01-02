@@ -26,10 +26,7 @@ fn the_conversation_is_told_without_what_only_the_screen_needs() {
     );
     let told = told.unwrap();
     let lines: Vec<&str> = told.lines().skip(1).collect();
-    assert_eq!(
-        lines[0],
-        "The next 3 lines are quoted conversation history."
-    );
+    assert_eq!(lines[0], "The next 3 lines are that conversation.");
     assert_eq!(
         &lines[1..],
         [
@@ -64,7 +61,8 @@ fn a_long_chat_keeps_its_first_message_and_the_newest() {
     let mut blocks = vec![block("user", "the first")];
     blocks.extend((0..TURNS).map(|turn| block("agent", &format!("{turn} {long}"))));
     let told = tell(INTRO, &blocks, &secrets).unwrap();
-    assert!(told.len() < HANDOVER_BYTES + INTRO.len() + LEFT_OUT.len() + TURNS + 64);
+    let count = told.lines().nth(1).unwrap();
+    assert!(told.len() < HANDOVER_BYTES + INTRO.len() + count.len() + LEFT_OUT.len() + TURNS);
     let lines: Vec<&str> = told.lines().collect();
     assert!(lines[2].contains("the first"));
     assert_eq!(lines[3], LEFT_OUT);
@@ -73,7 +71,7 @@ fn a_long_chat_keeps_its_first_message_and_the_newest() {
 }
 
 #[test]
-fn handover_redacts_registered_secrets() {
+fn a_message_with_a_secret_is_left_out() {
     let mut secrets = CanaryRegistry::new();
     secrets.register_secret("super-secret-db-password");
     let told = tell(
@@ -86,5 +84,6 @@ fn handover_redacts_registered_secrets() {
     )
     .unwrap();
     assert!(!told.contains("super-secret-db-password"), "{told}");
-    assert!(told.contains(REDACTED), "{told}");
+    assert!(told.contains(HAS_SECRET), "{told}");
+    assert!(told.contains("Check config"), "{told}");
 }

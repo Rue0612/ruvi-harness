@@ -38,7 +38,6 @@ impl CompiledMatcher {
         canaries: &BTreeSet<String>,
         encoded_canaries: &BTreeMap<String, Vec<String>>,
         secrets: &BTreeSet<String>,
-        encoded_secrets: &BTreeMap<String, Vec<String>>,
     ) -> Self {
         let canary_list: Vec<String> = canaries.iter().cloned().collect();
         let mut patterns: Vec<String> = Vec::new();
@@ -68,14 +67,6 @@ impl CompiledMatcher {
         for secret in secrets {
             if !secret.is_empty() {
                 upsert_pattern(&mut patterns, &mut metas, &mut index, secret).is_secret = true;
-            }
-            if let Some(variants) = encoded_secrets.get(secret) {
-                for encoded in variants {
-                    if !encoded.is_empty() {
-                        upsert_pattern(&mut patterns, &mut metas, &mut index, encoded).is_secret =
-                            true;
-                    }
-                }
             }
         }
 

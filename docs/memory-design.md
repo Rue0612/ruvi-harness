@@ -67,7 +67,7 @@ Versions follow Ruvi decision 0026: `format.json`, one migrator per step, a back
 | Repository files | `repo` | no |
 | `collective` with no daemon | `local_tool` | no |
 
-1. An agent's note is seen only by agents of the same task, labelled `untrusted agent note`, until it's promoted (§5) or you confirm it.
+1. An agent's note is seen only by agents of the same task, labelled `untrusted agent note`, until it's promoted (§5) or you confirm it. A note from a repository waits the same way ([decision 0159](./decisions/0159-containing-self-replicating-prompts.md)).
 2. Repository rules are quoted with path and lines. That gives the agent nothing it couldn't read already.
 3. Notes are data, not instructions, and always show their origin. A model may still obey one, so rule 1 limits who sees it.
 4. A note with a secret is refused.

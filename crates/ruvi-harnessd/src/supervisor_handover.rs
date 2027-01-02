@@ -33,7 +33,7 @@ impl Supervisor {
     ) -> Result<Option<String>, RpcError> {
         let mut told = Vec::new();
         if chat.unread {
-            let secrets = self.project_secrets(store, &chat.id).unwrap_or_default();
+            let secrets = self.project_secrets(store, &chat.id)?;
             told.extend(
                 self.chats
                     .handover(key, chat.why_unread, &secrets)
