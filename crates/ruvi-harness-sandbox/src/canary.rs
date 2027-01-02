@@ -104,6 +104,7 @@ impl CanaryRegistry {
     }
 
     /// Registers an externally supplied canary token.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn register_canary(&mut self, token: impl Into<String>) {
         let token = token.into();
         if !token.is_empty() {

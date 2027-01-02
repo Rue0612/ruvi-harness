@@ -12,7 +12,8 @@ use std::path::{Path, PathBuf};
 
 use ruvi_harness_sandbox::{
     DEFAULT_CONSOLE_TIMEOUT, DEFAULT_PROXY_SOCKET_NAME, LOADER_DIRS, Network, ResourceLimits,
-    SYSTEM_EXEC_DIRS, SYSTEM_READ_DIRS, SandboxRequest, Sandboxes, ZoneASpec, ZoneCSpec, ZoneGit,
+    RunStop, SYSTEM_EXEC_DIRS, SYSTEM_READ_DIRS, SandboxRequest, Sandboxes, ZoneASpec, ZoneCSpec,
+    ZoneGit,
 };
 
 const DAEMON: &str = env!("CARGO_BIN_EXE_ruvi-harnessd");
@@ -108,7 +109,9 @@ fn console_command(args: &[OsString]) -> Ran {
         timeout: DEFAULT_CONSOLE_TIMEOUT,
         extra_env: &[],
     };
-    let outcome = sandboxes.run_zone_c(&spec, OsStr::new("sh"), args).unwrap();
+    let outcome = sandboxes
+        .run_zone_c_until(&spec, OsStr::new("sh"), args, None, &RunStop::default())
+        .unwrap();
     (outcome.stdout, outcome.stderr)
 }
 

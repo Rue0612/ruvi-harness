@@ -68,6 +68,7 @@ impl EgressPolicy {
     }
 
     /// Replaces the allowed destination port set.
+    #[cfg(any(test, feature = "test-support"))]
     #[must_use]
     pub fn with_ports(mut self, ports: impl IntoIterator<Item = u16>) -> Self {
         self.allowed_ports = ports.into_iter().collect();

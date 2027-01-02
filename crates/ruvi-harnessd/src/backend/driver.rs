@@ -52,6 +52,7 @@ pub mod methods {
     /// Cancel an active prompt turn.
     pub const CANCEL: &str = "driver/cancel";
     /// Fork an existing driver session handle.
+    #[cfg(any(test, feature = "test-support"))]
     pub const FORK: &str = "driver/fork";
     /// Gracefully shut down the driver process.
     pub const SHUTDOWN: &str = "driver/shutdown";
@@ -159,6 +160,7 @@ impl DriverBackend {
 
     /// Requests the driver to fork `session_id` into a new handle for parallel
     /// exploration or A/B comparison.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn fork_session(
         &mut self,
         session_id: &str,

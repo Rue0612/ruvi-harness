@@ -8,6 +8,9 @@ repository.workspace = true
 description = "Zero-trust OS sandbox, strict egress host validation, and console policy primitives for ruvi-harness"
 publish = false
 
+[features]
+test-support = []
+
 [dependencies]
 ruvi-plugin-sdk.workspace = true
 aho-corasick.workspace = true

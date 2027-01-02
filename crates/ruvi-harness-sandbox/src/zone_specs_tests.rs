@@ -228,7 +228,7 @@ fn run_zone_c_fails_closed_with_nobody_to_ask() {
         extra_env: &[],
     };
     let err = place()
-        .run_zone_c(&spec, OsStr::new("true"), &[])
+        .run_zone_c_until(&spec, OsStr::new("true"), &[], None, &RunStop::default())
         .unwrap_err();
     #[cfg(target_os = "linux")]
     assert!(matches!(err, SandboxError::NoService));

@@ -8,6 +8,9 @@ repository.workspace = true
 description = "User-level zero-trust supervisor daemon for ruvi-harness (private Unix sockets, worktrees, global quotas)"
 publish = false
 
+[features]
+test-support = []
+
 [dependencies]
 agent-client-protocol-schema.workspace = true
 collective.workspace = true
@@ -22,6 +25,8 @@ toml.workspace = true
 rustix.workspace = true
 
 [dev-dependencies]
+ruvi-harness-sandbox = { workspace = true, features = ["test-support"] }
+ruvi-harnessd = { workspace = true, features = ["test-support"] }
 tempfile.workspace = true
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]

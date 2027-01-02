@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use ruvi_harness_sandbox::{
     CanaryRegistry, DEFAULT_CONSOLE_TIMEOUT, DEFAULT_PROXY_SOCKET_NAME, EgressHost, EgressPolicy,
-    EgressProxyServer, ResourceLimits, Sandboxes, ZoneASpec, ZoneCSpec, ZoneGit,
+    EgressProxyServer, ResourceLimits, RunStop, Sandboxes, ZoneASpec, ZoneCSpec, ZoneGit,
     write_canary_env_file,
 };
 
@@ -160,7 +160,9 @@ impl Fixture {
             timeout: DEFAULT_CONSOLE_TIMEOUT,
             extra_env: &INSIDE,
         };
-        let ran = sandboxes.run_zone_c(&spec, python, &all).unwrap();
+        let ran = sandboxes
+            .run_zone_c_until(&spec, python, &all, None, &RunStop::default())
+            .unwrap();
         assert_eq!(ran.exit_code, Some(0), "{zone:?}: {ran:?}");
         String::from_utf8(ran.stdout).unwrap()
     }
