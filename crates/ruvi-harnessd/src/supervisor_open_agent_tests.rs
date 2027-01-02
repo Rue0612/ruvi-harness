@@ -71,7 +71,10 @@ fn a_place_that_is_not_there_opens_nothing() {
 fn the_users_words_come_first_and_whole() {
     let told = prompt("do\n  both", "Your part: a");
     assert!(told.starts_with("do\n  both\n\n("), "{told}");
-    assert!(told.ends_with("Your part: a)"), "{told}");
+    assert!(told.contains("The next line is from the AI"), "{told}");
+    assert!(told.ends_with("\nYour part: a)"), "{told}");
+    let told = prompt("do both", "Your part: a\nStart from: b");
+    assert!(told.contains("The next 2 lines are from the AI"), "{told}");
 }
 
 #[test]

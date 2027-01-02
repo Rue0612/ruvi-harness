@@ -50,6 +50,10 @@ fn draw(all: &Everything, answers: &Answers, cols: Option<usize>) -> View {
         name: "ruvi",
         all,
         answers,
+        sent: answers
+            .values()
+            .filter(|one| matches!(one, Answer::Sent(_)))
+            .count(),
         cols,
         keys: &keys,
         now: Instant::now(),
@@ -122,7 +126,7 @@ fn an_answer_is_a_mark_until_it_is_sent() {
     answers.insert("2".to_owned(), Answer::Failed(why));
     let shown = draw(&all, &answers, Some(COLS));
     let lines = text(&shown);
-    assert_eq!(lines[0], "Answer here  0 of 1 answered, nothing sent yet");
+    assert_eq!(lines[0], "Answer here  0 of 1 answered, 1 sending, 1 sent");
     assert_eq!(lines[5], "Sending: Allow once");
     assert_eq!(lines[11], "Sent: Deny");
     assert_eq!(
@@ -380,4 +384,21 @@ fn an_opened_item_stays_single_row_when_wide_or_text_fits() {
     assert_eq!(lines, ["Open one after the other", "Plan     Fix    Core"]);
     let card = &view.cards[0];
     assert_eq!((&*card.id, card.first, card.last), ("plan", 1, 1));
+}
+
+#[test]
+fn the_title_says_what_left_already() {
+    let all = all(vec![ask(&json!({})), ask(&json!({}))]);
+    let title = |first: Answer, second: Answer| {
+        let answers = Answers::from([("0".to_owned(), first), ("1".to_owned(), second)]);
+        text(&draw(&all, &answers, Some(COLS)))[0].clone()
+    };
+    let (yes, no) = (Choice::Allow, Choice::Deny);
+    let both = title(Answer::Sending(yes.clone()), Answer::Sent(no.clone()));
+    assert_eq!(both, "Answer here  1 sending, 1 sent");
+    let one = title(Answer::Marked(yes), Answer::Sent(no));
+    assert_eq!(one, "Answer here  1 of 1 answered, 1 sent");
+    let failed = || Answer::Failed("timeout".to_owned());
+    let none = title(failed(), failed());
+    assert_eq!(none, "Answer here  0 of 2 answered, nothing sent yet");
 }

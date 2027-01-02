@@ -76,6 +76,17 @@ fn names_the_title_and_the_description_are_checked_too() {
     assert_eq!(check(&fx, &json!([]), "Fix", &key()), json!([THE_TEXT]));
 }
 
+/// What the user reads is what counts.
+#[test]
+fn a_text_is_checked_as_it_is_read() {
+    let fx = with_env();
+    let (start, end) = PASSWORD.split_at(7);
+    let split = format!("{start}\u{200b}{end}");
+    let files = json!([{ "path": "a.rs", "before": null, "after": split }]);
+    let found = json!(["a.rs", THE_TITLE, THE_TEXT]);
+    assert_eq!(check(&fx, &files, &split, &split), found);
+}
+
 /// Without the values to look for, nothing was checked.
 #[test]
 fn an_env_file_that_cant_be_read_is_an_error() {

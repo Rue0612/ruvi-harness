@@ -1,3 +1,4 @@
+use std::fs;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -11,7 +12,7 @@ use crate::backend::{
 };
 use crate::chats::{Chat, ChatKey, WhyUnread};
 use crate::lifetime::Kind;
-use crate::supervisor::{CONVERSATION_LOST, INVALID_PARAMS};
+use crate::supervisor::{CONVERSATION_LOST, INVALID_PARAMS, REVIEW_ERROR};
 use crate::team_goals::{Goal, NewGoal};
 use crate::test_agent::{Fixture, ID, fixture};
 
@@ -122,6 +123,27 @@ fn a_lost_conversation_goes_on_only_after_a_yes() {
     assert_eq!(sessions, ["s-1", "s-1", NEW_SESSION]);
     let chat = chat(&fx);
     assert_eq!(chat.session().as_deref(), Some(NEW_SESSION));
+}
+
+/// Without knowing what is a secret, nothing of the chat goes to an AI.
+#[test]
+fn the_new_conversation_hears_no_secret() {
+    let fx = fixture();
+    let seen = Arc::new(Mutex::new(Seen::default()));
+    let _slot = fx.attach_working_agent(Box::new(Forgetful(Arc::clone(&seen))));
+    save(&fx, &[("user", "first"), ("tool", "it is plainwordsonly")]);
+    let env = fx.repo.join(".env");
+    fs::write(&env, "API_TOKEN=abc\n").unwrap();
+    let refused = fx.call("chat/start_over", &Value::Null);
+    assert_eq!(refused, Err(REVIEW_ERROR), "too short to look for");
+    assert_eq!(seen.lock().unwrap().opened.len(), 0);
+
+    fs::write(&env, "API_TOKEN=plainwordsonly\n").unwrap();
+    fx.call("chat/start_over", &Value::Null).unwrap();
+    let seen = seen.lock().unwrap();
+    let told = seen.opened[0].capsule_context.as_deref().unwrap();
+    assert!(told.contains("first"), "{told}");
+    assert!(!told.contains("plainwordsonly"), "{told}");
 }
 
 /// The agent of a team closes after its turn, so its next start tells it.

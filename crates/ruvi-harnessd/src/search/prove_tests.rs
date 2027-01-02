@@ -77,7 +77,7 @@ fn crates() -> BTreeMap<String, CrateInfo> {
 }
 
 fn outcome(tree: &FakeTree) -> Outcome {
-    prove(&[claim()], &crates(), tree).0[0].outcome
+    prove(&[claim()], &crates(), tree, &CanaryRegistry::new()).0[0].outcome
 }
 
 const PASS: (Option<i32>, &str) = (Some(0), OK);
@@ -88,7 +88,7 @@ const STOPPED: (Option<i32>, &str) = (None, "");
 #[test]
 fn a_test_that_passed_before_and_fails_now_says_where() {
     let tree = tree(&[PASS, PASS], &[FAIL, FAIL]);
-    let (verdicts, errors) = prove(&[claim()], &crates(), &tree);
+    let (verdicts, errors) = prove(&[claim()], &crates(), &tree, &CanaryRegistry::new());
 
     let text = tree.text.borrow().clone();
     let line = text.lines().nth(10).unwrap();
@@ -129,7 +129,7 @@ fn a_new_file_has_no_old_code_to_run() {
         old: None,
         ..claim()
     };
-    let verdict = &prove(&[claim], &crates(), &tree).0[0];
+    let verdict = &prove(&[claim], &crates(), &tree, &CanaryRegistry::new()).0[0];
     assert_eq!(verdict.outcome, Outcome::FailsOnNew);
 }
 
@@ -140,28 +140,39 @@ fn a_deleted_file_has_no_code_to_test() {
         new: None,
         ..claim()
     };
-    let (verdicts, errors) = prove(&[claim], &crates(), &tree);
+    let (verdicts, errors) = prove(&[claim], &crates(), &tree, &CanaryRegistry::new());
     assert_eq!(verdicts[0].outcome, Outcome::Unproven);
     assert_eq!(errors, [] as [String; 0]);
 }
 
 #[test]
 fn a_run_that_cannot_start_proves_nothing_and_says_why() {
-    let (verdicts, errors) = prove(&[claim()], &crates(), &tree(&[], &[]));
+    let empty = CanaryRegistry::new();
+    let (verdicts, errors) = prove(&[claim()], &crates(), &tree(&[], &[]), &empty);
     assert_eq!(verdicts[0].outcome, Outcome::Unproven);
     assert_eq!(errors, ["no sandbox"]);
     // Nor does a file in no crate, and then nothing runs.
-    let (verdicts, errors) = prove(&[claim()], &BTreeMap::new(), &tree(&[], &[]));
+    let (verdicts, errors) = prove(&[claim()], &BTreeMap::new(), &tree(&[], &[]), &empty);
     assert_eq!(verdicts[0].outcome, Outcome::Unproven);
     assert_eq!(errors, [] as [String; 0]);
 }
 
 #[test]
 fn a_panic_outside_of_the_test_names_no_line() {
+    let empty = CanaryRegistry::new();
     let elsewhere = "thread 'x' panicked at src/lib.rs:1:5:\nboom\n";
-    assert_eq!(failed_line(elsewhere, &claim()), None);
+    assert_eq!(failed_line(elsewhere, &claim(), &empty), None);
     let other = "thread 'x' panicked at src/other.rs:11:5:\nboom\n";
-    assert_eq!(failed_line(other, &claim()), None);
+    assert_eq!(failed_line(other, &claim(), &empty), None);
+}
+
+#[test]
+fn failed_line_redacts_registered_project_secret() {
+    let mut secrets = CanaryRegistry::new();
+    secrets.register_secret("top-secret-value-123");
+    let leaked =
+        "thread 'x' panicked at src/lib.rs:11:5:\nleft: \"top-secret-value-123\"\nright: \"ok\"\n";
+    assert_eq!(failed_line(leaked, &claim(), &secrets), None);
 }
 
 #[test]
@@ -171,7 +182,7 @@ fn batches_all_new_checks_before_old_with_at_most_one_transition() {
         &[PASS, PASS, PASS, PASS, PASS, PASS],
         &[FAIL, FAIL, FAIL, FAIL, FAIL, FAIL],
     );
-    let (verdicts, errors) = prove(&claims, &crates(), &tree);
+    let (verdicts, errors) = prove(&claims, &crates(), &tree, &CanaryRegistry::new());
 
     assert_eq!(errors, [] as [String; 0]);
     assert_eq!(verdicts.len(), 3);
@@ -197,7 +208,7 @@ fn batches_all_new_checks_before_old_with_at_most_one_transition() {
 
     // When no claim fails on Side::New, Side::Old is never prepared.
     let passing = tree_passing_three();
-    let (verdicts, errors) = prove(&claims, &crates(), &passing);
+    let (verdicts, errors) = prove(&claims, &crates(), &passing, &CanaryRegistry::new());
     assert_eq!(errors, [] as [String; 0]);
     assert!(verdicts.iter().all(|v| v.outcome == Outcome::Passes));
     assert_eq!(
@@ -229,7 +240,7 @@ fn mixed_outcomes_preserve_original_claim_order() {
         &[PASS, PASS, NO_BUILD, FAIL, FAIL],
         &[PASS, PASS, FAIL, FAIL, FAIL, FAIL, FAIL, FAIL, NO_BUILD],
     );
-    let (verdicts, errors) = prove(&claims, &crates(), &tree);
+    let (verdicts, errors) = prove(&claims, &crates(), &tree, &CanaryRegistry::new());
 
     assert_eq!(errors, [] as [String; 0]);
     assert_eq!(

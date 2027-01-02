@@ -181,7 +181,7 @@ fn differential_parity_across_encodings_and_mixed_priorities() {
     ];
 
     // Base64 alignment variants (standard and URL-safe, all 3 alignments).
-    for variant in base64_canary_variants(&c1) {
+    for variant in base64_variants(&c1) {
         payloads.push(format!("b64-wrap-{variant}-end"));
     }
 
@@ -283,7 +283,7 @@ fn random_overlapping_payloads_match_the_plain_search() {
     for canary in [&c1, &c2] {
         let (head, tail) = canary.split_at(canary.len() / 2);
         pieces.extend([head.to_owned(), tail.to_owned()]);
-        pieces.extend(base64_canary_variants(canary));
+        pieces.extend(base64_variants(canary));
     }
     let scanner = SecretScanner::new(&reg);
     let bound = u64::try_from(pieces.len()).unwrap();

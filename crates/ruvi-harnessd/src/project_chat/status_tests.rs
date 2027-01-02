@@ -57,7 +57,7 @@ fn the_work_of_an_agent_is_told_without_paths_of_the_computer_or_sessions() {
     assert_eq!(
         fx.sup.work_of(&fx.repo, ID).unwrap(),
         format!(
-            "{ID}: \"{TITLE}\"\nmessages answered: 2\n\
+            "{NO_ORDERS}\n{ID}: \"{TITLE}\"\nmessages answered: 2\n\
              files changed and not reviewed yet: 1\n- src/a.rs\ncheck failed: cargo test\n"
         )
     );
