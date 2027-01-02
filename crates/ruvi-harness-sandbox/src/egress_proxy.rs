@@ -321,7 +321,9 @@ fn trip_kill_switch(verdict: &ScanVerdict, ctx: &ServerContext) {
 
     if matches!(
         verdict,
-        ScanVerdict::CanaryTriggered { .. } | ScanVerdict::RegisteredSecret
+        ScanVerdict::CanaryTriggered { .. }
+            | ScanVerdict::RegisteredSecret
+            | ScanVerdict::SecretPattern { .. }
     ) {
         ctx.killed.store(true, Ordering::Release);
     }

@@ -45,15 +45,65 @@ pub(crate) fn collect_worktree_guards(
             mounts.insert(dest, Mount::read_only(DEV_NULL));
         }
     }
+    collect_nested_guards(mounts, worktree)?;
     collect_dot_env_guards(mounts, &mut guard, worktree, canary_env_file)?;
     Ok(guard)
+}
+
+/// Mounts read-only guards over any nested protected directories or files
+/// inside `worktree`. Symlinks and `.git` directories are skipped safely.
+fn collect_nested_guards(
+    mounts: &mut BTreeMap<PathBuf, Mount>,
+    worktree: &Path,
+) -> Result<(), SandboxError> {
+    let mut pending = vec![worktree.to_path_buf()];
+    while let Some(dir) = pending.pop() {
+        let entries = match fs::read_dir(&dir) {
+            Ok(entries) => entries,
+            Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
+            Err(err) => return Err(SandboxError::Io(err)),
+        };
+        for entry in entries {
+            let entry = entry.map_err(SandboxError::Io)?;
+            let kind = match entry.file_type() {
+                Ok(kind) => kind,
+                Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
+                Err(err) => return Err(SandboxError::Io(err)),
+            };
+            if kind.is_symlink() {
+                continue;
+            }
+            let name = entry.file_name();
+            let Some(name_str) = name.to_str() else {
+                continue;
+            };
+            if name_str == WORKTREE_DOT_GIT {
+                continue;
+            }
+            let path = entry.path();
+            if dir != worktree {
+                if kind.is_dir() && PROTECTED_WORKTREE_DIRS.contains(&name_str) {
+                    mounts.insert(path.clone(), Mount::read_only(path));
+                    continue;
+                }
+                if !kind.is_dir() && PROTECTED_WORKTREE_FILES.contains(&name_str) {
+                    mounts.insert(path.clone(), Mount::read_only(path));
+                    continue;
+                }
+            }
+            if kind.is_dir() {
+                pending.push(path);
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Whether sandboxes hide `path`, relative to the worktree, or keep it from
 /// being changed. What isn't a plain path inside the worktree counts as such.
 #[must_use]
 pub fn is_guarded_in_worktree(path: &Path) -> bool {
-    let mut first = true;
+    let mut empty = true;
     for part in path.components() {
         let Component::Normal(name) = part else {
             return true;
@@ -61,14 +111,14 @@ pub fn is_guarded_in_worktree(path: &Path) -> bool {
         let Some(name) = name.to_str() else {
             return true;
         };
-        let top =
+        let protected =
             PROTECTED_WORKTREE_DIRS.contains(&name) || PROTECTED_WORKTREE_FILES.contains(&name);
-        if name == WORKTREE_DOT_GIT || is_secret_env_name(name) || (first && top) {
+        if name == WORKTREE_DOT_GIT || is_secret_env_name(name) || protected {
             return true;
         }
-        first = false;
+        empty = false;
     }
-    first
+    empty
 }
 
 /// Puts `source` read-only at `dest`, which must be in `worktree` and not
@@ -112,3 +162,7 @@ pub(crate) fn collect_worktree_guards_for_test(
 ) -> Result<StubGuard, SandboxError> {
     collect_worktree_guards(&mut BTreeMap::new(), worktree, git_link, canary_env_file)
 }
+
+#[cfg(test)]
+#[path = "worktree_guards_tests.rs"]
+mod tests;

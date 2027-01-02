@@ -295,7 +295,7 @@ impl Supervisor {
         if let Some(reads) = &start.reads {
             told.extend(reads.told.clone());
         } else if let Some(chat) = start.resume {
-            told.extend(self.told_first(chat, start.hold.key())?);
+            told.extend(self.told_first(chat, start.hold.key(), start.store)?);
         }
         Ok((!told.is_empty()).then(|| told.join("\n\n")))
     }
